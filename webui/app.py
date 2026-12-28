@@ -330,6 +330,8 @@ def create_app(pyla_main, start_discord_bot=False):
             status_code = 409
         return jsonify({**result, "runtime": runtime_manager.get_status()}), status_code
 
+    app.config["start_runtime"] = runtime_start
+
     @app.get("/api/runtime/status")
     def runtime_status():
         return jsonify({"ok": True, "runtime": runtime_manager.get_status()})

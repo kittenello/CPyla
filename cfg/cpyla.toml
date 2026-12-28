@@ -1,0 +1,8 @@
+devices = []
+game_objects = true
+pathfinding = true
+predictive_aim = true
+pixels_per_second = 1500
+latency_ms = 65
+
+[speeds]

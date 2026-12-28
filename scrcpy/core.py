@@ -46,6 +46,23 @@ def push_file(device: AdbDevice, local_path: str, remote_path: str, mode: int = 
                               f"expected a {size}-byte file. Delete it with: adb shell rm -r {remote_path}")
 
 
+def create_decoder(hardware=True):
+    if hardware and os.getenv("CPYLA_NVDEC","1") != "0":
+        try:
+            from av.codec.hwaccel import HWAccel
+            from av.codec.context import Flags
+            codec = CodecContext.create("h264", "r", hwaccel=HWAccel("cuda", allow_software_fallback=False))
+            codec.flags |= Flags.low_delay
+            codec.thread_count = 1
+            codec.open()
+            return codec, True
+        except Exception as error:
+            print(f"NVDEC unavailable, using CPU decoding: {error}")
+    codec = CodecContext.create("h264", "r")
+    codec.thread_count = 1
+    return codec, False
+
+
 class Client:
     def __init__(
         self,
@@ -250,16 +267,29 @@ class Client:
         """
         Core loop for video parsing with frame skipping
         """
-        codec = CodecContext.create("h264", "r")
+        import select
+        from av.error import FFmpegError
+        codec, hardware = create_decoder()
         while self.alive:
             try:
+                if not select.select([self.__video_socket], [], [], .01)[0]:
+                    if not self.block_frame:
+                        self.__send_to_listeners(EVENT_FRAME, None)
+                    continue
                 raw_h264 = self.__video_socket.recv(0x100000)
                 if raw_h264 == b"":
                     raise ConnectionError("Video stream is disconnected")
                 packets = codec.parse(raw_h264)
                 latest_raw_frame = None
                 for packet in packets:
-                    frames = codec.decode(packet)
+                    try:
+                        frames = codec.decode(packet)
+                    except FFmpegError as error:
+                        if not hardware:
+                            raise
+                        print(f"NVDEC failed, switching to software decoding: {error}")
+                        codec, hardware = create_decoder(False)
+                        break
                     if frames:
                         latest_raw_frame = frames[-1]
                 if latest_raw_frame is not None:

@@ -1,4 +1,8 @@
 import ast
+try:
+    import cpyla_native as native
+except ImportError:
+    native = None
 import json
 import os
 import threading
@@ -313,6 +317,15 @@ class Detect:
         """InferenceSession of the model taking the frame's bytes (model_input.uint8_input_model) when the model allows
         it, else of the model as it is."""
         wrapped = uint8_input_model(self.model_path) if UINT8_MODEL_INPUT else None
+        if native and os.environ.get("CPYLA_ORT", "native") == "native":
+            provider = providers[0][0] if isinstance(providers[0], tuple) else providers[0]
+            try:
+                if wrapped is not None:
+                    return native.Session(wrapped[0], provider, self.optimal_threads_amount)
+                with open(self.model_path,"rb") as source:
+                    return native.Session(source.read(), provider, self.optimal_threads_amount)
+            except Exception as error:
+                print(f"Native ONNX session failed, trying compatibility backend: {error}")
         if wrapped is not None:
             try:
                 return ort.InferenceSession(wrapped[0], sess_options=sess_options, providers=providers)
@@ -338,6 +351,17 @@ class Detect:
 
     def load_model(self):
         available_providers = ort.get_available_providers()
+        if self.preferred_device != "cpu" and "TensorrtExecutionProvider" in available_providers and os.getenv("CPYLA_TRT") == "1":
+            provider = "TensorrtExecutionProvider"
+            options = {"trt_fp16_enable": True, "trt_engine_cache_enable": True, "trt_engine_cache_path": "trt_cache"}
+            try:
+                os.makedirs("trt_cache", exist_ok=True)
+                model = self._shared_session(provider, lambda: self._create_session(
+                    self._session_options(True), [(provider, options), "CUDAExecutionProvider", "CPUExecutionProvider"]))
+                if model.get_providers()[0] == provider:
+                    return model, provider
+            except Exception as error:
+                print(f"TensorRT initialization failed: {error}")
         onnx_provider = "CPUExecutionProvider"
         if self.preferred_device == "gpu" or self.preferred_device == "auto":
             for candidate in ("CUDAExecutionProvider", "DmlExecutionProvider"):
@@ -407,7 +431,10 @@ class Detect:
         if self.semantic:
             return self._semantic_tile_detections(raw_output, orig_img_shape, resized_shape, conf_tresh)
 
-        if self.keypoint_shape:
+        if native and self.keypoint_shape:
+            rows = native.pose(raw_output[0], len(self.classes), int(np.prod(self.keypoint_shape)), conf_tresh, self.end_to_end)
+            detections = [np.asarray(rows, dtype=np.float32).reshape(-1, 6)]
+        elif self.keypoint_shape:
             detections = decode_pose(raw_output, len(self.classes), self.keypoint_shape, conf_tresh,
                                      self.end_to_end, _numpy_nms, keep_points=False)
         else:
@@ -454,6 +481,12 @@ class Detect:
         scale_x, scale_y = orig_w / new_w, orig_h / new_h
         step_x = max(1, int(self.tile_size / scale_x))
         step_y = max(1, int(self.tile_size / scale_y))
+        if native:
+            mapping = [self.classes.index(_SEMANTIC_TILE_NAMES[n]) if n in _SEMANTIC_TILE_NAMES else -1 for n in self.semantic_names]
+            thresholds = [0. if n == 'out_of_bounds' else max(conf_tresh, {'rope_fence': .65, 'water': .75}.get(n, .6)) for n in self.semantic_names]
+            border = self.semantic_names.index('out_of_bounds') if 'out_of_bounds' in self.semantic_names else -1
+            rows = native.terrain(ids, confidence, orig_w, orig_h, step_x, step_y, mapping, thresholds, border)
+            return [np.asarray(rows, dtype=np.float32).reshape(-1, 6)]
         rows = []
 
         for class_id, name in enumerate(self.semantic_names):

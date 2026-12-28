@@ -6,7 +6,7 @@ import numpy as np
 import os
 
 from match_logger import MatchLogger
-from detect import Detect
+from detect import Detect, native
 from state_finder import get_state
 from utils import load_toml_as_dict, count_hsv_pixels, load_brawlers_info, interpret_pyla_code, \
     count_mask_pixels, JOYSTICK_RADIUS, clamp, config_bool, is_safe_ast
@@ -27,6 +27,12 @@ class Play:
     def __init__(self, main_info_model, tile_detector_model, window_controller, pyla_code):
         bot_config = load_toml_as_dict("cfg/bot_config.toml")
         time_config = load_toml_as_dict("cfg/time_tresholds.toml")
+        self.features = load_toml_as_dict("cfg/cpyla.toml") if os.path.isfile("cfg/cpyla.toml") else {}
+        self.target = None
+        self.previous_targets = []
+        self.game_objects = {}
+        self.objects_at = 0.
+        self.object_detector = None
         self.fix_movement_keys = {
             "delay_to_trigger": bot_config["unstuck_movement_delay"],
             "duration": bot_config["unstuck_movement_hold_time"],
@@ -122,6 +128,26 @@ class Play:
         return True
 
     def attack(self, touch_up=True, touch_down=True):
+        if native and self.features.get("predictive_aim") and touch_up and touch_down and self.target is not None:
+            wc = self.window_controller
+            origin, _ = self.get_player_hit_circle(self.context["player_data"])
+            position, _ = self.get_player_hit_circle(self.target)
+            relative = tuple(a-b for a,b in zip(position,origin))
+            if self.previous_targets:
+                closest = min(self.previous_targets, key=lambda a: math.dist(a,relative))
+                dt = self.observed_at - self.previous_at
+                scale = wc.scale_factor or 1
+                if .008 < dt < .25 and math.dist(closest,relative) < 800*scale*dt:
+                    velocity = tuple((a-b)/dt for a,b in zip(relative,closest))
+                    speed = self.features.get("speeds", {}).get(self.current_brawler, self.features["pixels_per_second"])
+                    aim = native.intercept(relative, velocity, speed*scale, self.features["latency_ms"]/1000)
+                    distance = math.hypot(*aim)
+                    if distance > 40*scale:
+                        x, y = load_toml_as_dict("cfg/buttons_config.toml")["attack"]
+                        x, y = x*wc.width_ratio, y*wc.height_ratio
+                        length = 95*scale/distance
+                        wc.swipe(x, y, x+aim[0]*length, y+aim[1]*length, duration=.025)
+                        return
         self.window_controller.press("attack", touch_up=touch_up, touch_down=touch_down)
 
     def use_hypercharge(self):
@@ -385,6 +411,7 @@ class Play:
 
     def select_enemy_target(self, enemy_box):
         """Remember the kind selected by find_closest_enemy; normal attacks stay unchanged."""
+        self.target = enemy_box
         self._selected_enemy_spawnable = None if enemy_box is None else self.is_enemy_spawnable(enemy_box)
 
     def can_use_ability_on_enemy(self):
@@ -584,7 +611,10 @@ class Play:
 
     def loop(self, brawler, data, current_time):
         self.current_brawler = brawler
+        self.target = None
+        self.observed_at = time.perf_counter()
         self.context = {
+                "game_objects": self.game_objects,
                 'player_data': data['player'][0],
                 'enemy_data': self.enemy_targets(data),
                 'enemy_brawler_data': data.get('enemy', []),
@@ -636,11 +666,16 @@ class Play:
                 'height_ratio': self.window_controller.height_ratio
             }
         movement = self.get_movement()
+        origin, radius = self.get_player_hit_circle(data["player"][0])
+        self.previous_at = self.observed_at
+        self.previous_targets = [tuple(a-b for a,b in zip(self.get_player_hit_circle(box)[0],origin)) for box in self.enemy_targets(data)]
         movement_vector = self.movement_to_vector(movement)
         if movement_vector is None:
             self.window_controller.release_movement()
             self.last_movement = ''
             return None
+        if native and self.features.get("pathfinding"):
+            movement_vector = native.route(origin, movement_vector, radius, list(data["wall"]) + self.last_movement_obstacles, self.frame.shape[1], self.frame.shape[0])
         movement = self.clamp_movement(movement_vector)
         current_time = time.time()
         if movement != self.last_movement:
@@ -811,6 +846,15 @@ class Play:
         data = self.get_main_data(frame, detect=not recognised_screen)
         # Walls are only used while the player is played: not updated once it has been missing for a second (dead,
         # spectating, loading); a player seen on this frame updates them at once.
+        if recognised_screen:
+            self.game_objects = {}
+            self.previous_targets = []
+        elif data.get("player") and self.features.get("game_objects") and current_time-self.objects_at >= .18:
+            if self.object_detector is None:
+                self.object_detector = Detect("models/PylaGamemodeElementsDetectorV1.onnx")
+            self.game_objects = self.object_detector.detect_objects(frame, conf_tresh=.5)
+            self.objects_at = current_time
+        data.update(self.game_objects)
         player_present = bool(data.get("player")) or current_time - self.time_since_player_last_found < 1.0
         if (not recognised_screen and player_present
                 and current_time - self.time_since_walls_checked > self.walls_treshold):

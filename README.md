@@ -1,82 +1,34 @@
-# PylaAI
+# CPyla
 
-[![CC BY-NC 4.0 License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
-[![Discord](https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/xUusk3fw4A)
-[![Trello](https://img.shields.io/badge/Trello-0079BF?logo=trello&logoColor=white)](https://trello.com/b/SAz9J6AA/public-pyla-trello)
+Windows x64 fork of [PylaAI 0.8.23](https://github.com/PylaAI/PylaAI/tree/1e045bbc3ff6c5c21d964cdd6b2720544f81fa02). The C++23 migration is in progress. The desktop controls use Dear ImGui and DirectX 11. The native engine runs ONNX Runtime, filters pose detections, converts terrain masks into obstacles, plans local routes, predicts shots and schedules joystick input.
 
-**An open-source, screen-only bot for Brawl Stars.** PylaAI reads the game from an Android emulator's screen with computer vision, decides what to do, and plays through touch input. It never reads the game's memory and never modifies the client: everything it knows comes from pixels.
+The portable build includes CPython for the original strategy interpreter, emulator integration, match and lobby logic, Discord and the local web dashboard. Keep the executable and its supporting files together.
 
-![PylaAI debug view: detections, targets and the computed aim](docs/debug_view.png)
+## Run
 
-> [!WARNING]
-> There are two versions of PylaAI. You are browsing the **source code for developers**. Visit our [Discord](https://discord.gg/xUusk3fw4A) to get the compiled, ready-to-use `.exe`.
+1. Extract the complete Windows archive into a writable folder.
+2. Start the Android emulator, enable ADB and use landscape 1920 × 1080 for the original button layout.
+3. Launch `CPyla.exe`. Select **Queue and settings** to configure your brawlers and emulator.
+4. Choose the options for the next session and select **Start / resume**.
 
-## What it does
+`CPyla.exe --self-test` tests the native engine, a synthetic H.264 stream, a hidden desktop frame, local UI routes and model execution. An optional absolute path to the upstream debug image also runs a simulated match with mock input. `--benchmark` targets a connected emulator. Original options include `--headless`, `--no-console` and `--no-webapp`.
 
-- **Sees the game**: detects players, enemies, teammates and obstacles with object-detection models running on ONNX Runtime.
-- **Understands the game state**: lobby, brawler selection, in-match and end screens, with recovery when something unexpected appears.
-- **Plays**: movement and attacks are driven by scriptable *playstyles* (`playstyles/*.pyla`).
-- **Controls the emulator** through ADB and scrcpy.
-- **Local web dashboard** (Flask): settings, brawler queue, profiles and match history.
-- **Discord bot** (optional): remote control and notifications for when you're not on your computer.
+## Settings
 
+Edit `cfg/cpyla.toml` while the application is closed. The initial 65 ms latency and 1500 pixels/s projectile speed are estimates at 1920 × 1080. Override individual speeds under `[speeds]` with lowercase brawler names. The original tap behavior is available by disabling predictive aim.
 
-## Tech stack
+Set `devices = ["emulator-5554", "emulator-5556"]` above the speeds table to run a shared queue on two connected ADB serials. Use distinct devices. An empty list selects the original discovery logic. Secondary devices store progress and match history in `instances/<hex serial>/`. The dashboard and Discord display the first device. Model sessions are shared within the process.
 
-| Area | Tools |
-| --- | --- |
-| Language | Python 3.11 |
-| Vision | OpenCV, ONNX Runtime, NumPy |
-| Device control | ADB (`adbutils`), scrcpy |
-| Interface | Flask web UI, pywebview desktop window, `discord.py` |
+The default package uses DirectML with CPU fallback. NVDEC uses the CUDA hardware decoder when available. Set `CPYLA_NVDEC=0` for software decoding, `CPYLA_WEBVIEW=1` for the upstream desktop UI or `CPYLA_ORT=compat` for the Python session backend. `CPYLA_TRT=1` requests FP16 on a separate ONNX Runtime GPU build with the TensorRT provider, CUDA and TensorRT installed. The packaged DirectML distribution does not ship those libraries. Frame conversion still uses host memory.
 
-## Requirements
+## Models
 
-- **NVIDIA GPUs**: `setup.py` installs `onnxruntime-gpu` when an NVIDIA GPU is detected, and falls back to DirectML, then CPU, if CUDA does not load.
-- **AMD / Intel / iGPU**: DirectML on Windows (`onnxruntime-directml`), with CPU fallback.
+The upstream entity and terrain networks are included. [Game elements V1](https://github.com/AngelFireLA/BrawlStarsBotMaking/tree/4adcb5f0e043e8376d55e993c620e12820565229/models/gamemode%20elements%20detection) adds ball, power cube, box and teammate indicator detections to the `game_objects` dictionary in playstyles. Existing strategies keep their own targeting rules. The referenced model catalog did not include projectile detector weights. No closed-source 0.9 runtime is included.
 
-## Installation
+## Build
 
-You need [Python 3.11.9](https://www.python.org/downloads/release/python-3119/).
+Use x64 PowerShell, Python 3.11.9, Visual Studio with Desktop development with C++, CMake 3.24 or newer and Git. Run `./build.ps1` from the checkout. The script downloads the embedded interpreter, Android platform tools, pinned ONNX Runtime headers and Dear ImGui. Build into a fresh output directory when changing dependencies.
 
-```sh
-python setup.py install
-```
+## Attribution
 
-The official PylaAI supports Windows only. Cross-platform ports exist: [Unofficial Ports](https://github.com/4D1-TooFarGone/Pyla-Ports).
-
-## Using PylaAI
-
-This open-source version runs in localhost mode; the cloud features are disabled by default.
-
-```sh
-python main.py
-```
-
-| Flag | Effect |
-| --- | --- |
-| *(none)* | Console visible, UI in the Pyla desktop window |
-| `--no-console` | Hides the console window; output goes to `pyla.log`. Ignored when started from an existing terminal. |
-| `--no-webapp` | Opens the UI in the default browser instead of the desktop window |
-
-
-## Versions and models
-
-This repository is the **free, open-source version** (v0.8.x). It uses the original detection models in `models/`.
-
-The newer versions (v0.9+) are **not open source**. They use four newer YOLO models: terrain segmentation, entity detection with a ground point, game-mode elements and projectile detection.
-
-All the models are open source, including those this free version does not use. They are listed, with their classes and dates, in [BrawlStarsBotMaking](https://github.com/AngelFireLA/BrawlStarsBotMaking#current-available-models).
-
-## License
-
-Not permitted to be sold or monetized, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
-
-## Maintainers
-
-**Developers**
-- **ivanyordanovgt**: original author, February – August 2024
-- **AngelFireLA**: main developer, August 2024 – present
-- **awarzu**: developer, March – April 2026
-
-**Contributors**: Maayan080, simonrejzek, bocchi-the-cat, Ariko842, Nauwk07, aetherwtff, fazelukario, k00shi, mydd7, Elpo55.
+See [original documentation and authors](UPSTREAM.md), [CC BY-NC 4.0](LICENSE) and [Dear ImGui license](ImGui-LICENSE.txt). The DirectX window setup is adapted from the Dear ImGui Win32 example. CPyla is an unofficial noncommercial fork.

@@ -58,7 +58,15 @@ def adb_device_port_sort_key(device: AdbDevice) -> tuple[float, int, str]:
     return float("inf"), 2, serial
 
 
-def discover_device(verbose: bool = False) -> AdbDevice:
+def discover_device(verbose: bool = False, selected="") -> AdbDevice:
+    if selected:
+        device = next((d for d in online_devices() if d.serial == selected), None)
+        if device is None and selected.startswith(("127.0.0.1:", "localhost:")) and selected.split(":")[-1].isdigit():
+            adb.connect(selected)
+            device = next((d for d in online_devices() if d.serial == selected), None)
+        if device is None:
+            raise ConnectionError(f"ADB device {selected} is offline")
+        return device
     preferred_port = load_toml_as_dict("cfg/general_config.toml").get("emulator_port")
 
     def _safe_connect(port: int):
@@ -133,7 +141,9 @@ class WindowController:
         )
         print("Connecting to ADB (might take up to 2 minutes)...")
         try:
-            self.device = discover_device(verbose=self.verbose_debug)
+            from instances import serial
+            self.selected_device = serial.get()
+            self.device = discover_device(verbose=self.verbose_debug, selected=self.selected_device)
             print(f"Connected to device: {self.device.serial}")
 
             self.frame_lock = threading.Lock()
@@ -170,6 +180,14 @@ class WindowController:
         self.are_we_moving = False
         self.PID_JOYSTICK = 1
         self.PID_ATTACK = 2
+        self.joystick = None
+        try:
+            from cpyla_native import Joystick
+        except ImportError:
+            return
+        self.joystick = Joystick()
+        self.input_worker = threading.Thread(target=self.joystick.run, args=(self.send_movement,), daemon=True, name="joystick")
+        self.input_worker.start()
 
     def get_latest_frame(self):
         with self.frame_lock:
@@ -197,9 +215,10 @@ class WindowController:
             self.scrcpy_client.stop()
         except Exception:
             pass
-        restart_adb_server()
+        if not self.selected_device:
+            restart_adb_server()
         try:
-            new_dev = discover_device(self.verbose_debug)
+            new_dev = discover_device(self.verbose_debug, self.selected_device)
         except ConnectionError:
             return False
         self.device = new_dev
@@ -378,6 +397,12 @@ class WindowController:
                 self.match_logger.log_touch("up", x, y, pointer_id, started, time.perf_counter())
 
     def move(self, x, y):
+        if self.joystick is None:
+            self.send_movement(x,y)
+        else:
+            self.joystick.move(x,y)
+
+    def send_movement(self, x, y):
         if not self.are_we_moving:
             if self.original_movement_joystick[0] is not None:
                 self.movement_joystick_x = self.original_movement_joystick[0] + random.randint(-5, 5) * self.width_ratio
@@ -402,6 +427,8 @@ class WindowController:
         self.last_joystick_pos = (target_x, target_y)
 
     def release_movement(self):
+        if self.joystick is not None and threading.current_thread() is not self.input_worker:
+            self.joystick.cancel(False)
         if self.are_we_moving:
             self.touch_up(self.movement_joystick_x, self.movement_joystick_y, pointer_id=self.PID_JOYSTICK)
             self.are_we_moving = False
@@ -468,6 +495,14 @@ class WindowController:
         self.touch_up(int(end_x), int(end_y), pointer_id=self.PID_ATTACK)
 
     def close(self):
+        if getattr(self,"_closed",False):
+            return
+        self._closed = True
+        atexit.unregister(self.close)
+        if getattr(self,"joystick",None) is not None:
+            self.joystick.cancel(True)
+            self.input_worker.join()
+            self.release_movement()
         if self.match_logger is not None:
             self.match_logger.shutdown()
         try:

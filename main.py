@@ -196,6 +196,12 @@ class ForegroundAppCheck(threading.Thread):
 
 
 def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
+    from instances import run_group
+    settings = load_toml_as_dict("cfg/cpyla.toml") if os.path.isfile("cfg/cpyla.toml") else {}
+    return run_group(run_instance, settings.get("devices", []), discord_bot, queue_data, stop_event, runtime_control)
+
+
+def run_instance(discord_bot, queue_data, stop_event=None, runtime_control=None):
     class Main:
         def __init__(self):
             current_playstyle = load_toml_as_dict("cfg/bot_config.toml").get("current_playstyle", "default_up.pyla")
@@ -531,7 +537,7 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                     s_time = t_now
                     c = 0
                 self.check_and_handle_brawl_stars_crash()
-                frame = self.window_controller.screenshot()
+                frame, frame_stamp, _ = self.window_controller.screenshot_with_timing()
 
                 _, last_ft = self.window_controller.get_latest_frame()
                 if last_ft > 0 and (t_now - last_ft) > self.window_controller.FRAME_STALE_TIMEOUT:
@@ -549,6 +555,10 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                             break
                     continue
 
+                if frame_stamp == getattr(self, "_processed_at", None):
+                    self.window_controller.wait_for_new_frame(frame_stamp, timeout=.03)
+                    continue
+                self._processed_at = frame_stamp
                 self.manage_time_tasks(frame)
 
                 brawler = self.Stage_manager.brawlers_pick_data[0]['brawler']
@@ -563,8 +573,16 @@ def pyla_main(discord_bot, queue_data, stop_event=None, runtime_control=None):
                         time.sleep(target_period - work_time)
 
     os.makedirs("debug_frames", exist_ok=True)
-    main = Main()
-    main.main()
+    main = Main.__new__(Main)
+    try:
+        main.__init__()
+        main.main()
+    finally:
+        if hasattr(main,"state_checker_stop_event"):
+            main.stop_state_checker()
+        if hasattr(main,"window_controller"):
+            main.window_controller.close()
+            discord_bot.set_window_controller(None)
 
 
 all_brawlers = get_brawler_list()
@@ -612,6 +630,55 @@ def stop_on_window_close(app):
 
 def run_interface(app, local_url, interface_mode):
     """Present the loopback web UI using the selected startup interface."""
+    if interface_mode == "desktop" and "cpyla_native" in sys.builtin_module_names and os.getenv("CPYLA_WEBVIEW") != "1":
+        import cpyla_native
+        from werkzeug.serving import make_server
+        server = make_server("127.0.0.1", int(local_url.rsplit(":", 1)[1]), app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        manager = app.config["runtime_manager"]
+        def command(name):
+            if name.startswith("option/"):
+                import toml
+                _, key, value = name.split("/")
+                if key not in {"game_objects", "pathfinding", "predictive_aim"}:
+                    raise ValueError(key)
+                path = Path("cfg/cpyla.toml")
+                data = toml.load(str(path))
+                if value == "read":
+                    return "1" if data.get(key) else "0"
+                data[key] = value == "1"
+                temp = path.with_suffix(".tmp")
+                temp.write_text(toml.dumps(data),encoding="utf-8")
+                temp.replace(path)
+                from utils import invalidate_toml_cache
+                invalidate_toml_cache(path)
+                return "Saved for the next session."
+            if name == "open":
+                open_browser_later(local_url)
+                return local_url
+            if name == "status":
+                state = manager.get_status()
+                queue = app.config["data_service"].get_queue_data()
+                current = queue[0].get("brawler", "") if queue else ""
+                return f"{state['state'].upper()}    /    {len(queue)} queued    {current}    {state.get('last_error') or ''}"
+            if name == "start":
+                with app.app_context():
+                    response, _ = app.config["start_runtime"]()
+                    result = response.get_json()
+            else:
+                result = {"pause": manager.pause, "stop": manager.stop}[name]()
+            return result.get("message", "")
+        try:
+            if cpyla_native.dashboard(command):
+                print("DirectX unavailable, switching to browser")
+                open_browser_later(local_url)
+                thread.join()
+        finally:
+            stop_on_window_close(app)()
+            server.shutdown()
+            server.server_close()
+        return
     if interface_mode == "desktop":
         from desktop import import_webview, run_webview
 

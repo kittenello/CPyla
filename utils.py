@@ -52,6 +52,12 @@ PROJECT_ROOT = _get_project_root()
 
 
 def resolve_project_path(*parts) -> Path:
+    if parts in (("latest_brawler_data.json",), ("cfg","match_history.csv")):
+        from instances import profile
+        if profile.get():
+            folder = PROJECT_ROOT / "instances" / profile.get()
+            folder.mkdir(parents=True,exist_ok=True)
+            return folder / parts[-1]
     return PROJECT_ROOT.joinpath(*parts)
 
 
