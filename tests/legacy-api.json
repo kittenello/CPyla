@@ -1,0 +1,274 @@
+{
+  "queue": [
+    200,
+    {
+      "items": []
+    }
+  ],
+  "runtime/status": [
+    200,
+    {
+      "ok": true,
+      "runtime": {
+        "is_running": false,
+        "last_error": "",
+        "session_started_at": null,
+        "state": "idle"
+      }
+    }
+  ],
+  "runtime/logs": [
+    200,
+    {
+      "logs": [],
+      "ok": true
+    }
+  ],
+  "history": [
+    200,
+    {
+      "date_filter": {
+        "end_date": null,
+        "inclusive": true,
+        "start_date": null
+      },
+      "items": [],
+      "session_summary": {
+        "active": false,
+        "losses": 0,
+        "started_at": null,
+        "total_matches": 0,
+        "trophy_delta": 0,
+        "win_rate": 0.0,
+        "wins": 0
+      },
+      "summary": {
+        "loss_rate": 0.0,
+        "losses": 0,
+        "total_matches": 0,
+        "tracked_brawlers": 0,
+        "win_rate": 0.0,
+        "wins": 0
+      }
+    }
+  ],
+  "playstyles": [
+    200,
+    {
+      "current": {
+        "author": "Slarck-Steam",
+        "brawlers": [
+          "all"
+        ],
+        "date": "2026-05-11",
+        "description": "Feita para Obliterar, Boa pra brawlers com muito dano e com time to kill rapido",
+        "filename": "universal_smart_v5_Slarckvul_Eddition.pyla",
+        "gamemodes": [
+          "all"
+        ],
+        "is_active": true,
+        "name": "Slarckvul RUSH mode - Aggressive"
+      },
+      "items": [
+        {
+          "author": "Official",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-04-23",
+          "description": "Default logic, when target is RIGHT",
+          "filename": "default_right.pyla",
+          "gamemodes": [
+            "3v3",
+            "5v5"
+          ],
+          "is_active": false,
+          "name": "Default - RIGHT"
+        },
+        {
+          "author": "Official",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-04-23",
+          "description": "Default logic, when target is UP",
+          "filename": "default_up.pyla",
+          "gamemodes": [
+            "3v3",
+            "5v5"
+          ],
+          "is_active": false,
+          "name": "Default - UP"
+        },
+        {
+          "author": "Official",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-04-23",
+          "description": "Follow teammates when no enemies",
+          "filename": "follower.pyla",
+          "gamemodes": [
+            "all"
+          ],
+          "is_active": false,
+          "name": "Follower"
+        },
+        {
+          "author": "Official",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-04-24",
+          "description": "Follow teammates when no enemies and avoids showdown gas",
+          "filename": "team_showdown.pyla",
+          "gamemodes": [
+            "trio showdown"
+          ],
+          "is_active": false,
+          "name": "Showdown Follower"
+        },
+        {
+          "author": "Official",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-07-04",
+          "description": "Follow teammates or try to get closer to the center when no enemies and avoids showdown gas",
+          "filename": "showdown_survivor.pyla",
+          "gamemodes": [
+            "trio showdown"
+          ],
+          "is_active": false,
+          "name": "Showdown Survivor"
+        },
+        {
+          "author": "Slarck-Steam",
+          "brawlers": [
+            "all"
+          ],
+          "date": "2026-05-11",
+          "description": "Feita para Obliterar, Boa pra brawlers com muito dano e com time to kill rapido",
+          "filename": "universal_smart_v5_Slarckvul_Eddition.pyla",
+          "gamemodes": [
+            "all"
+          ],
+          "is_active": true,
+          "name": "Slarckvul RUSH mode - Aggressive"
+        }
+      ]
+    }
+  ],
+  "settings/general": [
+    200,
+    {
+      "auto_load_queue_on_startup": true,
+      "brawl_stars_package": "com.supercell.brawlstars",
+      "cpu_or_gpu": "auto",
+      "default_trophy_target": 1000,
+      "emulator_port": 5037,
+      "interface_mode": "desktop",
+      "max_fps": "auto",
+      "play_order": "in_order",
+      "player_tag": "",
+      "run_for_minutes": 0,
+      "trophies_multiplier": 1,
+      "usage_stats": true,
+      "used_threads": "auto"
+    }
+  ],
+  "settings/bot": [
+    200,
+    {
+      "current_playstyle": "universal_smart_v5_Slarckvul_Eddition.pyla",
+      "entity_detection_confidence": 0.55,
+      "gadget_pixels_minimum": 1300.0,
+      "hypercharge_pixels_minimum": 1800.0,
+      "idle_pixels_minimum": 75000.0,
+      "minimum_movement_delay": 0.1,
+      "perceived_tile_size": 54,
+      "play_again_on_win": false,
+      "seconds_to_hold_attack_after_reaching_max": 1.5,
+      "state_detection_confidence": 0.75,
+      "super_pixels_minimum": 1800.0,
+      "unstuck_movement_delay": 2.4,
+      "unstuck_movement_hold_time": 1.4,
+      "wall_detection_confidence": 0.6
+    }
+  ],
+  "settings/timers": [
+    200,
+    {
+      "check_if_brawl_stars_crashed": 5.0,
+      "frozen_screen_restart": 60.0,
+      "gadget": 0.1,
+      "hypercharge": 0.1,
+      "idle": 3.0,
+      "no_detection_proceed": 8.0,
+      "no_detections_restart": 300.0,
+      "state_check": 3.0,
+      "super": 0.1,
+      "wall_detection": 0.2
+    }
+  ],
+  "settings/debug": [
+    200,
+    {
+      "advanced_debug_visuals": false,
+      "debug_view": false,
+      "debug_view_fps": 30,
+      "match_logging": false,
+      "press_showdown_exit": true,
+      "re_apply_movement": false,
+      "record_debug_preview_clips": false,
+      "state_finder_debug": false,
+      "verbose_debug": false
+    }
+  ],
+  "settings/webhook": [
+    200,
+    {
+      "_secret_status": {
+        "discord_bot_token": {
+          "configured": false,
+          "length": 0,
+          "masked": ""
+        },
+        "telegram_token": {
+          "configured": false,
+          "length": 0,
+          "masked": ""
+        },
+        "webhook_url": {
+          "configured": false,
+          "length": 0,
+          "masked": ""
+        }
+      },
+      "discord_bot_token": "",
+      "discord_guild_id": "",
+      "discord_id": "",
+      "ping_every_x_match": 0,
+      "ping_every_x_minutes": 0,
+      "ping_when_stuck": true,
+      "ping_when_target_is_reached": true,
+      "telegram_chat_id": "",
+      "telegram_token": "",
+      "webhook_url": ""
+    }
+  ],
+  "runtime/start": [
+    400,
+    {
+      "code": "EMPTY_QUEUE",
+      "message": "Queue is empty.",
+      "ok": false,
+      "runtime": {
+        "is_running": false,
+        "last_error": "",
+        "session_started_at": null,
+        "state": "idle"
+      }
+    }
+  ]
+}

@@ -1,0 +1,1145 @@
+[
+  {
+    "style": "default_right.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      100,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -240,
+      -60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      100,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      240,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_right.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      0,
+      -100
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -240,
+      -60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      0,
+      -100
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      240,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "default_up.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -240,
+      -60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      240,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "follower.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -240,
+      -60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      240,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "showdown_survivor.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -240,
+      -60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -220,
+      -40
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -260,
+      0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      240,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      220,
+      40
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "team_showdown.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      740,
+      60
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "shelly",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -100.0,
+      0.0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 0.0
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "shelly",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      24.253562503633297,
+      -97.01425001453319
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 11
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "shelly",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -17.88854381999832,
+      98.38699100999074
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 11
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "shelly",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      17.88854381999832,
+      -98.38699100999074
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "attack"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 14.1
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "shelly",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      99.67290481146757,
+      8.08158687660548
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 14.1
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "hank",
+    "t": 10,
+    "enemy": null,
+    "move": [
+      -100.0,
+      0.0
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 0.0
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "hank",
+    "t": 11,
+    "enemy": [
+      1200,
+      600
+    ],
+    "move": [
+      -97.01425001453319,
+      -24.253562503633297
+    ],
+    "actions": [
+      "hypercharge",
+      "super",
+      "gadget",
+      "down"
+    ],
+    "persistent": {
+      "time_since_holding_attack": 11,
+      "last_gadget_use": 11
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "hank",
+    "t": 12,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -98.38699100999074,
+      -17.88854381999832
+    ],
+    "actions": [],
+    "persistent": {
+      "time_since_holding_attack": 11,
+      "last_gadget_use": 11
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "hank",
+    "t": 14.1,
+    "enemy": [
+      1180,
+      580
+    ],
+    "move": [
+      -98.38699100999074,
+      -17.88854381999832
+    ],
+    "actions": [
+      "up"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 11
+    }
+  },
+  {
+    "style": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "brawler": "hank",
+    "t": 19,
+    "enemy": [
+      1700,
+      600
+    ],
+    "move": [
+      99.67290481146757,
+      8.08158687660548
+    ],
+    "actions": [
+      "hypercharge",
+      "super"
+    ],
+    "persistent": {
+      "time_since_holding_attack": null,
+      "last_gadget_use": 11
+    }
+  }
+]

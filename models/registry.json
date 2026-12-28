@@ -1,0 +1,161 @@
+[
+  {
+    "id": "closeTileDetector",
+    "file": "closeTileDetector.onnx",
+    "sha256": "3d0607ca2c5e1b5b86ff361600ccc8f30ec0b2b86a2074c2ac1d2746fb653b4d",
+    "inputs": [
+      [
+        "images",
+        "tensor(float)",
+        [
+          1,
+          3,
+          640,
+          640
+        ]
+      ]
+    ],
+    "outputs": [
+      [
+        "output0",
+        "tensor(float)",
+        [
+          1,
+          7,
+          8400
+        ]
+      ]
+    ],
+    "handler": "unused"
+  },
+  {
+    "id": "mainInGameModel",
+    "file": "mainInGameModel.onnx",
+    "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683",
+    "inputs": [
+      [
+        "images",
+        "tensor(float)",
+        [
+          1,
+          3,
+          384,
+          640
+        ]
+      ]
+    ],
+    "outputs": [
+      [
+        "output0",
+        "tensor(float)",
+        [
+          1,
+          13,
+          5040
+        ]
+      ]
+    ],
+    "classes": {
+      "0": "player",
+      "1": "teammate",
+      "2": "enemy",
+      "3": "teammate_spawnable",
+      "4": "enemy_spawnable",
+      "5": "ignored_spawnable"
+    },
+    "version": "entities_v16_20k_n_640/weights/best.pt (30 epochs from entities_v8_ignore_n_640; v16 native 720p render)",
+    "handler": "pose"
+  },
+  {
+    "id": "PylaGamemodeElementsDetectorV1",
+    "file": "PylaGamemodeElementsDetectorV1.onnx",
+    "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47",
+    "inputs": [
+      [
+        "images",
+        "tensor(float)",
+        [
+          1,
+          3,
+          384,
+          640
+        ]
+      ]
+    ],
+    "outputs": [
+      [
+        "output0",
+        "tensor(float)",
+        [
+          1,
+          11,
+          5040
+        ]
+      ]
+    ],
+    "classes": {
+      "0": "ball",
+      "1": "power_cube",
+      "2": "box",
+      "3": "teammate_indicator"
+    },
+    "version": "gamemode_v8_n_640",
+    "handler": "pose"
+  },
+  {
+    "id": "tileDetector",
+    "file": "tileDetector.onnx",
+    "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622",
+    "inputs": [
+      [
+        "images",
+        "tensor(float)",
+        [
+          1,
+          3,
+          480,
+          832
+        ]
+      ]
+    ],
+    "outputs": [
+      [
+        "class_ids",
+        "tensor(uint8)",
+        [
+          1,
+          480,
+          832
+        ]
+      ],
+      [
+        "confidence",
+        "tensor(float)",
+        [
+          1,
+          480,
+          832
+        ]
+      ]
+    ],
+    "classes": {
+      "0": "ground",
+      "1": "wall",
+      "2": "bush",
+      "3": "rope_fence",
+      "4": "water",
+      "5": "out_of_bounds",
+      "6": "indestructible_wall",
+      "7": "jump_pad",
+      "8": "teleport",
+      "9": "heal_pad",
+      "10": "speed",
+      "11": "slow",
+      "12": "damage",
+      "13": "fragile",
+      "14": "gas"
+    },
+    "version": "terrain20k_v16_fine_832/weights/best.pt",
+    "handler": "terrain"
+  }
+]
