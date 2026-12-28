@@ -29,6 +29,27 @@ J settings(fs::path cfg) {
     w["telegram_enabled"] = false;
     return out;
 }
+static std::optional<int> estimateTrophies(int before, int streak, const string &result, int multiplier) {
+    if (multiplier < 1 || multiplier > 10 || before < 0 || before > 10000000)
+        return {};
+    static constexpr std::pair<int, int> wins[] = {
+        {1999, 10}, {2499, 8}, {2799, 6}, {2999, 4}, {3099, 2}, {INT_MAX, 1}};
+    static constexpr std::pair<int, int> losses[] = {
+        {49, 0}, {299, 1}, {599, 2}, {799, 3}, {999, 4}, {1099, 5}, {1199, 6}, {1299, 7},
+        {1499, 8}, {1799, 9}, {3999, 10}, {INT_MAX, 15}};
+    int delta = 0;
+    if (result == "victory") {
+        auto [limit, gain] = *std::ranges::find_if(wins, [before](auto row) { return before <= row.first; });
+        delta = gain * multiplier + (before < 2000 ? std::clamp(streak - 1, 0, 10) : 0);
+    } else if (result == "defeat") {
+        auto [limit, loss] = *std::ranges::find_if(losses, [before](auto row) { return before <= row.first; });
+        delta = -loss;
+    } else if (result != "draw")
+        return {};
+    int floor = before >= 2000 ? 2000 : before >= 1000 ? 1000 : 0;
+    return std::clamp(before + delta, floor, 10000000);
+}
+
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
     Decision d;
     d.reason = "release";
@@ -75,14 +96,28 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 item["win_streak"] = item.value("win_streak", 0) + 1;
             } else if (result == "defeat")
                 item["win_streak"] = 0;
+            J before = nullptr, after = nullptr, delta = nullptr;
+            if (cfg["native"].value("estimate_trophies", false) && item.contains("trophies")) {
+                int old = item.at("trophies").get<int>();
+                auto next = estimateTrophies(old, item.value("win_streak", 0), result,
+                                             cfg["general"].value("trophies_multiplier", 1));
+                if (next) {
+                    before = old;
+                    after = *next;
+                    delta = *next - old;
+                    item["trophies"] = *next;
+                }
+            }
             auto &history = data["history"];
             history.push_back({{"brawler", name},
                                {"result", result},
                                {"screen", state},
                                {"win_streak", item.value("win_streak", 0)},
                                {"date_time", dateTime()},
-                               {"trophy_after", nullptr},
-                               {"trophy_delta", nullptr},
+                               {"trophy_before", before},
+                               {"trophy_after", after},
+                               {"trophy_delta", delta},
+                               {"trophy_source", after.is_null() ? "unknown" : "estimated"},
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
             if (history.size() > 5000)
@@ -115,21 +150,34 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             if (pick == 4) {
                 picked = name;
                 pick = 0;
+                selectionAttempts = 0;
                 lastClick = t;
-            } else if (pick == 0 && tap("brawlers_menu"))
-                pick = 1;
+            } else {
+                if (pick && t - lastClick > 8)
+                    pick = 0;
+                if (selectionAttempts >= 3)
+                    d.reason = "Brawler selection timed out. Select manually or restart the session.";
+                else if (pick == 0 && tap("brawlers_menu")) {
+                    ++selectionAttempts;
+                    pick = 1;
+                }
+            }
         } else if (t - lastClick > 4)
             tap("proceed");
     } else if (state == "brawler_menu_search" || state == "brawler_menu_heart") {
         if (pick == 1 && tap("brawler_search"))
             pick = 2;
-        else if (pick == 2 && tap("text:" + name))
-            pick = 3;
+        else if (pick == 2) {
+            static const auto brawlers = load("cfg/brawlers_info.json");
+            auto search = brawlers.value(name, J::object()).value("actual_name", name);
+            if (tap("text:" + search))
+                pick = 3;
+        }
         else if (pick == 3 && tap("first_brawler_icon"))
             pick = 5;
     } else if (state == "powerpoint" && pick == 5) {
-        d.reason = "Confirm brawler manually, then return to lobby";
-        pick = 4;
+        if (tap("select_brawler"))
+            pick = 4;
     } else if (state == "friend_menu_icon")
         tap("exit_friend_menu");
     else if (state == "star_drop" && !lastResult.empty())

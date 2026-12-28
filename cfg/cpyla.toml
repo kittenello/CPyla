@@ -1,5 +1,6 @@
 devices = []
 game_objects = true
+estimate_trophies = false
 pathfinding = true
 predictive_aim = true
 tracking = true

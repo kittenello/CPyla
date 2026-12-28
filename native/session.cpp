@@ -177,7 +177,8 @@ J historyView(const J &list, J since, const J &q) {
         row["date_sort"] = date;
         row["playstyle_gamemodes"] = J::array();
         row["power_level"] = nullptr;
-        row["trophy_before"] = nullptr;
+        if (!row.contains("trophy_before"))
+            row["trophy_before"] = nullptr;
         auto &recent = g["recent_matches"];
         recent.insert(recent.begin(), row);
         if (recent.size() > 8)
@@ -510,6 +511,7 @@ J styles(const J &config) {
 }
 void validate(J &cfg) {
     auto &n = cfg.at("native");
+    check(n.value("estimate_trophies", J(false)).is_boolean(), "Expected estimate_trophies checkbox");
     for (string k : {"confirmed", "menu", "nvdec", "tracking", "predictive_aim", "pathfinding",
                      "game_objects", "objectives", "target_lock"})
         check(n.at(k).is_boolean(), "Expected checkbox " + k);

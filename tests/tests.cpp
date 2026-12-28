@@ -96,6 +96,33 @@ int main() try {
     for (int i = 7; i < 13; i++)
         flow.process(screen, i, data, cfg, true);
     check(data["history"].size() == 1 && data["queue"][0]["wins"] == 1, "Duplicate result");
+    flow = {};
+    cfg["native"]["estimate_trophies"] = true;
+    data = {{"queue", J::array({J{{"brawler", "shelly"}, {"type", "trophies"}, {"trophies", 995}, {"push_until", 1005}}})},
+            {"history", J::array()}};
+    screen.state = "match";
+    flow.process(screen, 1, data, cfg, true);
+    screen.state = "victory";
+    flow.process(screen, 2, data, cfg, true);
+    flow.process(screen, 3, data, cfg, true);
+    check(data["queue"].empty() && data["history"][0]["trophy_after"] == 1005 &&
+              data["history"][0]["trophy_delta"] == 10 && data["history"][0]["trophy_source"] == "estimated",
+          "Estimated trophy goal");
+    flow = {};
+    data["queue"] = J::array({J{{"brawler", "elprimo"}, {"automatically_pick", true}}});
+    double t = 10;
+    auto transition = [&](string state) {
+        screen.state = state;
+        flow.process(screen, t, data, cfg, true);
+        return flow.process(screen, t += 2, data, cfg, true).actions;
+    };
+    check(transition("lobby_menu") == vector<string>{"brawlers_menu"}, "Open roster");
+    check(transition("brawler_menu_search") == vector<string>{"brawler_search"}, "Open search");
+    check(transition("brawler_menu_heart") == vector<string>{"text:El Primo"}, "Display name");
+    check(transition("brawler_menu_search") == vector<string>{"first_brawler_icon"}, "Pick search result");
+    check(transition("powerpoint") == vector<string>{"select_brawler"}, "Confirm brawler");
+    transition("lobby_menu");
+    check(flow.picked == "elprimo", "Return to lobby after selection");
     std::cout << "Contracts OK\n";
     return 0;
 } catch (std::exception &e) {

@@ -132,6 +132,7 @@ struct Flow {
     int count = 0, pick = 0;
     double lastClick = -10, matchStart = 0, restUntil = 0;
     bool inMatch = false;
+    int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
 };
 struct Service {
