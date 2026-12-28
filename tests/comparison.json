@@ -1,0 +1,299 @@
+[
+  {
+    "legacy": {
+      "provider": "DmlExecutionProvider",
+      "frame": [
+        720,
+        1280,
+        3
+      ],
+      "cold_ms": 1242.9537000134587,
+      "counts": [
+        {
+          "player": 1,
+          "teammate": 2,
+          "enemy": 2
+        },
+        {
+          "wall": 75,
+          "bush": 33,
+          "out_of_bounds": 80
+        },
+        {
+          "ball": 1
+        }
+      ],
+      "runs": [
+        [
+          15.192099963314831,
+          18.56440003030002,
+          21.323499968275428
+        ],
+        [
+          16.029300051741302,
+          65.60880003962666,
+          73.7255000276491
+        ],
+        [
+          58.70770011097193,
+          79.12659994326532,
+          89.7415999788791
+        ]
+      ]
+    },
+    "cpp": {
+      "cold_ms": 1469.8640999849886,
+      "counts": {
+        "ball": 1,
+        "enemy": 2,
+        "player": 1,
+        "teammate": 2
+      },
+      "handles": 779,
+      "loops": 100,
+      "median_ms": {
+        "PylaGamemodeElementsDetectorV1": 20.22260008379817,
+        "mainInGameModel": 15.97190008033067,
+        "post_ms": 0.5538000259548426,
+        "prepare_ms": 2.016899990849197,
+        "tileDetector": 28.188499971292913,
+        "total_ms": 72.08249997347593
+      },
+      "peak_mib": 372.12109375,
+      "provider": {
+        "PylaGamemodeElementsDetectorV1": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+        },
+        "mainInGameModel": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+        },
+        "tileDetector": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+        }
+      },
+      "rss_mib": 370.59375,
+      "runs": [
+        [
+          65.91609993483871,
+          95.07519996259362,
+          106.04099999181926
+        ],
+        [
+          75.40879992302507,
+          96.64520004298538,
+          100.25050002150238
+        ],
+        [
+          72.77099997736514,
+          95.54560005199164,
+          107.13299992494285
+        ]
+      ],
+      "source": "docs/debug_view.png"
+    }
+  },
+  {
+    "legacy": {
+      "provider": "DmlExecutionProvider",
+      "frame": [
+        720,
+        1280,
+        3
+      ],
+      "cold_ms": 1408.8392000412568,
+      "counts": [
+        {
+          "player": 1,
+          "teammate": 2,
+          "enemy": 2
+        },
+        {
+          "wall": 75,
+          "bush": 33,
+          "out_of_bounds": 80
+        },
+        {
+          "ball": 1
+        }
+      ],
+      "runs": [
+        [
+          78.3967999741435,
+          108.95050002727658,
+          112.96719999518245
+        ],
+        [
+          77.39440002478659,
+          108.99800003971905,
+          123.02439997438341
+        ],
+        [
+          86.52550005353987,
+          112.02700005378574,
+          122.70060006994754
+        ]
+      ]
+    },
+    "cpp": {
+      "cold_ms": 1415.2796999551356,
+      "counts": {
+        "ball": 1,
+        "enemy": 2,
+        "player": 1,
+        "teammate": 2
+      },
+      "handles": 779,
+      "loops": 100,
+      "median_ms": {
+        "PylaGamemodeElementsDetectorV1": 24.20049998909235,
+        "mainInGameModel": 18.345799995586276,
+        "post_ms": 0.5499999970197678,
+        "prepare_ms": 1.9958000630140305,
+        "tileDetector": 31.193400034680963,
+        "total_ms": 78.28589994460344
+      },
+      "peak_mib": 372.015625,
+      "provider": {
+        "PylaGamemodeElementsDetectorV1": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+        },
+        "mainInGameModel": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+        },
+        "tileDetector": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+        }
+      },
+      "rss_mib": 370.48828125,
+      "runs": [
+        [
+          76.12370001152158,
+          105.99640000145882,
+          125.44490001164377
+        ],
+        [
+          77.69030006602407,
+          104.19830004684627,
+          117.65309993643314
+        ],
+        [
+          80.30740008689463,
+          110.79750000499189,
+          127.24940001498908
+        ]
+      ],
+      "source": "docs/debug_view.png"
+    }
+  },
+  {
+    "legacy": {
+      "provider": "DmlExecutionProvider",
+      "frame": [
+        720,
+        1280,
+        3
+      ],
+      "cold_ms": 1432.239199988544,
+      "counts": [
+        {
+          "player": 1,
+          "teammate": 2,
+          "enemy": 2
+        },
+        {
+          "wall": 75,
+          "bush": 33,
+          "out_of_bounds": 80
+        },
+        {
+          "ball": 1
+        }
+      ],
+      "runs": [
+        [
+          80.43530001305044,
+          116.83090007863939,
+          126.40960002318025
+        ],
+        [
+          75.56469994597137,
+          104.49170006904751,
+          132.3118000291288
+        ],
+        [
+          47.18300001695752,
+          91.73720004037023,
+          109.56919996533543
+        ]
+      ]
+    },
+    "cpp": {
+      "cold_ms": 1517.496500047855,
+      "counts": {
+        "ball": 1,
+        "enemy": 2,
+        "player": 1,
+        "teammate": 2
+      },
+      "handles": 779,
+      "loops": 100,
+      "median_ms": {
+        "PylaGamemodeElementsDetectorV1": 13.820699998177588,
+        "mainInGameModel": 11.661700089462101,
+        "post_ms": 0.5524000152945518,
+        "prepare_ms": 1.970799989067018,
+        "tileDetector": 16.744800028391182,
+        "total_ms": 46.44659999758005
+      },
+      "peak_mib": 371.421875,
+      "provider": {
+        "PylaGamemodeElementsDetectorV1": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+        },
+        "mainInGameModel": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+        },
+        "tileDetector": {
+          "provider": "DirectML",
+          "reason": "",
+          "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+        }
+      },
+      "rss_mib": 369.89453125,
+      "runs": [
+        [
+          46.1667999625206,
+          69.80820000171661,
+          77.8438999550417
+        ],
+        [
+          41.9276999309659,
+          62.718500033952296,
+          64.52060001902282
+        ],
+        [
+          49.22480008099228,
+          78.02310003899038,
+          96.23529994860291
+        ]
+      ],
+      "source": "docs/debug_view.png"
+    }
+  }
+]

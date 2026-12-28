@@ -1,34 +1,68 @@
-# CPyla
+# CPyla · Windows x64 · 0.1 preview
 
-Windows x64 fork of [PylaAI 0.8.23](https://github.com/PylaAI/PylaAI/tree/1e045bbc3ff6c5c21d964cdd6b2720544f81fa02). The C++23 migration is in progress. The desktop controls use Dear ImGui and DirectX 11. The native engine runs ONNX Runtime, filters pose detections, converts terrain masks into obstacles, plans local routes, predicts shots and schedules joystick input.
+Экспериментальная сборка для локального тестирования. Полная совместимость со старой версией пока не подтверждена. Проверки, отличия и ограничения перечислены в [MIGRATION.md](MIGRATION.md).
 
-The portable build includes CPython for the original strategy interpreter, emulator integration, match and lobby logic, Discord and the local web dashboard. Keep the executable and its supporting files together.
+## Запуск
 
-## Run
+1. Распакуйте один архив целиком в отдельную папку. Сохраняйте обе версии раздельно. Для первого запуска используйте **CPyla-flask-win64.zip**. Вариант **CPyla-native-win64.zip** показывает ту же панель без интерпретатора. Сборка **core-only** предназначена для терминала.
+2. Запустите **CPyla.exe** обычным пользователем. Откроется панель на случайном порту 127.0.0.1. При повторном запуске откроется существующая панель. **«Выход»** останавливает все сессии. Закрытие вкладки оставляет ядро и панель работать.
+3. Включите ADB в эмуляторе и откройте тренировочный режим вручную. Нажмите **«Обновить ADB»**, выберите serial в верхней строке. Если устройство доступно только по TCP, подключите именно его через **platform-tools**. Например, для порта 5555 выполните `./platform-tools/adb.exe connect 127.0.0.1:5555`. Подставьте порт из настроек своего эмулятора.
+4. После выбора устройства добавьте бойца в **Brawlers** и выберите стратегию в **Playstyles**. Для первой проверки используйте цель в победах. Трофеи автоматически не начисляются. На каждом serial своя очередь.
+5. Откройте **«Профиль и ввод»**. Проверьте координаты в системе 1920 × 1080 для альбомного изображения 16:9. Симметричные чёрные поля задаются в пикселях исходного кадра. Подтвердите раскладку и сохраните. До подтверждения старт заблокирован. Действия в меню выключены отдельно. Для неподтверждённых экранов, нестандартных наград и выбора бойца может потребоваться ручное продолжение.
+6. Нажмите **Start**. Чтобы продолжить после **Pause**, снова нажмите **Start**. Для изменения профиля остановите сессию. Диагностика, групповые команды, экспорт и импорт JSON доступны в том же окне. При перемещении приложения в другую папку настройки можно перенести через экспорт и импорт.
 
-1. Extract the complete Windows archive into a writable folder.
-2. Start the Android emulator, enable ADB and use landscape 1920 × 1080 for the original button layout.
-3. Launch `CPyla.exe`. Select **Queue and settings** to configure your brawlers and emulator.
-4. Choose the options for the next session and select **Start / resume**.
+Чтобы вернуться к простым нажатиям, выключите упреждение. Чтобы убрать дополнительные изменения, выключите поиск пути, сглаживание, удержание цели, компенсацию камеры, выход из тупика и подбор кубов. Отключение игровых объектов убирает третий запуск модели. Проверки свежести и отпускание касаний действуют всегда. Старый код доступен в Git на коммите 0130359.
 
-`CPyla.exe --self-test` tests the native engine, a synthetic H.264 stream, a hidden desktop frame, local UI routes and model execution. An optional absolute path to the upstream debug image also runs a simulated match with mock input. `--benchmark` targets a connected emulator. Original options include `--headless`, `--no-console` and `--no-webapp`.
+## Устройство программы
 
-## Settings
+**cpyla-engine.exe** содержит все игровые функции. Вариант Flask запускает отдельный **ui/python.exe** с HTTP-адаптером. Вариант native-web обслуживает интерфейс в **CPyla.exe**. Данные устройств находятся в `%LOCALAPPDATA%\CPyla\<идентификатор папки>\profiles\<serial в hex>\`. Файл profile.json объединяет очередь, настройки и историю, profile.bak содержит предыдущее состояние. Введённые ключи уведомлений хранятся локально. Не публикуйте содержимое этой папки. Прямое редактирование cfg влияет на новые профили.
 
-Edit `cfg/cpyla.toml` while the application is closed. The initial 65 ms latency and 1500 pixels/s projectile speed are estimates at 1920 × 1080. Override individual speeds under `[speeds]` with lowercase brawler names. The original tap behavior is available by disabling predictive aim.
+Уведомления Telegram и исходящий Discord webhook включаются отдельно в Settings. Отправляется только текст. Удалённых команд и сбора статистики нет. Для импорта стратегии требуется право записи в playstyles. Ограничения импорта приведены в отчёте.
 
-Set `devices = ["emulator-5554", "emulator-5556"]` above the speeds table to run a shared queue on two connected ADB serials. Use distinct devices. An empty list selects the original discovery logic. Secondary devices store progress and match history in `instances/<hex serial>/`. The dashboard and Discord display the first device. Model sessions are shared within the process.
+## Командная строка
 
-The default package uses DirectML with CPU fallback. NVDEC uses the CUDA hardware decoder when available. Set `CPYLA_NVDEC=0` for software decoding, `CPYLA_WEBVIEW=1` for the upstream desktop UI or `CPYLA_ORT=compat` for the Python session backend. `CPYLA_TRT=1` requests FP16 on a separate ONNX Runtime GPU build with the TensorRT provider, CUDA and TensorRT installed. The packaged DirectML distribution does not ship those libraries. Frame conversion still uses host memory.
+Выполняйте из распакованного каталога. Для команд с устройством сначала запустите движок в одном терминале, затем используйте второй терминал. Вариант с панелью уже запускает движок.
 
-## Models
+```powershell
+./cpyla-engine.exe --help
+./cpyla-engine.exe --self-test
+./cpyla-engine.exe --self-test --provider cpu
+./cpyla-engine.exe --benchmark
+./cpyla-engine.exe --decode tests/720.h264p --nvdec
+./cpyla-engine.exe --replay tests/match.json --step
+./cpyla-engine.exe --headless --config cfg
+```
 
-The upstream entity and terrain networks are included. [Game elements V1](https://github.com/AngelFireLA/BrawlStarsBotMaking/tree/4adcb5f0e043e8376d55e993c620e12820565229/models/gamemode%20elements%20detection) adds ball, power cube, box and teammate indicator detections to the `game_objects` dictionary in playstyles. Existing strategies keep their own targeting rules. The referenced model catalog did not include projectile detector weights. No closed-source 0.9 runtime is included.
+```powershell
+./cpyla-engine.exe --command devices
+./cpyla-engine.exe --device emulator-5554 --command status
+./cpyla-engine.exe --device emulator-5554 --request GET /api/settings/buttons
+./cpyla-engine.exe --device emulator-5554 --request POST /api/queue --body item.json
+./cpyla-engine.exe --device emulator-5554 --request PUT /api/settings/native --body controls.json
+./cpyla-engine.exe --device emulator-5554 --command start
+./cpyla-engine.exe --device emulator-5554 --command pause
+./cpyla-engine.exe --device emulator-5554 --command resume
+./cpyla-engine.exe --device emulator-5554 --command stop
+./cpyla-engine.exe --command exit
+```
 
-## Build
+Пример item.json — `{"brawler":"shelly","type":"wins","push_until":1}`. Для controls.json после сверки кнопок подойдёт `{"confirmed":true,"menu":false}`. Для завершения приложения с панелью используйте «Выход». Команда exit в CLI адресована только ядру.
 
-Use x64 PowerShell, Python 3.11.9, Visual Studio with Desktop development with C++, CMake 3.24 or newer and Git. Run `./build.ps1` from the checkout. The script downloads the embedded interpreter, Android platform tools, pinned ONNX Runtime headers and Dear ImGui. Build into a fresh output directory when changing dependencies.
+При остановленном движке можно проверить и установить доверенную модель командой `./cpyla-engine.exe --install-model mainInGameModel файл.onnx`. Возврат к штатным весам — `./cpyla-engine.exe --restore-model mainInGameModel`. Требуется совпадение имён, типов, размеров и порядка выходов. Проверка не доказывает правильность меток, точность или безопасность сторонних весов.
 
-## Attribution
+## Сборка из исходников
 
-See [original documentation and authors](UPSTREAM.md), [CC BY-NC 4.0](LICENSE) and [Dear ImGui license](ImGui-LICENSE.txt). The DirectX window setup is adapted from the Dear ImGui Win32 example. CPyla is an unofficial noncommercial fork.
+Windows x64, Visual Studio 2022 Build Tools с Desktop development with C++ и Windows SDK, CMake 3.24+, PowerShell 7, curl.exe и 7-Zip x64 в Program Files. Только для создания Flask-пакета нужны py -3.11 и pip. Запуск уже собранного архива системного Python не требует. Установщик зависимостей сверяет SHA-256 по release/deps.json. Пакеты хранятся в build/deps. Если поставщик заменит файл по прежнему URL, нужен исходный файл с указанным хешем.
+
+```powershell
+./build.ps1 -Profile core-only -Archive
+./build.ps1 -Profile flask -Archive
+./build.ps1 -Profile native-web -Archive
+```
+
+Сборка выполняет CTest. Архивы помещаются в dist. Для проверки чистой распакованной копии используйте `./tests/smoke.ps1 -Root "путь к тестовой копии"`. Для длительного наблюдения за уже запущенной тренировкой используйте `./tests/observe.ps1 -Root "путь к сборке" -Serial "emulator-5554" -Minutes 60`. Скрипт не инициирует игру.
+
+## Происхождение
+
+Неофициальный некоммерческий форк [kittenello/CPyla](https://github.com/kittenello/CPyla/tree/013035977b9a1ef1a4addb1c66b192b969c98f6b) и [PylaAI 0.8.23](https://github.com/PylaAI/PylaAI/tree/1e045bbc3ff6c5c21d964cdd6b2720544f81fa02). Сохранены [авторы и описание оригинала](UPSTREAM.md), [CC BY-NC 4.0](LICENSE) и отдельные лицензии зависимостей. Изменены движок, управление, обработка изображения, сервер и сборка. Сведения о моделях и программных компонентах приведены в отчёте.
+

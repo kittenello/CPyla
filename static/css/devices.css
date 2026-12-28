@@ -1,3 +1,5 @@
+#view-dashboard .profile-switcher-card {display:grid}
+#currentInstances .profile-entry {color:var(--text-primary);font-size:14px;cursor:pointer}
 #deviceStrip {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 3% 10px;padding:8px 0;border-bottom:1px solid var(--border-light);font-size:13px}
 #deviceState {flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c3c9d6}
 #deviceChoice,#devicePanel input:not([type=checkbox]),#devicePanel select {background:#13151e;color:white;border:1px solid #383e4e;border-radius:8px;max-width:210px;padding:8px}

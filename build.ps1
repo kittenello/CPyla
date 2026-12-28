@@ -8,6 +8,7 @@ function Invoke-Step([string]$Executable, [string[]]$Params){
 $d="$PSScriptRoot/build/deps"
 New-Item -ItemType Directory -Force $d | Out-Null
 $seven="$env:ProgramFiles/7-Zip/7z.exe"
+if(!(Test-Path $seven)){throw "Install 7-Zip x64 before building."}
 foreach($dep in (Get-Content release/deps.json -Raw | ConvertFrom-Json)){
  if($dep.name -eq 'python.zip' -and $Profile -ne 'flask'){continue}
  $file="$d/$($dep.name)"
@@ -40,10 +41,10 @@ if(!$SkipTests){Invoke-Step ctest @("--test-dir",$build,"-C","Release","--output
 $dest="dist/$Profile"
 if(Test-Path $dest){$backup="build/previous-$Profile-$([guid]::NewGuid().ToString('N'))";Move-Item -LiteralPath $dest -Destination $backup}
 foreach($dir in "","licenses","platform-tools","docs","tests","scrcpy"){New-Item -ItemType Directory -Force "$dest/$dir"|Out-Null}
-Copy-Item "$out/*.dll","$out/*.exe","LICENSE","UPSTREAM.md","README.md" $dest
+Copy-Item "$out/*.dll","$out/*.exe","LICENSE","UPSTREAM.md","README.md","MIGRATION.md" $dest
 foreach($dir in "images","models","cfg","playstyles"){Copy-Item $dir $dest -Recurse}
 Copy-Item "docs/debug_view.png" "$dest/docs"
-Copy-Item "tests/*.json","tests/*.h264p" "$dest/tests"
+Copy-Item "tests/match.json","tests/strategy.json","tests/720.h264p","tests/1080.h264p" "$dest/tests"
 Copy-Item "scrcpy/scrcpy-server.jar" "$dest/scrcpy"
 Copy-Item "$d/platform-tools/adb*","$d/platform-tools/NOTICE.txt","$d/platform-tools/source.properties" "$dest/platform-tools"
 Copy-Item "$d/dml/LICENSE.txt" "$dest/licenses/DirectML.txt"
@@ -59,6 +60,7 @@ if($Profile -eq "flask"){
  @("python311.zip",".","site-packages") | Set-Content "$dest/ui/python311._pth" -Encoding ascii
  Invoke-Step py @("-3.11","-m","pip","install","--disable-pip-version-check","--no-compile","--require-hashes","--only-binary=:all:","--target","$dest/ui/site-packages","-r","ui/requirements.txt")
  Copy-Item ui/app.py "$dest/ui"
+ if(Test-Path "$dest/ui/site-packages/bin"){Move-Item -LiteralPath "$dest/ui/site-packages/bin" -Destination "build/ui-entrypoints-$([guid]::NewGuid().ToString('N'))"}
 }
 if($Archive){
  $suffix=if($Profile -eq "native-web"){"native"}else{$Profile}

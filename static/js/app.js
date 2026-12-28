@@ -609,7 +609,7 @@ function renderDashboard() {
                 </section>
             </div>
 
-            <section class="panel profile-switcher-card"><div class="profile-heading-copy"><p class="eyebrow">Profiles</p><h3 class="panel-title" id="currentProfileName"></h3></div><div class="profile-list" id="currentInstances"></div></section>
+            <section class="panel profile-switcher-card"><div class="profile-heading-copy"><p class="eyebrow">Profiles</p><h3 class="panel-title" id="currentProfileName">${escapeHtml(runtime.device === "default" ? "Выберите эмулятор в верхнем меню ADB" : runtime.device)}</h3></div><div class="profile-list" id="currentInstances"></div></section>
         </div>`;
 
     document.getElementById("browsePlaystylesBtn")?.addEventListener("click", () => setView("playstyles"));
