@@ -27,9 +27,29 @@ jobs:
         if: matrix.profile == 'flask'
         with:
           python-version: '3.11.9'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/*.zip
+            build/deps/opencv.exe
+            build/deps/*.h
+            build/deps/*.hpp
+            build/deps/*-LICENSE
+          key: windows-deps-${{ matrix.profile }}-${{ hashFiles('release/deps.json') }}
       - name: Build, test and package
         shell: pwsh
-        run: ./build.ps1 -Profile '${{ matrix.profile }}' -Archive
+        run: |
+          try {
+            ./build.ps1 -Profile '${{ matrix.profile }}' -Archive *>&1 |
+              Tee-Object -FilePath build-output.log
+          } catch {
+            if (Test-Path build-output.log) {
+              "~~~text" | Add-Content $env:GITHUB_STEP_SUMMARY
+              Get-Content build-output.log -Tail 30 | Add-Content $env:GITHUB_STEP_SUMMARY
+              "~~~" | Add-Content $env:GITHUB_STEP_SUMMARY
+            }
+            throw
+          }
       - name: Check packaged executable
         shell: pwsh
         run: |
@@ -89,8 +109,10 @@ jobs:
           • CPyla-flask-win64.zip содержит вариант с flask. CPyla-core-only-win64.zip предназначен для терминала.
           • контрольные суммы архивов находятся в SHA256SUMS.txt.
           '@
+          $published = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name'
+          if ($LASTEXITCODE) { throw 'Could not list previous releases' }
           $previous = git tag --merged HEAD --sort=-version:refname |
-            Where-Object { $_ -match '^v\d' -and $_ -ne $env:RELEASE_TAG } | Select-Object -First 1
+            Where-Object { $_ -in $published -and $_ -ne $env:RELEASE_TAG } | Select-Object -First 1
           $base = if ($previous) { $previous } else { '602395d' }
           $changes = @(git log "$base..HEAD" --no-merges --format='- %s (%h)')
           if ($LASTEXITCODE) { throw 'Could not generate the changelog' }

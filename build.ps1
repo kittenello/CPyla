@@ -14,8 +14,21 @@ if(!(Test-Path $seven)){throw "Install 7-Zip x64 before building."}
 foreach($dep in (Get-Content release/deps.json -Raw | ConvertFrom-Json)){
  if($dep.name -eq 'python.zip' -and $Profile -ne 'flask'){continue}
  $file="$d/$($dep.name)"
- if(!(Test-Path $file)){Invoke-Step curl.exe @("-fsSL","--retry","3","-o",$file,$dep.url)}
- if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $dep.sha256){throw "SHA256 mismatch for $file. Use the exact version in release/deps.json."}
+ if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $dep.sha256){continue}
+ Write-Host "Downloading $($dep.name)"
+ $part="$file.part"
+ $verified=$false
+ for($attempt=1;$attempt -le 3;$attempt++){
+  & curl.exe -fsSL --retry 2 --retry-all-errors --connect-timeout 25 --max-time 240 -o $part $dep.url
+  if(!$LASTEXITCODE -and (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -eq $dep.sha256){
+   Move-Item -LiteralPath $part -Destination $file -Force
+   $verified=$true
+   break
+  }
+  Write-Warning "Download or SHA256 check failed for $($dep.name), attempt $attempt of 3"
+  if($attempt -lt 3){Start-Sleep -Seconds (2*$attempt)}
+ }
+ if(!$verified){throw "Could not obtain a verified copy of $($dep.name)"}
 }
 $ff="ffmpeg-N-131011-gd65878e7c9-win64-lgpl-shared"
 if(!(Test-Path "$d/opencv/build/x64/vc16/bin/opencv_world4120.dll")){
