@@ -56,7 +56,7 @@ if(!$SkipTests){Invoke-Step ctest @("--test-dir",$build,"-C","Release","--output
 $dest="dist/$Profile"
 if(Test-Path $dest){$backup="build/previous-$Profile-$([guid]::NewGuid().ToString('N'))";Move-Item -LiteralPath $dest -Destination $backup}
 foreach($dir in "","licenses","platform-tools","docs","tests","scrcpy"){New-Item -ItemType Directory -Force "$dest/$dir"|Out-Null}
-Copy-Item "$out/*.dll","$out/*.exe","LICENSE","UPSTREAM.md","README.md","MIGRATION.md" $dest
+Copy-Item "$out/*.dll","$out/*.exe","LICENSE","README.md" $dest
 foreach($dir in "images","models","cfg","playstyles"){Copy-Item $dir $dest -Recurse}
 Copy-Item "docs/debug_view.png" "$dest/docs"
 Copy-Item "tests/match.json","tests/strategy.json","tests/720.h264p","tests/1080.h264p" "$dest/tests"

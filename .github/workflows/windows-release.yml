@@ -91,7 +91,7 @@ jobs:
           pattern: windows-*
           merge-multiple: true
           path: packages
-      - name: Publish release with changelog and checksums
+      - name: Publish release with changelog
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,14 +100,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(Get-ChildItem packages/CPyla-*-win64.zip -File | Sort-Object Name)
           if ($files.Count -ne 3) { throw 'Expected all three tested archives' }
-          $files | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content packages/SHA256SUMS.txt -Encoding ascii
           $notes = @'
           • для обычного запуска скачайте CPyla-native-win64.zip, распакуйте целиком и запустите CPyla.exe.
           • CPyla-flask-win64.zip содержит вариант с flask. CPyla-core-only-win64.zip предназначен для терминала.
-          • контрольные суммы архивов находятся в SHA256SUMS.txt.
           '@
           $published = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name'
           if ($LASTEXITCODE) { throw 'Could not list previous releases' }
@@ -120,7 +115,6 @@ jobs:
           $argsList = @('release','create',$env:RELEASE_TAG,'--repo',$env:GITHUB_REPOSITORY,'--verify-tag','--generate-notes','--title',"CPyla $env:RELEASE_TAG",'--notes',$notes)
           if ($env:RELEASE_TAG -match '-') { $argsList += '--prerelease' }
           $argsList += @($files | ForEach-Object FullName)
-          $argsList += 'packages/SHA256SUMS.txt'
           gh @argsList
           if ($LASTEXITCODE) { throw 'GitHub release publication failed' }
 
