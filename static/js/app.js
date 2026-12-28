@@ -36,7 +36,6 @@ const GAMEMODE_LOGOS = new Set([
 const INVALID_PLAYER_TAG_MESSAGE = "Player tag is incorrect. Use your Brawl Stars player tag, not your Supercell ID.";
 const TIP_ROTATION_MS = 30000;
 const PYLA_TIPS = [
-    { id: "discord-control", title: "Control Pyla from Discord", text: "Set up your Discord bot in Settings → Webhook to use /start, /stop, /pause and /screenshot remotely. Restart Pyla after adding the bot token.", view: "settings", setting: "discord_bot_token" },
     { id: "brawler-queue", title: "Let the queue do the switching", text: "Add several brawlers to the queue and enable Auto Pick. Pyla switches to the next one when each target is reached.", view: "queue" },
     { id: "threads", title: "Use less CPU", text: "Change Threads from auto to 1 in Settings to reduce CPU usage. Processing FPS may drop. Restart Pyla to apply the change.", view: "settings", setting: "used_threads" },
     { id: "low-fps", title: "Running below 5 FPS?", text: "Try raising any timers below 0.4 seconds to 0.4 in Settings → Timers. Less frequent checks can help on slower PCs.", view: "settings", setting: "wall_detection" },
@@ -51,7 +50,6 @@ const PYLA_TIPS = [
     { id: "early-access-bush-camper", audience: "free", title: "Try Showdown Bush Camper", text: "Early Access v1.1.0 includes Showdown Bush Camper. It moves between bushes towards the centre, keeps moving while hiding, and retreats or defends itself when enemies approach. Check its supported gamemodes.", link: "early-access" },
     { id: "early-access-emulator-test", audience: "free", title: "Find out what's causing lag", text: "Early Access v1.1.0 adds Test emulator delay on the dashboard. Measure emulator delay, capture FPS and bot processing time to see where a slowdown comes from.", link: "early-access" },
     { id: "weekly-free-access", audience: "free", title: "Try Early Access free each week", text: "Try Early Access free for one day each week, with every Premium feature on the newest build. The day can change; check the official Discord for this week's announcement.", link: "discord" },
-    { id: "premium-discord", audience: "free", title: "Edit your queue from Discord", text: "Stable v1.0 Premium and Early Access include /add_to_queue, /remove_from_queue and /clear_queue, so you can edit your queue remotely while Pyla is stopped.", link: "pricing" },
     { id: "premium-instances", audience: "free", title: "Run more than one account", text: "Run multiple emulator instances at once with Stable v1.0 Premium or Early Access, each with its own Pyla profile and queue.", link: "pricing" },
     { id: "premium-aiming", audience: "free", title: "Try predictive aiming", text: "Stable v1.0 Standard and Premium, or Early Access, include Aimbot playstyles that lead moving targets.", link: "pricing" },
     { id: "premium-api", audience: "free", title: "Sync your Brawl Stars stats", text: "With Stable v1.0 Premium or Early Access, add your Player Tag to sync trophies and win streaks through the Brawl Stars API. Use Push All to queue brawlers below your target.", link: "pricing" },
@@ -191,14 +189,11 @@ const SETTINGS_META = {
         { key: "frozen_screen_restart", label: "Frozen Screen Restart", min: 0, max: 300, step: 5, help: "Restart Brawl Stars when the screen stays exactly the same for this many seconds (the game froze, e.g. stuck on a loading screen). 0 = off." },
     ],
     webhook: [
-        { key: "discord_id", label: "Discord ID", type: "text", help: "Your discord user ID. Required to use a discord bot or be pinged in webhooks." },
         { key: "webhook_url", label: "Webhook URL", type: "url", secret: true, help: "Discord webhook endpoint used for notifications." },
-        { key: "discord_bot_token", label: "Discord Bot Token", type: "password", secret: true, help: "Discord bot token used for remote control commands. Requires full restart to apply." },
         { key: "ping_when_stuck", label: "Ping When Stuck", type: "checkbox", help: "Send a ping when Pyla gets stuck." },
         { key: "ping_when_target_is_reached", label: "Ping On Target", type: "checkbox", help: "Send a ping when a target finishes." },
         { key: "ping_every_x_match", label: "Ping Every X Matches", type: "number", help: "0 disables periodic match pings." },
         { key: "ping_every_x_minutes", label: "Ping Every X Minutes", type: "number", help: "0 disables periodic minute pings." },
-        { key: "discord_guild_id", label: "Discord Guild ID", type: "text", help: "Discord server ID where slash commands should be synced." },
         { key: "telegram_token", label: "Telegram Bot Token", type: "password", secret: true, help: "Telegram bot token used for notifications." },
         { key: "telegram_chat_id", label: "Telegram Chat ID", type: "text", help: "Telegram chat ID that should receive notifications." },
     ],
