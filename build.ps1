@@ -64,6 +64,7 @@ if($Archive){
  $suffix=if($Profile -eq "native-web"){"native"}else{$Profile}
  $zip="$PSScriptRoot/dist/CPyla-$suffix-win64.zip"
  if(Test-Path $zip){Move-Item -LiteralPath $zip -Destination "build/old-$([guid]::NewGuid()).zip"}
- Invoke-Step $seven @("a","-tzip","-mx=3",$zip,"$dest/*")
+ Push-Location $dest
+ try {Invoke-Step $seven @("a","-tzip","-mx=3",$zip,".\*")} finally {Pop-Location}
 }
 
