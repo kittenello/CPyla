@@ -21,4 +21,3 @@ while($clock.Elapsed.TotalMinutes -lt $Minutes){
  Start-Sleep -Seconds 5
 }
 Write-Host "Elapsed $($clock.Elapsed.TotalSeconds) s. $log"
-

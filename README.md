@@ -65,4 +65,3 @@ Windows x64, Visual Studio 2022 Build Tools с Desktop development with C++ и W
 ## Происхождение
 
 Неофициальный некоммерческий форк [kittenello/CPyla](https://github.com/kittenello/CPyla/tree/013035977b9a1ef1a4addb1c66b192b969c98f6b) и [PylaAI 0.8.23](https://github.com/PylaAI/PylaAI/tree/1e045bbc3ff6c5c21d964cdd6b2720544f81fa02). Сохранены [авторы и описание оригинала](UPSTREAM.md), [CC BY-NC 4.0](LICENSE) и отдельные лицензии зависимостей. Изменены движок, управление, обработка изображения, сервер и сборка. Сведения о моделях и программных компонентах приведены в отчёте.
-

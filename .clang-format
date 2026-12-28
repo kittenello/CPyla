@@ -4,4 +4,3 @@ ColumnLimit: 110
 SortIncludes: Never
 AllowShortFunctionsOnASingleLine: InlineOnly
 AllowShortIfStatementsOnASingleLine: Never
-

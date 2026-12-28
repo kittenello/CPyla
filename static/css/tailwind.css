@@ -2511,4 +2511,3 @@ body.instance-switching .main-content {
 .privacy-option input { margin-top: 3px; flex: none; width: 18px; height: 18px; }
 .privacy-option > span { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 .privacy-option > span > span { color: var(--text-secondary); font-size: 0.9rem; }
-

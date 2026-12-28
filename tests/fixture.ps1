@@ -15,4 +15,3 @@ Copy-Item -LiteralPath "$PSScriptRoot/reference.h264p" -Destination "$copy/tests
 (Get-FileHash "$root/fixture-adb.exe").Hash | Set-Content "$copy/fixture-only.marker"
 Write-Host "Test-only directory $copy"
 & "$PSScriptRoot/smoke.ps1" -Root $copy -Fixture
-

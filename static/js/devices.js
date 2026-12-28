@@ -93,4 +93,3 @@
     refresh().catch(error);
     setInterval(()=>{if(!document.hidden)show().catch(()=>{byId("deviceState").textContent="Ядро недоступно. Запустите CPyla.exe повторно.";});},1800);
 })();
-

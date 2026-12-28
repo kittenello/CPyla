@@ -69,4 +69,3 @@ if($Archive){
  Push-Location $dest
  try {Invoke-Step $seven @("a","-tzip","-mx=3",$zip,".\*")} finally {Pop-Location}
 }
-

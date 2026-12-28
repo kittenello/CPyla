@@ -3842,5 +3842,3 @@ function renderTip(manual = false) {
         target?.scrollIntoView({ block: "center" });
     });
 }
-
-

@@ -103,4 +103,3 @@ if __name__ == "__main__":
     finally:
         server.server_close()
         file.unlink(missing_ok=True)
-

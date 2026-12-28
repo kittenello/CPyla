@@ -17,4 +17,3 @@
 #devicePanel input[type=number]{width:90px}
 #devicePanel button{font-size:13px}
 @media(max-width:680px){#deviceState{flex-basis:100%;order:5}#deviceStrip button{font-size:11px;padding:6px}}
-

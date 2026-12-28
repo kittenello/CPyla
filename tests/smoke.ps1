@@ -142,4 +142,3 @@ try{
   Assert-CPyla (!(Get-Process -Id $uiPid -ErrorAction SilentlyContinue)) 'UI exit'
  }
 }
-
