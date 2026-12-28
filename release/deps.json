@@ -1,0 +1,67 @@
+[
+  {
+    "name": "opencv.exe",
+    "url": "https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe",
+    "sha256": "B753B14D880B9BC8D89D6ACD3B665C040BAEC0211078435432FCAE117DB707AF"
+  },
+  {
+    "name": "ffmpeg.zip",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-28-13-27/ffmpeg-N-131011-gd65878e7c9-win64-lgpl-shared.zip",
+    "sha256": "7783938895CACEBCD132A79C63E95121E58E692FDF7B9BBB3FF2A136818449B3"
+  },
+  {
+    "name": "ort.zip",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg",
+    "sha256": "57E9F11B73437BEF7A309496135D4C1F96B1A8E9DDBA60013FA27BFC1D788681"
+  },
+  {
+    "name": "dml.zip",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
+    "sha256": "4E7CB7DDCE8CF837A7A75DC029209B520CA0101470FCDF275C1F49736A3615B9"
+  },
+  {
+    "name": "httplib.h",
+    "url": "https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.18.7/httplib.h",
+    "sha256": "4770F8EA3D3FCD27B0B713C783D9B53BCE3BADDBD5ADAD13714011DF96142526"
+  },
+  {
+    "name": "toml.hpp",
+    "url": "https://raw.githubusercontent.com/marzer/tomlplusplus/v3.4.0/toml.hpp",
+    "sha256": "6B5172AD4DD6519AEC67B919181FA7A38A2234131E5B2AFA232DFE444819783E"
+  },
+  {
+    "name": "json.hpp",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp",
+    "sha256": "AAF127C04CB31C406E5B04A63F1AE89369FCCDE6D8FA7CDDA1ED4F32DFC5DE63"
+  },
+  {
+    "name": "adb.zip",
+    "url": "https://dl.google.com/android/repository/platform-tools-latest-windows.zip",
+    "sha256": "89D108360A3BF2924D3BEA837239EDACCC22FD6FF5BEFD3787C4348A9FE4F09D"
+  },
+  {
+    "name": "python.zip",
+    "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+    "sha256": "009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B"
+  },
+  {
+    "name": "scrcpy-LICENSE",
+    "url": "https://raw.githubusercontent.com/Genymobile/scrcpy/v2.4/LICENSE",
+    "sha256": "3F5D3A6CA895504CFD50E8857D93A5E97346F7D116B9D1E7CC8A0B3A6057B616"
+  },
+  {
+    "name": "json-LICENSE",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT",
+    "sha256": "46A65CFFD1EA955132D95A8DD921640714A8D6B537D2E4E482D31145AE95B603"
+  },
+  {
+    "name": "httplib-LICENSE",
+    "url": "https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.18.7/LICENSE",
+    "sha256": "4B45CBE16D7B71B89AE6127E26E0D90A029198CA5E958AD8E3D0B8BBED364D8B"
+  },
+  {
+    "name": "toml-LICENSE",
+    "url": "https://raw.githubusercontent.com/marzer/tomlplusplus/v3.4.0/LICENSE",
+    "sha256": "529BC3900A9571E49DB285B0DF432397E70B881CC3BF48DE6667AE74FF4B06D8"
+  }
+]

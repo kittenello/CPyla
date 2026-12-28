@@ -1,0 +1,81 @@
+#pragma once
+#include "common.hpp"
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <random>
+#include <queue>
+#include <span>
+using V=cv::Point2d;
+inline double len(V p){return std::hypot(p.x,p.y);}
+inline V norm(V p,double radius=100){return len(p)>1e-8?p*(radius/len(p)):V();}
+inline V vec(const J&j){return {j.at(0).get<double>(),j.at(1).get<double>()};}
+inline J xy(V v){return J::array({v.x,v.y});}
+struct Transform{
+ int width,height,left=0,top=0,rotation=0;
+ V screen(V p) const;
+ V game(V p) const;
+};
+struct Object{
+ string kind; V p; cv::Rect2d box; double confidence=1,visibility=1; int id=0;V velocity{};double seen=0;
+};
+struct Scene{
+ vector<Object> units;
+ cv::Mat1b terrain;
+ bool gadget=false,super=false,hyper=false;
+ V gas{};
+ string state="unknown"; J timing=J::object();
+ bool blocked(V a,V b,bool shot=false,double radius=22)const;
+ const Object* get(string kind)const{for(auto& u:units)if(u.kind==kind)return &u;return nullptr;}
+};
+struct Vision{
+ struct Impl;std::shared_ptr<Impl> impl;
+ J providers=J::object();
+ explicit Vision(const J& settings);
+ Scene run(const cv::Mat&rgb,double t,bool ui=true);
+};
+cv::Mat picture(fs::path path);
+struct Tracker{vector<Object> last;int next=1;void update(Scene&,double,bool smooth,V shift={});};
+std::optional<V> intercept(V pos,V velocity,double speed,double latency,double range);
+V route(const Scene&,V from,V desired);
+struct Script{string name;J metadata;vector<string> commands;};
+Script parseStyle(string filename,string content);
+struct Decision{
+ V move{},aim{};int target=0;vector<string> actions;string reason;
+ J json()const{return J{{"move",xy(move)},{"aim",xy(aim)},{"target",target},{"actions",actions},{"reason",reason}};}
+};
+struct Brain{
+ Tracker tracks;double hold=-1,gadgetAt=0;int target=0;std::mt19937 rng{41};
+ Decision decide(Scene&s,double t,const Script&,const string&name,const J&info,const J&opts,V camera={});
+};
+struct Frame{uint64_t id=0,generation=0;double received=0,decoded=0;int64_t pts=0;cv::Mat rgb;string serial;};
+struct Event{int pointer,action;V point;double due;string text;};
+struct Controls{
+ J buttons;std::map<int,V> active;vector<Event> pending;
+ void apply(const Decision&,double);
+ void release(double);
+ void flush(double,const std::function<void(const Event&)>&);
+};
+vector<uint8_t> packet(const Event&,Transform);
+J devices(int port=0);
+struct Device{
+ string serial;std::atomic<uint64_t>&generation;
+ void run(std::stop_token,const J&,std::function<Decision(Frame&,uint64_t)>,std::function<void(const J&)>);
+};
+J decodeTest(fs::path path,bool gpu);
+J benchmark(const J&,int loops=100);
+J replay(fs::path,const J&,bool step=false);
+J settings(fs::path cfg);
+J selfTest(const J&);
+struct Flow{
+ string state="unknown",candidate,lastResult,picked;
+ int count=0,pick=0; double lastClick=-10,matchStart=0;bool inMatch=false;
+ Decision process(const Scene&,double,J&,const J&,bool allowMenu);
+};
+struct Service{
+ struct Impl;std::shared_ptr<Impl> impl;
+ explicit Service(fs::path cfg);
+ J dispatch(const J&);
+ void shutdown();
+};
+

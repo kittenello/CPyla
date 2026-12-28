@@ -1,0 +1,9 @@
+{"brawler":"shelly","style":"default_up.pyla","frames":[
+{"t":0,"state":"unknown"},
+{"t":2,"state":"lobby_menu"},{"t":2.1,"state":"lobby_menu"},
+{"t":3,"state":"exit_match_making"},{"t":4,"state":"loading_logo"},
+{"t":8,"image":"docs/debug_view.png"},
+{"t":8.05,"state":"match","units":[["player",960,540],["enemy",1210,540]]},
+{"t":8.10,"state":"match","units":[["player",960,540],["enemy",1210,560]],"walls":[[1050,400,1090,700]]},
+{"t":12,"state":"unknown"},{"t":15,"state":"victory"},{"t":15.3,"state":"victory"},{"t":16,"state":"victory"},
+{"t":22,"state":"lobby_menu"},{"t":22.1,"state":"lobby_menu"}]}

@@ -2,7 +2,17 @@ devices = []
 game_objects = true
 pathfinding = true
 predictive_aim = true
+tracking = true
+target_lock = true
+objectives = false
+camera_compensation = false
 pixels_per_second = 1500
 latency_ms = 65
-
+max_age_ms = 180
+confirmed = false
+menu = false
+nvdec = false
+left = 0
+top = 0
 [speeds]
+

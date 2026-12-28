@@ -1,0 +1,109 @@
+#include "core.hpp"
+#include <psapi.h>
+J settings(fs::path cfg){
+ J out=J::object();
+ for(auto [section,name]:std::map<string,string>{{"general","general_config"},{"bot","bot_config"},{"debug","debug_settings"},{"webhook","webhook_config"},{"timers","time_tresholds"},{"native","cpyla"},{"buttons","buttons_config"},{"lobby","lobby_config"}}){
+  auto p=cfg/(name+".toml");if(!fs::exists(p))p=fs::path("cfg")/(name+".toml");
+  out[section]=fromToml(p);
+ }
+ auto&b=out["bot"];auto again=b.value("play_again_on_win",J(false));b["play_again_on_win"]=again=="yes"||again==true;
+ out["general"]["usage_stats"]=false;
+ out["native"]["hold_extra"]=b.value("seconds_to_hold_attack_after_reaching_max",1.5);
+ auto &w=out["webhook"];w.erase("discord_bot_token");w.erase("discord_guild_id");w["webhook_enabled"]=false;w["telegram_enabled"]=false;
+ return out;
+}
+Decision Flow::process(const Scene&s,double t,J&data,const J&cfg,bool allowMenu){
+ Decision d;d.reason="release";
+ if(candidate!=s.state){candidate=s.state;count=0;}
+ if(++count<2&&s.state!="match"){state="unknown";return d;}
+ state=s.state;auto&queue=data.at("queue");if(queue.empty())return d;
+ auto&item=queue.at(0);string name=item.at("brawler");
+ if(state=="match"){if(!inMatch){matchStart=t;inMatch=true;lastResult.clear();}return {};}
+ auto tap=[&](string key){if(allowMenu&&t-lastClick>=1.25){d.actions={key};d.reason=state;lastClick=t;return true;}return false;};
+ if(state=="victory"||state=="defeat"||state=="draw"||state=="1st"||state=="2nd"||state=="3rd"||state=="3rd_alt"||state=="4th"){
+  if(inMatch){
+   inMatch=false;lastResult=state;
+   string result=state=="victory"||state=="defeat"||state=="draw"?state:"unconfirmed";
+   if(result=="victory"){item["wins"]=item.value("wins",0)+1;item["win_streak"]=item.value("win_streak",0)+1;}
+   else if(result=="defeat")item["win_streak"]=0;
+   auto&history=data["history"];
+   history.push_back({{"brawler",name},{"result",result},{"screen",state},{"win_streak",item.value("win_streak",0)},{"date_time",dateTime()},{"trophy_after",nullptr},{"trophy_delta",nullptr},{"playstyle_name",cfg["bot"]["current_playstyle"]},{"duration_s",t-matchStart}});
+   if(history.size()>5000)history.erase(history.begin());
+   auto type=item.value("type","wins");bool completed=item.value("push_until",0)>0&&item.value(type,0)>=item.value("push_until",0);
+   bool again=cfg["bot"].value("play_again_on_win",false)&&result=="victory"&&!completed;
+   if(completed){queue.erase(queue.begin());picked.clear();pick=0;}
+   tap(again?"play_again":"proceed");
+  }
+  return d;
+ }
+ if(state=="lobby_menu"){
+  inMatch=false;
+  if(item.value("automatically_pick",false)&&picked!=name){
+   if(pick==4){picked=name;pick=0;lastClick=t;}
+   else if(pick==0&&tap("brawlers_menu"))pick=1;
+  }else if(t-lastClick>4)tap("proceed");
+ }else if(state=="brawler_menu_search"||state=="brawler_menu_heart"){
+  if(pick==1&&tap("brawler_search"))pick=2;
+  else if(pick==2&&tap("text:"+name))pick=3;
+  else if(pick==3&&tap("first_brawler_icon"))pick=5;
+ }else if(state=="powerpoint"&&pick==5&&tap("select_brawler"))pick=4;
+ else if(state=="trophies_screen"&&!lastResult.empty()&&tap("proceed"))lastResult.clear();
+ else if(state=="showdown_exit"&&inMatch&&cfg["debug"].value("press_showdown_exit",true))tap("exit_showdown");
+ return d;
+}
+J replay(fs::path file,const J&cfg,bool step){
+ auto content=load(file);auto&frames=content.at("frames");check(frames.is_array()&&frames.size()<=50000,"Replay frames");
+ J result=J::array();string name=content.value("brawler","shelly"),style=content.value("style",cfg["bot"]["current_playstyle"].get<string>());
+ check(leaf(style),"Invalid playstyle");auto script=parseStyle(style,read(fs::path("playstyles")/path8(style)));auto info=load("cfg/brawlers_info.json").at(name);
+ std::unique_ptr<Vision> vision;Brain brain;Flow flow;Controls controls{cfg["buttons"]};double time=-1;J events=J::array();
+ J data={{"queue",J::array({J{{"brawler",name},{"wins",0},{"push_until",3},{"type","wins"}}})},{"history",J::array()}};
+ auto record=[&](const Event&e){events.push_back({{"id",e.pointer},{"action",e.action},{"pos",xy(e.point)},{"time",e.due},{"text",e.text}});};
+ for(auto&f:frames){
+  double t=f.at("t");check(t>time,"Nonmonotonic trace");time=t;controls.flush(t,record);Scene s;
+  if(f.contains("image")){
+   if(!vision)vision=std::make_unique<Vision>(cfg);
+   auto p=path8(f.at("image"));check(p.is_relative()&&utf(p).find("..")==string::npos,"Invalid replay path");
+   s=vision->run(picture(p),t);
+  }else{
+   s.state=f.value("state","unknown");for(auto&u:f.value("units",J::array()))s.units.push_back({u.at(0),{u.at(1),u.at(2)}});
+   if(f.contains("walls")){
+    s.terrain=cv::Mat1b::zeros(360,640);
+    for(auto&w:f["walls"])cv::rectangle(s.terrain,cv::Point(int(w[0])/3,int(w[1])/3),cv::Point(int(w[2])/3,int(w[3])/3),cv::Scalar(1),cv::FILLED);
+   }
+  }
+  auto d=flow.process(s,t,data,cfg,true);
+  if(s.state=="match"&&s.get("player"))d=brain.decide(s,t,script,name,info,cfg["native"]);
+  else{brain={};controls.release(t);controls.flush(t,record);}
+  controls.apply(d,t);controls.flush(t,record);
+  auto detail=d.json();detail["t"]=t;detail["state"]=flow.state;detail["hits"]=s.units.size();detail["holding"]=brain.hold>=0;result.push_back(detail);
+  if(step){std::cout<<detail.dump()<<std::endl;std::cin.get();}
+ }
+ controls.release(time+.1);controls.flush(time+.1,record);
+ return {{"frames",result},{"touches",events},{"history",data["history"]},{"queue",data["queue"]},{"live",false}};
+}
+J benchmark(const J&cfg,int loops){
+ auto rgb=picture("docs/debug_view.png");auto copy=cfg;copy["bot"]["entity_detection_confidence"]=.5;
+ auto start=now();Vision v(copy);auto first=v.run(rgb,0,false);double cold=(now()-start)*1000;
+ J counts=J::object();for(auto&u:first.units)counts[u.kind]=counts.value(u.kind,0)+1;
+ for(int k=0;k<10;++k)v.run(rgb,k,false);
+ J runs=J::array();std::map<string,vector<double>> stages;
+ for(int r=0;r<3;r++){
+  vector<double> samples;
+  for(int k=0;k<loops;k++){
+   double a=now();auto s=v.run(rgb,k,false);samples.push_back((now()-a)*1000);
+   for(auto&[key,ms]:s.timing.items())stages[key].push_back(ms.get<double>());
+  }
+  std::sort(samples.begin(),samples.end());J q=J::array();for(int p:{50,95,99})q.push_back(samples[std::max(0,int(samples.size()*p/100)-1)]);runs.push_back(q);
+ }
+ J times=J::object();for(auto&[k,vv]:stages){std::sort(vv.begin(),vv.end());times[k]=vv[vv.size()/2];}
+ PROCESS_MEMORY_COUNTERS pm{};GetProcessMemoryInfo(GetCurrentProcess(),&pm,sizeof(pm));DWORD handles=0;GetProcessHandleCount(GetCurrentProcess(),&handles);
+ return {{"source","docs/debug_view.png"},{"provider",v.providers},{"cold_ms",cold},{"counts",counts},{"loops",loops},{"runs",runs},{"median_ms",times},{"handles",handles},{"peak_mib",pm.PeakWorkingSetSize/1048576.},{"rss_mib",pm.WorkingSetSize/1048576.}};
+}
+J selfTest(const J&cfg){
+ Vision v(cfg);auto s=v.run(picture("docs/debug_view.png"),0);J counts=J::object();
+ for(auto&u:s.units)counts[u.kind]=counts.value(u.kind,0)+1;
+ check(s.get("player")&&s.get("enemy"),"Reference recognition failed");
+ auto trace=replay("tests/match.json",cfg);check(trace.at("history").size()==1&&!trace["touches"].empty(),"Replay failed");
+ return {{"ok",true},{"models",v.providers},{"detections",counts},{"timing_ms",s.timing},{"replay_actions",trace["touches"].size()},{"decode",decodeTest("tests/720.h264p",false)}};
+}
+
