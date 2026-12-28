@@ -1,0 +1,204 @@
+[
+  {
+    "age_ms": 63.88699996750802,
+    "brawler": "shelly",
+    "camera_shift": [
+      0.0,
+      0.0
+    ],
+    "decision": {
+      "actions": [
+        "gadget",
+        "attack"
+      ],
+      "aim": [
+        -43.65610180957316,
+        -84.37502459135752
+      ],
+      "move": [
+        -185.71463012695312,
+        -358.9343948364258
+      ],
+      "reason": "",
+      "target": 2
+    },
+    "decode_ms": 4.798299982212484,
+    "decoder": "CPU",
+    "device": "fixture-11",
+    "dropped": 0,
+    "fps_decoded": 8.04090507161329,
+    "fps_processed": 8.040904504449763,
+    "frame_age_at_decision_ms": {
+      "p50": 52.19890002626926,
+      "p95": 132.91159993968904,
+      "p99": 147.9296999750659
+    },
+    "frame_id": 114,
+    "generation": 1,
+    "input_age_ms": 38.59839995857328,
+    "is_running": true,
+    "last_error": "",
+    "match": 1,
+    "models": {
+      "PylaGamemodeElementsDetectorV1": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+      },
+      "mainInGameModel": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+      },
+      "tileDetector": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+      }
+    },
+    "pts_device_us": 11300000,
+    "reason": "",
+    "receive_to_send_ms": {
+      "p50": 53.31119999755174,
+      "p95": 133.19919991772622,
+      "p99": 148.18160003051162
+    },
+    "received": 782076.8892945,
+    "remaining": 1,
+    "retries": 0,
+    "screen": "match",
+    "session_started_at": 1798476302.7485125,
+    "size": [
+      1280,
+      720
+    ],
+    "stale": 0,
+    "state": "running",
+    "strategy": "default_up.pyla",
+    "timing": {
+      "PylaGamemodeElementsDetectorV1": 7.39159993827343,
+      "mainInGameModel": 4.120899946428835,
+      "post_ms": 0.695600057952106,
+      "prepare_ms": 1.4539000112563372,
+      "tileDetector": 13.015300035476685,
+      "total_ms": 26.94600005634129
+    },
+    "warning": ""
+  },
+  {
+    "age_ms": 63.7926000636071,
+    "brawler": "shelly",
+    "camera_shift": [
+      0.0,
+      0.0
+    ],
+    "decision": {
+      "actions": [
+        "attack"
+      ],
+      "aim": [
+        -43.65610180957316,
+        -84.37502459135752
+      ],
+      "move": [
+        -45.95379137849806,
+        -88.8158153593237
+      ],
+      "reason": "",
+      "target": 2
+    },
+    "decode_ms": 7.181499968282878,
+    "decoder": "CPU",
+    "device": "fixture-22",
+    "dropped": 0,
+    "fps_decoded": 8.046462516121194,
+    "fps_processed": 8.0464622848853,
+    "frame_age_at_decision_ms": {
+      "p50": 61.8501000571996,
+      "p95": 162.37589996308088,
+      "p99": 169.24750001635402
+    },
+    "frame_id": 112,
+    "generation": 3,
+    "input_age_ms": 35.000600037164986,
+    "is_running": true,
+    "last_error": "",
+    "match": 1,
+    "models": {
+      "PylaGamemodeElementsDetectorV1": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+      },
+      "mainInGameModel": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+      },
+      "tileDetector": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+      }
+    },
+    "pts_device_us": 11100000,
+    "reason": "",
+    "receive_to_send_ms": {
+      "p50": 74.05309996102005,
+      "p95": 162.59520000312477,
+      "p99": 169.39509997610003
+    },
+    "received": 782076.8894107,
+    "remaining": 1,
+    "retries": 0,
+    "screen": "match",
+    "session_started_at": 1798476302.7712817,
+    "size": [
+      1280,
+      720
+    ],
+    "stale": 0,
+    "state": "running",
+    "strategy": "universal_smart_v5_Slarckvul_Eddition.pyla",
+    "timing": {
+      "PylaGamemodeElementsDetectorV1": 10.994300013408065,
+      "mainInGameModel": 8.98139993660152,
+      "post_ms": 0.5036001093685627,
+      "prepare_ms": 1.5581999905407429,
+      "tileDetector": 6.7440998973324895,
+      "total_ms": 28.97260000463575
+    },
+    "warning": ""
+  },
+  {
+    "brawler": "shelly",
+    "connection_error": "Video disconnected or timed out",
+    "device": "fixture-33",
+    "generation": 4,
+    "is_running": false,
+    "last_error": "Video disconnected or timed out",
+    "models": {
+      "PylaGamemodeElementsDetectorV1": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "d527c6ffe751f1d709df1b0afa74155519c1aa0612abf4926fe400327b76ce47"
+      },
+      "mainInGameModel": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "29cd9611b97cc9bcaee19f60c70e8f801b99271ca56e890cfd092de4bb94e683"
+      },
+      "tileDetector": {
+        "provider": "DirectML",
+        "reason": "",
+        "sha256": "3b4abff6df082583d113079bb26c14e9c89802c5726efb3c300a66e696427622"
+      }
+    },
+    "remaining": 1,
+    "retries": 3,
+    "session_started_at": null,
+    "state": "error",
+    "stop_reason": "Video disconnected or timed out",
+    "strategy": "universal_smart_v5_Slarckvul_Eddition.pyla"
+  }
+]
