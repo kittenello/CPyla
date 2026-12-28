@@ -135,11 +135,11 @@ body {
 .brand-logo {
     width: 64px;
     height: 64px;
+    flex: none;
     object-fit: contain;
-    margin: -8px -7px -8px -6px;
-    filter:
-        drop-shadow(0 0 8px rgba(255, 42, 68, 0.48))
-        drop-shadow(0 0 15px rgba(255, 42, 68, 0.2));
+    border-radius: 22%;
+    margin: -4px 2px -4px 0;
+    box-shadow: 0 2px 14px rgba(212, 159, 55, 0.14);
 }
 .brand-title { font-size: 1.62rem; font-weight: 900; letter-spacing: -0.02em; color: var(--text-primary); line-height: 1.1; }
 .brand-title span { color: var(--brand-main); }
@@ -2511,3 +2511,4 @@ body.instance-switching .main-content {
 .privacy-option input { margin-top: 3px; flex: none; width: 18px; height: 18px; }
 .privacy-option > span { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 .privacy-option > span > span { color: var(--text-secondary); font-size: 0.9rem; }
+
