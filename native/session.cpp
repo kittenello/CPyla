@@ -2,402 +2,914 @@
 #include <winhttp.h>
 #include <set>
 namespace {
-J error(int status,string code,string msg){return {{"_status",status},{"ok",false},{"code",code},{"message",msg}};}
-J exposed(J cfg){
- auto&w=cfg["webhook"];w.erase("discord_bot_token");w.erase("discord_guild_id");
- for(string key:{"webhook_url","telegram_token"}){
-  bool has=!w.value(key,"").empty();w["_secret_status"][key]={{"configured",has},{"masked",has?"********":""},{"length",has?8:0}};w[key]="";
- }
- return cfg;
+J error(int status, string code, string msg) {
+    return {{"_status", status}, {"ok", false}, {"code", code}, {"message", msg}};
 }
-J normalize(J item,const J&catalog){
- check(item.is_object(),"Expected queue item");string name=item.at("brawler");check(catalog.contains(name)&&leaf(name),"Unknown brawler");
- string type=item.value("type","trophies");check(type=="wins"||type=="trophies","Unknown target type");
- item["type"]=type;
- for(string key:{"push_until","trophies","wins","win_streak"}){
-  int value=0;if(item.contains(key)){
-   if(item[key].is_string()){auto val=item[key].get<string>();if(!val.empty())value=std::stoi(val);}
-   else{check(item[key].is_number_integer(),"Expected integer: "+key);value=item[key].get<int>();}
-  }
-  check(value>=0&&value<=10000000,"Invalid "+key);item[key]=value;
- }
- item["automatically_pick"]=item.value("automatically_pick",false);
- for(auto key:{"discord_bot_token","telegram_token","webhook_url","token"})item.erase(key);
- return item;
-}
-J normalizeQueue(J a,const J&catalog){
- if(a.is_object()&&a.contains("items"))a=a.at("items").get<J>();
- check(a.is_array()&&a.size()<=500,"Invalid queue");
- J result=J::array();std::set<string> names;
- for(auto&x:a){auto v=normalize(x,catalog);check(names.insert(v["brawler"]).second,"Duplicate brawler");result.push_back(v);}
- return result;
-}
-J queueView(J q){
- for(auto&x:q){
-  bool wins=x["type"]=="wins";x["current_value"]=x.at(wins?"wins":"trophies");
-  x["target_label"]=wins?"Target Wins":"Target Trophies";x["current_label"]=wins?"Current Wins":"Current Trophies";
-  x["icon_url"]="/api/assets/brawlers/"+x["brawler"].get<string>();
- }
- return q;
-}
-J importHistory(fs::path p,int& bad){
- J result=J::array();std::istringstream input(read(p));string line;std::getline(input,line);
- check(line.find("date_time,brawler_name,result,current_trophies,trophy_delta,new_winstreak")!=string::npos,"Invalid match_history.csv columns");
- while(std::getline(input,line)){
-  vector<string> fields;bool quoted=false;string value;
-  for(size_t j=0;j<line.size();j++){
-   char c=line[j];
-   if(c=='"'){if(quoted&&j+1<line.size()&&line[j+1]=='"'){value+='"';j++;}else quoted=!quoted;}
-   else if(c==','&&!quoted){fields.push_back(value);value.clear();}
-   else if(c!='\r')value+=c;
-  }
-  fields.push_back(value);
-  if(line.empty()||line.find_first_not_of(",\r")==string::npos)continue;
-  if(quoted||fields.size()<8||!leaf(fields[1])||fields[0].size()<10){bad++;continue;}
-  try{
-   int delta=fields[4].empty()?0:std::stoi(fields[4]);int streak=fields[5].empty()?0:std::stoi(fields[5]);J after=nullptr;
-   if(!fields[3].empty())after=std::stoll(fields[3])+delta;
-   result.push_back({{"date_time",fields[0]},{"brawler",fields[1]},{"result",fields[2]},{"trophy_after",after},{"trophy_delta",delta},{"win_streak",streak},{"playstyle_name",fields[7]}});
-  }catch(...){bad++;}
- }
- check(result.size()<=5000,"History exceeds 5000 rows");return result;
-}
-J historyView(const J&list,J since,const J&q){
- string begin=q.value("start_date",""),end=q.value("end_date","");
- for(auto&d:{begin,end})if(!d.empty()){
-  std::istringstream in(d);std::tm tm{};in>>std::get_time(&tm,"%Y-%m-%d");
-  check(!in.fail()&&d.size()==10&&std::chrono::year_month_day(std::chrono::year(tm.tm_year+1900),std::chrono::month(tm.tm_mon+1),std::chrono::day(tm.tm_mday)).ok(),"Expected YYYY-MM-DD");
- }
- check(end.empty()||begin<=end,"Invalid date range");
- J groups=J::object(),items=J::array();int n=0,w=0,l=0,sw=0,sl=0;
- for(auto row:list){
-  string date=row.at("date_time"),b=row.at("brawler"),result=row.at("result");auto day=date.substr(0,10);
-  if(day<begin||(!end.empty()&&day>end))continue;
-  if(!since.is_null()&&row.value("session",0.)==since.get<double>()){sw+=result=="victory";sl+=result=="defeat";}
-  auto&g=groups[b];
-  if(g.is_null())g={{"brawler",b},{"icon_url","/api/assets/brawlers/"+b},{"wins",0},{"losses",0},{"total_matches",0},{"best_win_streak",0},{"trophy_delta",0},{"trophy_points",J::array()},{"recent_matches",J::array()},{"playstyles",J::array()},{"current_trophies",nullptr},{"peak_trophies",nullptr},{"lowest_trophies",nullptr},{"latest_power_level",nullptr},{"best_trophy_delta",0},{"worst_trophy_delta",0}};
-  if(result=="victory"||result=="defeat"){
-   n++;w+=result=="victory";l+=result=="defeat";auto k=result=="victory"?"wins":"losses";g[k]=g.value(k,0)+1;g["total_matches"]=g.value("total_matches",0)+1;
-  }
-  g["last_played"]=g["last_played_sort"]=date;g["best_win_streak"]=std::max(g.value("best_win_streak",0),row.value("win_streak",0));
-  row["date_sort"]=date;row["playstyle_gamemodes"]=J::array();row["power_level"]=nullptr;row["trophy_before"]=nullptr;
-  auto&recent=g["recent_matches"];recent.insert(recent.begin(),row);if(recent.size()>8)recent.erase(recent.end()-1);
-  if(row["trophy_after"].is_number()){
-   g["current_trophies"]=row["trophy_after"];g["trophy_points"].push_back({{"value",row["trophy_after"]},{"date_time",date}});
-   g["trophy_delta"]=g.value("trophy_delta",0)+row.value("trophy_delta",0);
-  }
- }
- auto rate=[](int k,int total){return total?std::round(1000.*k/total)/10:0.;};
- for(auto&g:groups){g["win_rate"]=rate(g["wins"],g["total_matches"]);g["loss_rate"]=rate(g["losses"],g["total_matches"]);items.push_back(g);}
- return {{"summary",{{"wins",w},{"losses",l},{"total_matches",n},{"tracked_brawlers",items.size()},{"win_rate",rate(w,n)},{"loss_rate",rate(l,n)}}},{"items",items},{"date_filter",{{"start_date",begin.empty()?J(nullptr):J(begin)},{"end_date",end.empty()?J(nullptr):J(end)},{"inclusive",true}}},{"session_summary",{{"started_at",since},{"active",!since.is_null()},{"wins",sw},{"losses",sl},{"total_matches",sw+sl},{"win_rate",rate(sw,sw+sl)},{"trophy_delta",0}}}};
-}
-void notify(J w,string msg){
- struct Internet{HINTERNET h;~Internet(){if(h)WinHttpCloseHandle(h);}};
- auto send=[&](const wchar_t*host,string path,J body){
-  Internet client{WinHttpOpen(L"CPyla/1",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0)};if(!client.h)return;
-  WinHttpSetTimeouts(client.h,2000,2000,2500,2500);Internet conn{WinHttpConnect(client.h,host,443,0)};if(!conn.h)return;
-  Internet req{WinHttpOpenRequest(conn.h,L"POST",path8(path).c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE)};if(!req.h)return;
-  DWORD disable=WINHTTP_DISABLE_REDIRECTS;WinHttpSetOption(req.h,WINHTTP_OPTION_DISABLE_FEATURE,&disable,sizeof disable);
-  auto bytes=body.dump();if(WinHttpSendRequest(req.h,L"Content-Type: application/json\r\n",-1,bytes.data(),DWORD(bytes.size()),DWORD(bytes.size()),0))WinHttpReceiveResponse(req.h,nullptr);
- };
- auto tok=w.value("telegram_token",""),url=w.value("webhook_url","");
- if(w.value("telegram_enabled",false)&&std::regex_match(tok,std::regex("[0-9]+:[A-Za-z0-9_-]+"))&&!w.value("telegram_chat_id","").empty())send(L"api.telegram.org","/bot"+tok+"/sendMessage",{{"chat_id",w["telegram_chat_id"]},{"text",msg}});
- if(w.value("webhook_enabled",false)&&url.starts_with("https://discord.com/api/webhooks/"))send(L"discord.com",url.substr(19),{{"content",msg},{"allowed_mentions",{{"parse",J::array()}}}});
-}
-struct Session{
- string serial;fs::path dir;J config,data,logs=J::array(),stat=J::object(),catalog;
- std::mutex mx;std::jthread worker;std::atomic<uint64_t>gen=0;std::atomic<bool>paused=false,running=false;
- J started=nullptr;string lastError;std::jthread notifier;std::atomic<bool>notifying=false;
- void log(string s){logs.push_back(dateTime()+" "+s.substr(0,550));if(logs.size()>300)logs.erase(logs.begin());}
- fs::path file()const{return dir/"profile.json";}
- void save(){
-  auto snapshot=data;snapshot["schema"]=1;snapshot["settings"]=config;snapshot["catalog"]=catalog;
-  if(fs::exists(file()))fs::copy_file(file(),dir/"profile.bak",fs::copy_options::overwrite_existing);
-  writeFile(file(),snapshot.dump(1));
- }
- Session(string id,fs::path base,const J&defaults):serial(id),dir(local()/"profiles"/hexId(id)),config(defaults){
-  catalog=load(fs::exists(base/"brawlers_info.json")?base/"brawlers_info.json":fs::path("cfg/brawlers_info.json"));
-  data={{"queue",J::array()},{"history",J::array()}};
-  if(fs::exists(file())){
-   try{
-    auto saved=load(file());check(saved.value("schema",0)==1&&saved.at("history").is_array(),"Bad profile");
-    config.merge_patch(saved.at("settings"));catalog=saved.at("catalog");data["queue"]=normalizeQueue(saved.at("queue"),catalog);data["history"]=saved.at("history");
-   }catch(...){
-    fs::copy_file(file(),dir/("invalid-"+token()+".json"));
-    throw runtime_error("Profile damaged. Original retained. Restore profile.bak in "+utf(dir));
-   }
-  }else if(id=="default"&&fs::exists(base.parent_path()/"latest_brawler_data.json")&&config["general"].value("auto_load_queue_on_startup",true))
-   data["queue"]=normalizeQueue(load(base.parent_path()/"latest_brawler_data.json"),catalog);
- }
- ~Session(){stop();if(notifier.joinable())notifier.join();}
- J status(){
-  auto q=stat;q["state"]=running?(paused?"paused":"running"):lastError.empty()?"idle":"error";
-  q["is_running"]=running.load();q["session_started_at"]=started;q["last_error"]=lastError;q["device"]=serial;
-  q["brawler"]=data["queue"].empty()?J(nullptr):data["queue"][0]["brawler"];
-  q["strategy"]=config["bot"]["current_playstyle"];q["remaining"]=data["queue"].size();q["generation"]=gen.load();
-  if(q.contains("received"))q["age_ms"]=(now()-q["received"].get<double>())*1000;
-  return q;
- }
- void stop(){
-  worker.request_stop();gen++;if(worker.joinable())worker.join();running=false;paused=false;
- }
- void start(){
-  if(running){if(paused.exchange(false)){gen++;log("Resumed");}return;}
-  check(serial!="default"&&safeSerial(serial),"Select an ADB serial first");
-  check(config.at("native").value("confirmed",false),"Confirm button layout before input");
-  string style=config.at("bot").at("current_playstyle");check(leaf(style),"Invalid playstyle");
-  auto script=parseStyle(style,read(fs::path("playstyles")/path8(style)));
-  if(worker.joinable())worker.join();
-  lastError.clear();stat=J::object();started=epoch();running=true;paused=false;auto cfg=config;log("Starting "+serial);
-  cfg["native"]["stuck_delay"]=cfg["bot"]["unstuck_movement_delay"];cfg["native"]["escape_time"]=cfg["bot"]["unstuck_movement_hold_time"];
-  worker=std::jthread([this,cfg,script](std::stop_token stop){
-   string reason="stopped";try{
-    Vision v(cfg);{lock_guard lock(mx);stat["models"]=v.providers;}
-    Brain brain;Flow flow;uint64_t prev=0;double start=now(),lastChange=start,missing=start;cv::Mat last,background;
-    Device device{serial,gen};
-    auto report=[&](const J&patch){lock_guard lock(mx);stat.update(patch);if(patch.contains("connection_error"))log(patch["connection_error"]);};
-    auto finish=[&](string why)->Decision{reason=why;throw std::logic_error("session complete");};
-    device.run(stop,cfg,[&](Frame&f,uint64_t){
-     Decision release;release.reason="release";
-     if(f.generation!=prev){brain={};flow={};prev=f.generation;lastChange=missing=now();last.release();background.release();}
-     if(paused||stop.stop_requested())return release;
-     auto limit=cfg["general"].value("run_for_minutes",0);
-     if(limit>0&&now()-start>limit*60.)return finish("time limit");
-     int left=cfg["native"].value("left",0),top=cfg["native"].value("top",0);
-     auto rgb=f.rgb(cv::Rect(left,top,f.rgb.cols-left*2,f.rgb.rows-top*2));
-     cv::Mat sample;cv::resize(rgb,sample,{64,36});
-     if(last.empty()||cv::norm(sample,last,cv::NORM_L1)>2304)lastChange=now();last=sample;
-     if(now()-lastChange>cfg["timers"].value("frozen_screen_restart",60.))throw runtime_error("Static video");
-     auto s=v.run(rgb,f.received);
-     if(gen!=prev||paused||stop.stop_requested())return release;
-     if((now()-f.received)*1000>cfg["native"].value("max_age_ms",180)){brain={};report({{"warning","Stale frame, input released"}});return release;}
-     V shift{};
-     if(cfg["native"].value("camera_compensation",false)&&s.state=="match"){
-      cv::Mat reduced,gray;cv::resize(rgb,reduced,{320,180},0,0,cv::INTER_AREA);cv::cvtColor(reduced,gray,cv::COLOR_RGB2GRAY);
-      shift=estimateCamera(background,gray,s);background=gray;
-     }else background.release();
-     lock_guard lock(mx);if(data["queue"].empty())return finish("queue complete");
-     string name=data["queue"][0]["brawler"];auto n=data["history"].size();bool was=flow.inMatch;
-     auto d=flow.process(s,f.received,data,cfg,cfg["native"].value("menu",false));
-     stat["received"]=f.received;stat["reason"]=d.reason;stat["screen"]=flow.state;stat["timing"]=s.timing;stat["match"]=data["history"].size()+int(flow.inMatch);
-     if(was&&!flow.inMatch&&!flow.lastResult.empty()&&!data["history"].empty()){
-      data["history"].back()["session"]=started;save();string msg=name+" "+flow.lastResult;log(msg);
-      auto w=cfg["webhook"];auto every=w.value("ping_every_x_match",0);
-      bool goal=data["queue"].empty()||data["queue"][0]["brawler"].get<string>()!=name;
-      if(((goal&&w.value("ping_when_target_is_reached",true))||(every>0&&(n+1)%every==0))&&!notifying.exchange(true)){
-       notifier=std::jthread([this,w,msg]{try{notify(w,msg);}catch(...){}notifying=false;});
-      }
-     }
-     if(s.state!="match"){
-      brain={};if(s.state!="unknown")missing=now();
-      if(now()-missing>cfg["timers"].value("no_detections_restart",300.))throw runtime_error("Unknown screen / player missing");
-      return d;
-     }
-     missing=now();auto choice=brain.decide(s,f.received,script,name,catalog.at(name),cfg["native"],shift);
-     stat["warning"]="";stat["camera_shift"]=xy(shift);stat["decision"]=choice.json();
-     return choice;
-    },report);
-   }catch(const std::exception&e){
-    lock_guard lock(mx);if(!stop.stop_requested()&&string(e.what())!="session complete")lastError=e.what();
-   }
-   lock_guard lock(mx);stat["stop_reason"]=lastError.empty()?reason:lastError;log(stat["stop_reason"]);started=nullptr;paused=false;running=false;
-  });
- }
-};
-J styles(const J&config){
- J a=J::array(),current=nullptr;
- for(auto&e:fs::directory_iterator("playstyles"))if(e.path().extension()==".pyla"){
-  auto name=utf(e.path().filename());try{auto s=parseStyle(name,read(e.path()));auto obj=s.metadata;obj["filename"]=name;obj["is_active"]=config["bot"]["current_playstyle"]==name;
-   if(obj["is_active"]==true)current=obj;a.push_back(obj);
-  }catch(const std::exception&ex){a.push_back({{"name",name},{"filename",name},{"description",ex.what()},{"author","?"},{"is_active",false},{"brawlers",J::array()},{"gamemodes",J::array()}});}
- }
- return {{"items",a},{"current",current}};
-}
-void validate(J&cfg){
- auto&n=cfg.at("native");
- for(string k:{"confirmed","menu","nvdec","tracking","predictive_aim","pathfinding","game_objects","objectives","target_lock"})check(n.at(k).is_boolean(),"Expected checkbox "+k);
- for(string k:{"left","top","max_age_ms","latency_ms","pixels_per_second"})check(n.at(k).is_number()&&n.at(k)>=0&&n.at(k)<=10000,"Invalid "+k);
- check(n["max_age_ms"]>=25&&n["max_age_ms"]<=500&&n["left"]<4096&&n["top"]<2048,"Invalid age or margins");
- auto style=cfg.at("bot").at("current_playstyle").get<string>();check(leaf(style),"Unsafe name");parseStyle(style,read(fs::path("playstyles")/path8(style)));
- auto port=cfg["general"].value("emulator_port",5037);check(port>0&&port<65536,"Invalid port");
- for(auto&[k,v]:cfg.at("buttons").items())if(k!="idle_reconnect"){auto p=vec(v);check(p.x>=0&&p.x<1920&&p.y>=0&&p.y<1080,"Invalid button");}
-}
-}
-
-
-struct Service::Impl{
- fs::path base;J defaults;
- std::mutex guard,benchLock;std::map<string,std::unique_ptr<Session>> sessions;
- J job=nullptr;std::jthread bench;
- Session& select(const string&serial){
-  check(safeSerial(serial),"Invalid device");
-  if(!sessions.contains(serial)){check(sessions.size()<64,"Profile limit");sessions.emplace(serial,std::make_unique<Session>(serial,base,defaults));}
-  return *sessions.at(serial);
- }
-};
-Service::Service(fs::path cfg):impl(std::make_shared<Impl>()){impl->base=cfg;impl->defaults=settings(cfg);validate(impl->defaults);}
-void Service::shutdown(){lock_guard lock(impl->guard);for(auto&[id,s]:impl->sessions)s->worker.request_stop();for(auto&[id,s]:impl->sessions)s->stop();}
-J Service::dispatch(const J&r)try{
- auto&i=*impl;lock_guard serialLock(i.guard);
- string path=r.at("path"),method=r.at("method"),id=r.value("device","default");
- J body=r.value("body",J::object()),query=r.value("query",J::object());check(body.is_object(),"Expected JSON object");
- auto&s=i.select(id);auto&cfg=s.config;auto&data=s.data;auto&q=data["queue"];
- bool get=method=="GET",post=method=="POST",put=method=="PUT",del=method=="DELETE";
- if(path=="/api/runtime/stop"&&post)s.stop();
- std::unique_lock lock(s.mx);
- if(path=="/api/bootstrap"&&get){
-  J catalog=J::array();for(auto&[name,info]:s.catalog.items())catalog.push_back({{"name",name},{"slug",name},{"icon_url","/api/assets/brawlers/"+name}});
-  return {{"app",{{"name","CPyla"},{"version","0.1-preview"},{"warnings",J::array()},{"latest_version",nullptr},{"download_url",""}}},{"links",{{"discord",{{"url","https://discord.gg/xUusk3fw4A"}}}}},{"announcements",J::array()},{"privacy_prompt",{{"show",false}}},{"auth",{{"required",false},{"authenticated",true},{"premium",false}}},{"runtime",s.status()},{"settings",exposed(cfg)},{"brawlers",catalog},{"queue",queueView(q)},{"history",historyView(data["history"],s.started,query)},{"playstyles",styles(cfg)}};
- }
- if(path=="/api/adb/devices"&&get||path=="/api/adb/devices/scan"&&post){
-  int port=cfg["general"].value("emulator_port",5037);lock.unlock();
-  return {{"ok",true},{"devices",devices(post?port:0)},{"selected_port",port},{"was_deep",false}};
- }
- if(path=="/api/runtime/status"&&get)return {{"ok",true},{"runtime",s.status()}};
- if(path=="/api/instances"&&get){
-  lock.unlock();J all=J::array();for(auto&[name,x]:i.sessions){lock_guard g(x->mx);all.push_back(x->status());}
-  return {{"ok",true},{"items",all}};
- }
- if(path=="/api/runtime/logs"&&(get||del)){if(del)s.logs.clear();return {{"ok",true},{"logs",s.logs},{"items",s.logs}};}
- if(path=="/api/runtime/start"&&post){
-  if(q.empty()){auto result=error(400,"EMPTY_QUEUE","Queue is empty.");result["runtime"]=s.status();return result;}
-  {lock_guard b(i.benchLock);if(!i.job.is_null()&&i.job.value("running",false))return error(409,"BUSY","Wait for benchmark");}
-  if(!s.running)validate(cfg);
-  s.start();return {{"ok",true},{"message","Session active"},{"runtime",s.status()}};
- }
- if(path=="/api/runtime/pause"&&post){
-  if(!s.running)return error(409,"IDLE","No active session");
-  if(!s.paused.exchange(true)){s.gen++;s.log("Paused");}
-  return {{"ok",true},{"runtime",s.status()}};
- }
- if(path=="/api/runtime/stop"&&post)return {{"ok",true},{"runtime",s.status()}};
- if(path=="/api/history"&&get)return historyView(data["history"],s.started,query);
- if(path=="/api/benchmark/status"&&get||path=="/api/benchmark/start"&&post){
-  lock_guard b(i.benchLock);
-  if(post){
-   for(auto&[_,x]:i.sessions)if(x->running)return error(409,"BUSY","Stop sessions first");
-   if(i.job.is_null()||!i.job.value("running",false)){
-    i.job={{"running",true},{"progress",{"DirectML / CPU · docs/debug_view.png · 3 × 100"}}};
-    i.bench=std::jthread([&i,copy=cfg]{
-     J job={{"running",false}};try{job["result"]=benchmark(copy);}catch(std::exception&e){job["error"]=e.what();}
-     lock_guard b(i.benchLock);i.job=job;
-    });
-   }
-  }
-  return {{"ok",true},{"benchmark",i.job}};
- }
- if(path=="/api/queue"&&get)return {{"items",queueView(q)}};
- if(path=="/api/playstyles"&&get)return styles(cfg);
- if(path.starts_with("/api/settings/")&&get){auto k=path.substr(14);return exposed(cfg).at(k);}
- if(path=="/api/profile/export"&&get){
-  auto safe=exposed(cfg);safe.erase("webhook");safe["general"].erase("player_tag");safe["native"]["confirmed"]=false;
-  return {{"schema",1},{"settings",safe},{"queue",queueView(q)},{"brawlers",s.catalog}};
- }
- if(s.running)return error(409,"ACTIVE","Stop the device before editing");
- auto commit=[&](J next){validate(next);auto prev=cfg;cfg=next;try{s.save();}catch(...){cfg=prev;throw;}};
- if(path=="/api/queue"||path.starts_with("/api/queue/")){
-  auto next=q;
-  if(path=="/api/queue/import"&&post)next=normalizeQueue(J::parse(body.at("content").get<string>()),s.catalog);
-  else if(path=="/api/queue/reorder"&&post){
-   J ordered=J::array();auto order=body.at("order");check(order.is_array()&&order.size()==q.size(),"Invalid order");
-   for(auto&name:order){auto it=std::find_if(next.begin(),next.end(),[&](auto&v){return v["brawler"]==name;});check(it!=next.end(),"Invalid order");ordered.push_back(*it);next.erase(it);}next=ordered;
-  }else if(del&&path=="/api/queue")next.clear();
-  else if((put||del)&&path.size()>11||post&&path=="/api/queue"){
-   string name=post?body.at("brawler").get<string>():path.substr(11);
-   auto it=std::find_if(next.begin(),next.end(),[&](auto&v){return v["brawler"]==name;});
-   if(del){if(it!=next.end())next.erase(it);}
-   else{body["brawler"]=name;auto entry=normalize(body,s.catalog);if(it==next.end())next.push_back(entry);else it->update(entry);}
-  }else return error(405,"METHOD","Invalid queue operation");
-  next=normalizeQueue(next,s.catalog);
-  string order=cfg["general"].value("play_order","in_order");
-  if(order!="in_order")std::stable_sort(next.begin(),next.end(),[&](auto&a,auto&b){return order=="lowest_to_highest"?a["trophies"]<b["trophies"]:a["trophies"]>b["trophies"];});
-  q=next;s.save();return {{"ok",true},{"items",queueView(q)}};
- }
- if(path.starts_with("/api/playstyles/")){
-  string file=del?path.substr(16):body.at("filename").get<string>();
-  check(leaf(file)&&file.ends_with(".pyla"),"Invalid filename");
-  auto dest=fs::path("playstyles")/path8(file);
-  if(path=="/api/playstyles/import"&&post){
-   check(!fs::exists(dest),"Use a new name to preserve existing strategy");string content=body.at("content");parseStyle(file,content);writeFile(dest,content);
-  }else if(path=="/api/playstyles/active"&&put){
-   parseStyle(file,read(dest));auto next=cfg;next["bot"]["current_playstyle"]=file;commit(next);
-  }else if(del){
-   check(!load("playstyles/registry.json").contains(file),"Bundled strategy");
-   for(auto&[_,x]:i.sessions)check(x->config["bot"]["current_playstyle"]!=file,"Strategy is active");
-   check(fs::exists(dest)&&!fs::is_symlink(dest),"Unknown strategy");fs::rename(dest,dest.wstring()+L".bak");
-  }else return error(405,"METHOD","Playstyle operation");
-  return {{"ok",true},{"filename",file},{"playstyles",styles(cfg)}};
- }
- if(path=="/api/profile/import"&&post){
-  check(body.value("schema",0)==1,"Expected profile version 1");
-  auto catalog=body.at("brawlers");check(catalog.is_object()&&catalog.size()<=500,"Invalid brawlers");
-  for(auto&[name,info]:catalog.items()){
-   check(leaf(name)&&info.is_object(),"Invalid brawler");
-   for(auto key:{"safe_range","attack_range","super_range","hold_attack"})check(info.at(key).is_number()&&info.at(key)>=0&&info.at(key)<=10000,"Invalid brawler range");
-  }
-  auto queue=normalizeQueue(body.at("queue"),catalog);
-  auto next=cfg;auto prefs=body.at("settings");check(prefs.is_object(),"Expected settings object");
-  for(auto&[section,value]:prefs.items())if(next.contains(section)&&section!="webhook"&&section!="lobby"){
-   check(value.is_object(),"Invalid settings");
-   for(auto&[key,field]:value.items())if(next[section].contains(key)&&key!="player_tag")next[section][key]=field;
-  }
-  next["native"]["confirmed"]=false;next["native"]["menu"]=false;next["general"]["usage_stats"]=false;
-  validate(next);auto prev=s.catalog;auto old=q;s.catalog=catalog;q=queue;
-  try{commit(next);}catch(...){s.catalog=prev;q=old;throw;}
-  return {{"ok",true}};
- }
- if(path=="/api/profile/clone"&&post){
-  auto source=body.at("source").get<string>();check(source!=id,"Choose another device");auto&other=i.select(source);lock_guard otherLock(other.mx);
-  auto next=other.config;next["webhook"]=cfg["webhook"];next["general"]["player_tag"]="";next["native"]["confirmed"]=false;commit(next);return {{"ok",true}};
- }
- if(path=="/api/settings/import"&&post){
-  auto root=path8(body.at("folder_path"));check(root.is_absolute()&&root.has_root_name()&&!root.wstring().starts_with(L"\\\\"),"Use a local folder");
-  auto dir=fs::canonical(root);if(dir.filename()!="cfg")dir/="cfg";check(fs::is_directory(dir)&&!fs::is_symlink(dir),"Expected a cfg folder");
-  for(auto&e:fs::directory_iterator(dir))check(!fs::is_symlink(e.path()),"Linked files are not allowed");
-  auto imported=settings(dir);auto next=cfg;int n=0;
-  for(auto&[k,v]:imported.items())if(k!="webhook"&&k!="lobby"){
-   for(auto&[field,value]:v.items())if(next[k].contains(field)){next[k][field]=value;n++;}
-  }
-  next["native"]["confirmed"]=false;next["native"]["menu"]=false;
-  auto old=data,oldCatalog=s.catalog;int bad=0;
-  try{
-   if(fs::is_regular_file(dir/"brawlers_info.json")){
-    auto additions=load(dir/"brawlers_info.json");check(additions.is_object()&&additions.size()<=500,"Invalid brawlers");
-    for(auto&[name,item]:additions.items()){
-     check(leaf(name)&&item.is_object(),"Invalid brawler");
-     for(string key:{"safe_range","attack_range","super_range","hold_attack"})check(item.at(key).is_number()&&item.at(key)>=0&&item.at(key)<10000,"Invalid brawler field");
-     s.catalog[name]=item;
+J exposed(J cfg) {
+    auto &w = cfg["webhook"];
+    w.erase("discord_bot_token");
+    w.erase("discord_guild_id");
+    for (string key : {"webhook_url", "telegram_token"}) {
+        bool has = !w.value(key, "").empty();
+        w["_secret_status"][key] = {
+            {"configured", has}, {"masked", has ? "********" : ""}, {"length", has ? 8 : 0}};
+        w[key] = "";
     }
-   }
-   auto queueFile=dir.parent_path()/"latest_brawler_data.json";
-   if(q.empty()&&fs::is_regular_file(queueFile)&&!fs::is_symlink(queueFile))q=normalizeQueue(load(queueFile),s.catalog);
-   if(data["history"].empty()&&fs::is_regular_file(dir/"match_history.csv"))data["history"]=importHistory(dir/"match_history.csv",bad);
-   commit(next);
-  }catch(...){data=old;s.catalog=oldCatalog;throw;}
-  auto msg="Imported "+std::to_string(n)+" fields. History rows skipped: "+std::to_string(bad)+". Originals unchanged. Confirm controls again.";
-  s.log(msg);return {{"ok",true},{"message",msg},{"imported",n},{"skipped",bad},{"skipped_details",J::array()}};
- }
- if(path.starts_with("/api/settings/")&&(put||post)){
-  auto k=path.substr(14);bool reset=post&&k.ends_with("/reset");if(reset)k.resize(k.size()-6);
-  check((put||reset)&&cfg.contains(k)&&k!="lobby","Unknown section");
-  auto next=cfg;
-  if(reset)next[k]=i.defaults.at(k);
-  else{
-   for(auto&[key,value]:body.items()){
-    if(!next[k].contains(key))continue;
-    if(k=="webhook"&&(key=="webhook_url"||key=="telegram_token")&&value=="")continue;
-    auto&old=next[k][key];
-    if(old.is_boolean())check(value.is_boolean(),"Expected checkbox "+key);
-    if(old.is_number()&&key!="used_threads"&&key!="max_fps")check(value.is_number()&&value>=0&&value<=10000000,"Invalid "+key);
-    if(key.ends_with("confidence"))check(value<=1,"Confidence outside [0,1]");
-    if(old.is_string()&&key!="used_threads"&&key!="max_fps")check(value.is_string()&&value.get_ref<const string&>().size()<1024,"Expected text "+key);
-    old=value;
-   }
-   if(k=="webhook")for(auto&key:body.value("_clear_secrets",J::array()))if(key=="webhook_url"||key=="telegram_token")next[k][key.get<string>()]="";
-  }
-  next["general"]["usage_stats"]=false;next["native"]["hold_extra"]=next["bot"]["seconds_to_hold_attack_after_reaching_max"];commit(next);
-  return exposed(cfg).at(k);
- }
- return error(404,"NOT_FOUND","Unknown route");
-}catch(const std::exception&e){return error(400,"INVALID_REQUEST",e.what());}
+    return cfg;
+}
+J normalize(J item, const J &catalog) {
+    check(item.is_object(), "Expected queue item");
+    string name = item.at("brawler");
+    check(catalog.contains(name) && leaf(name), "Unknown brawler");
+    string type = item.value("type", "trophies");
+    check(type == "wins" || type == "trophies", "Unknown target type");
+    item["type"] = type;
+    for (string key : {"push_until", "trophies", "wins", "win_streak"}) {
+        int value = 0;
+        if (item.contains(key)) {
+            if (item[key].is_string()) {
+                auto val = item[key].get<string>();
+                if (!val.empty())
+                    value = std::stoi(val);
+            } else {
+                check(item[key].is_number_integer(), "Expected integer: " + key);
+                value = item[key].get<int>();
+            }
+        }
+        check(value >= 0 && value <= 10000000, "Invalid " + key);
+        item[key] = value;
+    }
+    item["automatically_pick"] = item.value("automatically_pick", false);
+    for (auto key : {"discord_bot_token", "telegram_token", "webhook_url", "token"})
+        item.erase(key);
+    return item;
+}
+J normalizeQueue(J a, const J &catalog) {
+    if (a.is_object() && a.contains("items"))
+        a = a.at("items").get<J>();
+    check(a.is_array() && a.size() <= 500, "Invalid queue");
+    J result = J::array();
+    std::set<string> names;
+    for (auto &x : a) {
+        auto v = normalize(x, catalog);
+        check(names.insert(v["brawler"]).second, "Duplicate brawler");
+        result.push_back(v);
+    }
+    return result;
+}
+J queueView(J q) {
+    for (auto &x : q) {
+        bool wins = x["type"] == "wins";
+        x["current_value"] = x.at(wins ? "wins" : "trophies");
+        x["target_label"] = wins ? "Target Wins" : "Target Trophies";
+        x["current_label"] = wins ? "Current Wins" : "Current Trophies";
+        x["icon_url"] = "/api/assets/brawlers/" + x["brawler"].get<string>();
+    }
+    return q;
+}
+J importHistory(fs::path p, int &bad) {
+    J result = J::array();
+    std::istringstream input(read(p));
+    string line;
+    std::getline(input, line);
+    check(line.find("date_time,brawler_name,result,current_trophies,trophy_delta,new_winstreak") !=
+              string::npos,
+          "Invalid match_history.csv columns");
+    while (std::getline(input, line)) {
+        vector<string> fields;
+        bool quoted = false;
+        string value;
+        for (size_t j = 0; j < line.size(); j++) {
+            char c = line[j];
+            if (c == '"') {
+                if (quoted && j + 1 < line.size() && line[j + 1] == '"') {
+                    value += '"';
+                    j++;
+                } else
+                    quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                fields.push_back(value);
+                value.clear();
+            } else if (c != '\r')
+                value += c;
+        }
+        fields.push_back(value);
+        if (line.empty() || line.find_first_not_of(",\r") == string::npos)
+            continue;
+        if (quoted || fields.size() < 8 || !leaf(fields[1]) || fields[0].size() < 10) {
+            bad++;
+            continue;
+        }
+        try {
+            int delta = fields[4].empty() ? 0 : std::stoi(fields[4]);
+            int streak = fields[5].empty() ? 0 : std::stoi(fields[5]);
+            J after = nullptr;
+            if (!fields[3].empty())
+                after = std::stoll(fields[3]) + delta;
+            result.push_back({{"date_time", fields[0]},
+                              {"brawler", fields[1]},
+                              {"result", fields[2]},
+                              {"trophy_after", after},
+                              {"trophy_delta", delta},
+                              {"win_streak", streak},
+                              {"playstyle_name", fields[7]}});
+        } catch (...) {
+            bad++;
+        }
+    }
+    check(result.size() <= 5000, "History exceeds 5000 rows");
+    return result;
+}
+J historyView(const J &list, J since, const J &q) {
+    string begin = q.value("start_date", ""), end = q.value("end_date", "");
+    for (auto &d : {begin, end})
+        if (!d.empty()) {
+            std::istringstream in(d);
+            std::tm tm{};
+            in >> std::get_time(&tm, "%Y-%m-%d");
+            check(!in.fail() && d.size() == 10 &&
+                      std::chrono::year_month_day(std::chrono::year(tm.tm_year + 1900),
+                                                  std::chrono::month(tm.tm_mon + 1),
+                                                  std::chrono::day(tm.tm_mday))
+                          .ok(),
+                  "Expected YYYY-MM-DD");
+        }
+    check(end.empty() || begin <= end, "Invalid date range");
+    J groups = J::object(), items = J::array();
+    int n = 0, w = 0, l = 0, sw = 0, sl = 0;
+    for (auto row : list) {
+        string date = row.at("date_time"), b = row.at("brawler"), result = row.at("result");
+        auto day = date.substr(0, 10);
+        if (day < begin || (!end.empty() && day > end))
+            continue;
+        if (!since.is_null() && row.value("session", 0.) == since.get<double>()) {
+            sw += result == "victory";
+            sl += result == "defeat";
+        }
+        auto &g = groups[b];
+        if (g.is_null())
+            g = {{"brawler", b},
+                 {"icon_url", "/api/assets/brawlers/" + b},
+                 {"wins", 0},
+                 {"losses", 0},
+                 {"total_matches", 0},
+                 {"best_win_streak", 0},
+                 {"trophy_delta", 0},
+                 {"trophy_points", J::array()},
+                 {"recent_matches", J::array()},
+                 {"playstyles", J::array()},
+                 {"current_trophies", nullptr},
+                 {"peak_trophies", nullptr},
+                 {"lowest_trophies", nullptr},
+                 {"latest_power_level", nullptr},
+                 {"best_trophy_delta", 0},
+                 {"worst_trophy_delta", 0}};
+        if (result == "victory" || result == "defeat") {
+            n++;
+            w += result == "victory";
+            l += result == "defeat";
+            auto k = result == "victory" ? "wins" : "losses";
+            g[k] = g.value(k, 0) + 1;
+            g["total_matches"] = g.value("total_matches", 0) + 1;
+        }
+        g["last_played"] = g["last_played_sort"] = date;
+        g["best_win_streak"] = std::max(g.value("best_win_streak", 0), row.value("win_streak", 0));
+        row["date_sort"] = date;
+        row["playstyle_gamemodes"] = J::array();
+        row["power_level"] = nullptr;
+        row["trophy_before"] = nullptr;
+        auto &recent = g["recent_matches"];
+        recent.insert(recent.begin(), row);
+        if (recent.size() > 8)
+            recent.erase(recent.end() - 1);
+        if (row["trophy_after"].is_number()) {
+            g["current_trophies"] = row["trophy_after"];
+            g["trophy_points"].push_back({{"value", row["trophy_after"]}, {"date_time", date}});
+            g["trophy_delta"] = g.value("trophy_delta", 0) + row.value("trophy_delta", 0);
+        }
+    }
+    auto rate = [](int k, int total) { return total ? std::round(1000. * k / total) / 10 : 0.; };
+    for (auto &g : groups) {
+        g["win_rate"] = rate(g["wins"], g["total_matches"]);
+        g["loss_rate"] = rate(g["losses"], g["total_matches"]);
+        items.push_back(g);
+    }
+    return {{"summary",
+             {{"wins", w},
+              {"losses", l},
+              {"total_matches", n},
+              {"tracked_brawlers", items.size()},
+              {"win_rate", rate(w, n)},
+              {"loss_rate", rate(l, n)}}},
+            {"items", items},
+            {"date_filter",
+             {{"start_date", begin.empty() ? J(nullptr) : J(begin)},
+              {"end_date", end.empty() ? J(nullptr) : J(end)},
+              {"inclusive", true}}},
+            {"session_summary",
+             {{"started_at", since},
+              {"active", !since.is_null()},
+              {"wins", sw},
+              {"losses", sl},
+              {"total_matches", sw + sl},
+              {"win_rate", rate(sw, sw + sl)},
+              {"trophy_delta", 0}}}};
+}
+void notify(J w, string msg) {
+    struct Internet {
+        HINTERNET h;
+        ~Internet() {
+            if (h)
+                WinHttpCloseHandle(h);
+        }
+    };
+    auto send = [&](const wchar_t *host, string path, J body) {
+        Internet client{WinHttpOpen(L"CPyla/1", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
+        if (!client.h)
+            return;
+        WinHttpSetTimeouts(client.h, 2000, 2000, 2500, 2500);
+        Internet conn{WinHttpConnect(client.h, host, 443, 0)};
+        if (!conn.h)
+            return;
+        Internet req{WinHttpOpenRequest(conn.h, L"POST", path8(path).c_str(), nullptr, nullptr, nullptr,
+                                        WINHTTP_FLAG_SECURE)};
+        if (!req.h)
+            return;
+        DWORD disable = WINHTTP_DISABLE_REDIRECTS;
+        WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof disable);
+        auto bytes = body.dump();
+        if (WinHttpSendRequest(req.h, L"Content-Type: application/json\r\n", -1, bytes.data(),
+                               DWORD(bytes.size()), DWORD(bytes.size()), 0))
+            WinHttpReceiveResponse(req.h, nullptr);
+    };
+    auto tok = w.value("telegram_token", ""), url = w.value("webhook_url", "");
+    if (w.value("telegram_enabled", false) && std::regex_match(tok, std::regex("[0-9]+:[A-Za-z0-9_-]+")) &&
+        !w.value("telegram_chat_id", "").empty())
+        send(L"api.telegram.org", "/bot" + tok + "/sendMessage",
+             {{"chat_id", w["telegram_chat_id"]}, {"text", msg}});
+    if (w.value("webhook_enabled", false) && url.starts_with("https://discord.com/api/webhooks/"))
+        send(L"discord.com", url.substr(19),
+             {{"content", msg}, {"allowed_mentions", {{"parse", J::array()}}}});
+}
+struct Session {
+    string serial;
+    fs::path dir;
+    J config, data, logs = J::array(), stat = J::object(), catalog;
+    std::mutex mx;
+    std::jthread worker;
+    std::atomic<uint64_t> gen = 0;
+    std::atomic<bool> paused = false, running = false;
+    J started = nullptr;
+    string lastError;
+    std::jthread notifier;
+    std::atomic<bool> notifying = false;
+    void log(string s) {
+        logs.push_back(dateTime() + " " + s.substr(0, 550));
+        if (logs.size() > 300)
+            logs.erase(logs.begin());
+    }
+    fs::path file() const { return dir / "profile.json"; }
+    void save() {
+        auto snapshot = data;
+        snapshot["schema"] = 1;
+        snapshot["settings"] = config;
+        snapshot["catalog"] = catalog;
+        if (fs::exists(file()))
+            fs::copy_file(file(), dir / "profile.bak", fs::copy_options::overwrite_existing);
+        writeFile(file(), snapshot.dump(1));
+    }
+    Session(string id, fs::path base, const J &defaults)
+        : serial(id), dir(local() / "profiles" / hexId(id)), config(defaults) {
+        catalog = load(fs::exists(base / "brawlers_info.json") ? base / "brawlers_info.json"
+                                                               : fs::path("cfg/brawlers_info.json"));
+        data = {{"queue", J::array()}, {"history", J::array()}};
+        if (fs::exists(file())) {
+            try {
+                auto saved = load(file());
+                check(saved.value("schema", 0) == 1 && saved.at("history").is_array(), "Bad profile");
+                config.merge_patch(saved.at("settings"));
+                catalog = saved.at("catalog");
+                data["queue"] = normalizeQueue(saved.at("queue"), catalog);
+                data["history"] = saved.at("history");
+            } catch (...) {
+                fs::copy_file(file(), dir / ("invalid-" + token() + ".json"));
+                throw runtime_error("Profile damaged. Original retained. Restore profile.bak in " + utf(dir));
+            }
+        } else if (id == "default" && fs::exists(base.parent_path() / "latest_brawler_data.json") &&
+                   config["general"].value("auto_load_queue_on_startup", true))
+            data["queue"] = normalizeQueue(load(base.parent_path() / "latest_brawler_data.json"), catalog);
+    }
+    ~Session() {
+        stop();
+        if (notifier.joinable())
+            notifier.join();
+    }
+    J status() {
+        auto q = stat;
+        q["state"] = running ? (paused ? "paused" : "running") : lastError.empty() ? "idle" : "error";
+        q["is_running"] = running.load();
+        q["session_started_at"] = started;
+        q["last_error"] = lastError;
+        q["device"] = serial;
+        q["brawler"] = data["queue"].empty() ? J(nullptr) : data["queue"][0]["brawler"];
+        q["strategy"] = config["bot"]["current_playstyle"];
+        q["remaining"] = data["queue"].size();
+        q["generation"] = gen.load();
+        if (q.contains("received"))
+            q["age_ms"] = (now() - q["received"].get<double>()) * 1000;
+        return q;
+    }
+    void stop() {
+        worker.request_stop();
+        gen++;
+        if (worker.joinable())
+            worker.join();
+        running = false;
+        paused = false;
+    }
+    void start() {
+        if (running) {
+            if (paused.exchange(false)) {
+                gen++;
+                log("Resumed");
+            }
+            return;
+        }
+        check(serial != "default" && safeSerial(serial), "Select an ADB serial first");
+        check(config.at("native").value("confirmed", false), "Confirm button layout before input");
+        string style = config.at("bot").at("current_playstyle");
+        check(leaf(style), "Invalid playstyle");
+        auto script = parseStyle(style, read(fs::path("playstyles") / path8(style)));
+        if (worker.joinable())
+            worker.join();
+        lastError.clear();
+        stat = J::object();
+        started = epoch();
+        running = true;
+        paused = false;
+        auto cfg = config;
+        log("Starting " + serial);
+        cfg["native"]["stuck_delay"] = cfg["bot"]["unstuck_movement_delay"];
+        cfg["native"]["escape_time"] = cfg["bot"]["unstuck_movement_hold_time"];
+        worker = std::jthread([this, cfg, script](std::stop_token stop) {
+            string reason = "stopped";
+            try {
+                Vision v(cfg);
+                {
+                    lock_guard lock(mx);
+                    stat["models"] = v.providers;
+                }
+                Brain brain;
+                Flow flow;
+                uint64_t prev = 0;
+                double start = now(), lastChange = start, missing = start;
+                cv::Mat last, background;
+                Device device{serial, gen};
+                auto report = [&](const J &patch) {
+                    lock_guard lock(mx);
+                    stat.update(patch);
+                    if (patch.contains("connection_error"))
+                        log(patch["connection_error"]);
+                };
+                auto finish = [&](string why) -> Decision {
+                    reason = why;
+                    throw std::logic_error("session complete");
+                };
+                device.run(
+                    stop, cfg,
+                    [&](Frame &f, uint64_t) {
+                        Decision release;
+                        release.reason = "release";
+                        if (f.generation != prev) {
+                            brain = {};
+                            flow = {};
+                            prev = f.generation;
+                            lastChange = missing = now();
+                            last.release();
+                            background.release();
+                        }
+                        if (paused || stop.stop_requested())
+                            return release;
+                        auto limit = cfg["general"].value("run_for_minutes", 0);
+                        if (limit > 0 && now() - start > limit * 60.)
+                            return finish("time limit");
+                        int left = cfg["native"].value("left", 0), top = cfg["native"].value("top", 0);
+                        auto rgb = f.rgb(cv::Rect(left, top, f.rgb.cols - left * 2, f.rgb.rows - top * 2));
+                        cv::Mat sample;
+                        cv::resize(rgb, sample, {64, 36});
+                        if (last.empty() || cv::norm(sample, last, cv::NORM_L1) > 2304)
+                            lastChange = now();
+                        last = sample;
+                        if (now() - lastChange > cfg["timers"].value("frozen_screen_restart", 60.))
+                            throw runtime_error("Static video");
+                        auto s = v.run(rgb, f.received);
+                        if (gen != prev || paused || stop.stop_requested())
+                            return release;
+                        if ((now() - f.received) * 1000 > cfg["native"].value("max_age_ms", 180)) {
+                            brain = {};
+                            report({{"warning", "Stale frame, input released"}});
+                            return release;
+                        }
+                        V shift{};
+                        if (cfg["native"].value("camera_compensation", false) && s.state == "match") {
+                            cv::Mat reduced, gray;
+                            cv::resize(rgb, reduced, {320, 180}, 0, 0, cv::INTER_AREA);
+                            cv::cvtColor(reduced, gray, cv::COLOR_RGB2GRAY);
+                            shift = estimateCamera(background, gray, s);
+                            background = gray;
+                        } else
+                            background.release();
+                        lock_guard lock(mx);
+                        if (data["queue"].empty())
+                            return finish("queue complete");
+                        string name = data["queue"][0]["brawler"];
+                        auto n = data["history"].size();
+                        bool was = flow.inMatch;
+                        auto d = flow.process(s, f.received, data, cfg, cfg["native"].value("menu", false));
+                        stat["received"] = f.received;
+                        stat["reason"] = d.reason;
+                        stat["screen"] = flow.state;
+                        stat["timing"] = s.timing;
+                        stat["match"] = data["history"].size() + int(flow.inMatch);
+                        if (was && !flow.inMatch && !flow.lastResult.empty() && !data["history"].empty()) {
+                            data["history"].back()["session"] = started;
+                            save();
+                            string msg = name + " " + flow.lastResult;
+                            log(msg);
+                            auto w = cfg["webhook"];
+                            auto every = w.value("ping_every_x_match", 0);
+                            bool goal =
+                                data["queue"].empty() || data["queue"][0]["brawler"].get<string>() != name;
+                            if (((goal && w.value("ping_when_target_is_reached", true)) ||
+                                 (every > 0 && (n + 1) % every == 0)) &&
+                                !notifying.exchange(true)) {
+                                notifier = std::jthread([this, w, msg] {
+                                    try {
+                                        notify(w, msg);
+                                    } catch (...) {
+                                    }
+                                    notifying = false;
+                                });
+                            }
+                        }
+                        if (s.state != "match") {
+                            brain = {};
+                            if (s.state != "unknown")
+                                missing = now();
+                            if (now() - missing > cfg["timers"].value("no_detections_restart", 300.))
+                                throw runtime_error("Unknown screen / player missing");
+                            return d;
+                        }
+                        missing = now();
+                        auto choice =
+                            brain.decide(s, f.received, script, name, catalog.at(name), cfg["native"], shift);
+                        stat["warning"] = "";
+                        stat["camera_shift"] = xy(shift);
+                        stat["decision"] = choice.json();
+                        return choice;
+                    },
+                    report);
+            } catch (const std::exception &e) {
+                lock_guard lock(mx);
+                if (!stop.stop_requested() && string(e.what()) != "session complete")
+                    lastError = e.what();
+            }
+            lock_guard lock(mx);
+            stat["stop_reason"] = lastError.empty() ? reason : lastError;
+            log(stat["stop_reason"]);
+            started = nullptr;
+            paused = false;
+            running = false;
+        });
+    }
+};
+J styles(const J &config) {
+    J a = J::array(), current = nullptr;
+    for (auto &e : fs::directory_iterator("playstyles"))
+        if (e.path().extension() == ".pyla") {
+            auto name = utf(e.path().filename());
+            try {
+                auto s = parseStyle(name, read(e.path()));
+                auto obj = s.metadata;
+                obj["filename"] = name;
+                obj["is_active"] = config["bot"]["current_playstyle"] == name;
+                if (obj["is_active"] == true)
+                    current = obj;
+                a.push_back(obj);
+            } catch (const std::exception &ex) {
+                a.push_back({{"name", name},
+                             {"filename", name},
+                             {"description", ex.what()},
+                             {"author", "?"},
+                             {"is_active", false},
+                             {"brawlers", J::array()},
+                             {"gamemodes", J::array()}});
+            }
+        }
+    return {{"items", a}, {"current", current}};
+}
+void validate(J &cfg) {
+    auto &n = cfg.at("native");
+    for (string k : {"confirmed", "menu", "nvdec", "tracking", "predictive_aim", "pathfinding",
+                     "game_objects", "objectives", "target_lock"})
+        check(n.at(k).is_boolean(), "Expected checkbox " + k);
+    for (string k : {"left", "top", "max_age_ms", "latency_ms", "pixels_per_second"})
+        check(n.at(k).is_number() && n.at(k) >= 0 && n.at(k) <= 10000, "Invalid " + k);
+    check(n["max_age_ms"] >= 25 && n["max_age_ms"] <= 500 && n["left"] < 4096 && n["top"] < 2048,
+          "Invalid age or margins");
+    auto style = cfg.at("bot").at("current_playstyle").get<string>();
+    check(leaf(style), "Unsafe name");
+    parseStyle(style, read(fs::path("playstyles") / path8(style)));
+    auto port = cfg["general"].value("emulator_port", 5037);
+    check(port > 0 && port < 65536, "Invalid port");
+    for (auto &[k, v] : cfg.at("buttons").items())
+        if (k != "idle_reconnect") {
+            auto p = vec(v);
+            check(p.x >= 0 && p.x < 1920 && p.y >= 0 && p.y < 1080, "Invalid button");
+        }
+}
+} // namespace
 
+struct Service::Impl {
+    fs::path base;
+    J defaults;
+    std::mutex guard, benchLock;
+    std::map<string, std::unique_ptr<Session>> sessions;
+    J job = nullptr;
+    std::jthread bench;
+    Session &select(const string &serial) {
+        check(safeSerial(serial), "Invalid device");
+        if (!sessions.contains(serial)) {
+            check(sessions.size() < 64, "Profile limit");
+            sessions.emplace(serial, std::make_unique<Session>(serial, base, defaults));
+        }
+        return *sessions.at(serial);
+    }
+};
+Service::Service(fs::path cfg) : impl(std::make_shared<Impl>()) {
+    impl->base = cfg;
+    impl->defaults = settings(cfg);
+    validate(impl->defaults);
+}
+void Service::shutdown() {
+    lock_guard lock(impl->guard);
+    for (auto &[id, s] : impl->sessions)
+        s->worker.request_stop();
+    for (auto &[id, s] : impl->sessions)
+        s->stop();
+}
+J Service::dispatch(const J &r) try {
+    auto &i = *impl;
+    lock_guard serialLock(i.guard);
+    string path = r.at("path"), method = r.at("method"), id = r.value("device", "default");
+    J body = r.value("body", J::object()), query = r.value("query", J::object());
+    check(body.is_object(), "Expected JSON object");
+    auto &s = i.select(id);
+    auto &cfg = s.config;
+    auto &data = s.data;
+    auto &q = data["queue"];
+    bool get = method == "GET", post = method == "POST", put = method == "PUT", del = method == "DELETE";
+    if (path == "/api/runtime/stop" && post)
+        s.stop();
+    std::unique_lock lock(s.mx);
+    if (path == "/api/bootstrap" && get) {
+        J catalog = J::array();
+        for (auto &[name, info] : s.catalog.items())
+            catalog.push_back({{"name", name}, {"slug", name}, {"icon_url", "/api/assets/brawlers/" + name}});
+        return {{"app",
+                 {{"name", "CPyla"},
+                  {"version", "0.1-preview"},
+                  {"warnings", J::array()},
+                  {"latest_version", nullptr},
+                  {"download_url", ""}}},
+                {"links", {{"discord", {{"url", "https://discord.gg/xUusk3fw4A"}}}}},
+                {"announcements", J::array()},
+                {"privacy_prompt", {{"show", false}}},
+                {"auth", {{"required", false}, {"authenticated", true}, {"premium", false}}},
+                {"runtime", s.status()},
+                {"settings", exposed(cfg)},
+                {"brawlers", catalog},
+                {"queue", queueView(q)},
+                {"history", historyView(data["history"], s.started, query)},
+                {"playstyles", styles(cfg)}};
+    }
+    if (path == "/api/adb/devices" && get || path == "/api/adb/devices/scan" && post) {
+        int port = cfg["general"].value("emulator_port", 5037);
+        lock.unlock();
+        return {{"ok", true},
+                {"devices", devices(post ? port : 0)},
+                {"selected_port", port},
+                {"was_deep", false}};
+    }
+    if (path == "/api/runtime/status" && get)
+        return {{"ok", true}, {"runtime", s.status()}};
+    if (path == "/api/instances" && get) {
+        lock.unlock();
+        J all = J::array();
+        for (auto &[name, x] : i.sessions) {
+            lock_guard g(x->mx);
+            all.push_back(x->status());
+        }
+        return {{"ok", true}, {"items", all}};
+    }
+    if (path == "/api/runtime/logs" && (get || del)) {
+        if (del)
+            s.logs.clear();
+        return {{"ok", true}, {"logs", s.logs}, {"items", s.logs}};
+    }
+    if (path == "/api/runtime/start" && post) {
+        if (q.empty()) {
+            auto result = error(400, "EMPTY_QUEUE", "Queue is empty.");
+            result["runtime"] = s.status();
+            return result;
+        }
+        {
+            lock_guard b(i.benchLock);
+            if (!i.job.is_null() && i.job.value("running", false))
+                return error(409, "BUSY", "Wait for benchmark");
+        }
+        if (!s.running)
+            validate(cfg);
+        s.start();
+        return {{"ok", true}, {"message", "Session active"}, {"runtime", s.status()}};
+    }
+    if (path == "/api/runtime/pause" && post) {
+        if (!s.running)
+            return error(409, "IDLE", "No active session");
+        if (!s.paused.exchange(true)) {
+            s.gen++;
+            s.log("Paused");
+        }
+        return {{"ok", true}, {"runtime", s.status()}};
+    }
+    if (path == "/api/runtime/stop" && post)
+        return {{"ok", true}, {"runtime", s.status()}};
+    if (path == "/api/history" && get)
+        return historyView(data["history"], s.started, query);
+    if (path == "/api/benchmark/status" && get || path == "/api/benchmark/start" && post) {
+        lock_guard b(i.benchLock);
+        if (post) {
+            for (auto &[_, x] : i.sessions)
+                if (x->running)
+                    return error(409, "BUSY", "Stop sessions first");
+            if (i.job.is_null() || !i.job.value("running", false)) {
+                i.job = {{"running", true}, {"progress", {"DirectML / CPU · docs/debug_view.png · 3 × 100"}}};
+                i.bench = std::jthread([&i, copy = cfg] {
+                    J job = {{"running", false}};
+                    try {
+                        job["result"] = benchmark(copy);
+                    } catch (std::exception &e) {
+                        job["error"] = e.what();
+                    }
+                    lock_guard b(i.benchLock);
+                    i.job = job;
+                });
+            }
+        }
+        return {{"ok", true}, {"benchmark", i.job}};
+    }
+    if (path == "/api/queue" && get)
+        return {{"items", queueView(q)}};
+    if (path == "/api/playstyles" && get)
+        return styles(cfg);
+    if (path.starts_with("/api/settings/") && get) {
+        auto k = path.substr(14);
+        return exposed(cfg).at(k);
+    }
+    if (path == "/api/profile/export" && get) {
+        auto safe = exposed(cfg);
+        safe.erase("webhook");
+        safe["general"].erase("player_tag");
+        safe["native"]["confirmed"] = false;
+        return {{"schema", 1}, {"settings", safe}, {"queue", queueView(q)}, {"brawlers", s.catalog}};
+    }
+    if (s.running)
+        return error(409, "ACTIVE", "Stop the device before editing");
+    auto commit = [&](J next) {
+        validate(next);
+        auto prev = cfg;
+        cfg = next;
+        try {
+            s.save();
+        } catch (...) {
+            cfg = prev;
+            throw;
+        }
+    };
+    if (path == "/api/queue" || path.starts_with("/api/queue/")) {
+        auto next = q;
+        if (path == "/api/queue/import" && post)
+            next = normalizeQueue(J::parse(body.at("content").get<string>()), s.catalog);
+        else if (path == "/api/queue/reorder" && post) {
+            J ordered = J::array();
+            auto order = body.at("order");
+            check(order.is_array() && order.size() == q.size(), "Invalid order");
+            for (auto &name : order) {
+                auto it =
+                    std::find_if(next.begin(), next.end(), [&](auto &v) { return v["brawler"] == name; });
+                check(it != next.end(), "Invalid order");
+                ordered.push_back(*it);
+                next.erase(it);
+            }
+            next = ordered;
+        } else if (del && path == "/api/queue")
+            next.clear();
+        else if ((put || del) && path.size() > 11 || post && path == "/api/queue") {
+            string name = post ? body.at("brawler").get<string>() : path.substr(11);
+            auto it = std::find_if(next.begin(), next.end(), [&](auto &v) { return v["brawler"] == name; });
+            if (del) {
+                if (it != next.end())
+                    next.erase(it);
+            } else {
+                body["brawler"] = name;
+                auto entry = normalize(body, s.catalog);
+                if (it == next.end())
+                    next.push_back(entry);
+                else
+                    it->update(entry);
+            }
+        } else
+            return error(405, "METHOD", "Invalid queue operation");
+        next = normalizeQueue(next, s.catalog);
+        string order = cfg["general"].value("play_order", "in_order");
+        if (order != "in_order")
+            std::stable_sort(next.begin(), next.end(), [&](auto &a, auto &b) {
+                return order == "lowest_to_highest" ? a["trophies"] < b["trophies"]
+                                                    : a["trophies"] > b["trophies"];
+            });
+        q = next;
+        s.save();
+        return {{"ok", true}, {"items", queueView(q)}};
+    }
+    if (path.starts_with("/api/playstyles/")) {
+        string file = del ? path.substr(16) : body.at("filename").get<string>();
+        check(leaf(file) && file.ends_with(".pyla"), "Invalid filename");
+        auto dest = fs::path("playstyles") / path8(file);
+        if (path == "/api/playstyles/import" && post) {
+            check(!fs::exists(dest), "Use a new name to preserve existing strategy");
+            string content = body.at("content");
+            parseStyle(file, content);
+            writeFile(dest, content);
+        } else if (path == "/api/playstyles/active" && put) {
+            parseStyle(file, read(dest));
+            auto next = cfg;
+            next["bot"]["current_playstyle"] = file;
+            commit(next);
+        } else if (del) {
+            check(!load("playstyles/registry.json").contains(file), "Bundled strategy");
+            for (auto &[_, x] : i.sessions)
+                check(x->config["bot"]["current_playstyle"] != file, "Strategy is active");
+            check(fs::exists(dest) && !fs::is_symlink(dest), "Unknown strategy");
+            fs::rename(dest, dest.wstring() + L".bak");
+        } else
+            return error(405, "METHOD", "Playstyle operation");
+        return {{"ok", true}, {"filename", file}, {"playstyles", styles(cfg)}};
+    }
+    if (path == "/api/profile/import" && post) {
+        check(body.value("schema", 0) == 1, "Expected profile version 1");
+        auto catalog = body.at("brawlers");
+        check(catalog.is_object() && catalog.size() <= 500, "Invalid brawlers");
+        for (auto &[name, info] : catalog.items()) {
+            check(leaf(name) && info.is_object(), "Invalid brawler");
+            for (auto key : {"safe_range", "attack_range", "super_range", "hold_attack"})
+                check(info.at(key).is_number() && info.at(key) >= 0 && info.at(key) <= 10000,
+                      "Invalid brawler range");
+        }
+        auto queue = normalizeQueue(body.at("queue"), catalog);
+        auto next = cfg;
+        auto prefs = body.at("settings");
+        check(prefs.is_object(), "Expected settings object");
+        for (auto &[section, value] : prefs.items())
+            if (next.contains(section) && section != "webhook" && section != "lobby") {
+                check(value.is_object(), "Invalid settings");
+                for (auto &[key, field] : value.items())
+                    if (next[section].contains(key) && key != "player_tag")
+                        next[section][key] = field;
+            }
+        next["native"]["confirmed"] = false;
+        next["native"]["menu"] = false;
+        next["general"]["usage_stats"] = false;
+        validate(next);
+        auto prev = s.catalog;
+        auto old = q;
+        s.catalog = catalog;
+        q = queue;
+        try {
+            commit(next);
+        } catch (...) {
+            s.catalog = prev;
+            q = old;
+            throw;
+        }
+        return {{"ok", true}};
+    }
+    if (path == "/api/profile/clone" && post) {
+        auto source = body.at("source").get<string>();
+        check(source != id, "Choose another device");
+        auto &other = i.select(source);
+        lock_guard otherLock(other.mx);
+        auto next = other.config;
+        next["webhook"] = cfg["webhook"];
+        next["general"]["player_tag"] = "";
+        next["native"]["confirmed"] = false;
+        commit(next);
+        return {{"ok", true}};
+    }
+    if (path == "/api/settings/import" && post) {
+        auto root = path8(body.at("folder_path"));
+        check(root.is_absolute() && root.has_root_name() && !root.wstring().starts_with(L"\\\\"),
+              "Use a local folder");
+        auto dir = fs::canonical(root);
+        if (dir.filename() != "cfg")
+            dir /= "cfg";
+        check(fs::is_directory(dir) && !fs::is_symlink(dir), "Expected a cfg folder");
+        for (auto &e : fs::directory_iterator(dir))
+            check(!fs::is_symlink(e.path()), "Linked files are not allowed");
+        auto imported = settings(dir);
+        auto next = cfg;
+        int n = 0;
+        for (auto &[k, v] : imported.items())
+            if (k != "webhook" && k != "lobby") {
+                for (auto &[field, value] : v.items())
+                    if (next[k].contains(field)) {
+                        next[k][field] = value;
+                        n++;
+                    }
+            }
+        next["native"]["confirmed"] = false;
+        next["native"]["menu"] = false;
+        auto old = data, oldCatalog = s.catalog;
+        int bad = 0;
+        try {
+            if (fs::is_regular_file(dir / "brawlers_info.json")) {
+                auto additions = load(dir / "brawlers_info.json");
+                check(additions.is_object() && additions.size() <= 500, "Invalid brawlers");
+                for (auto &[name, item] : additions.items()) {
+                    check(leaf(name) && item.is_object(), "Invalid brawler");
+                    for (string key : {"safe_range", "attack_range", "super_range", "hold_attack"})
+                        check(item.at(key).is_number() && item.at(key) >= 0 && item.at(key) < 10000,
+                              "Invalid brawler field");
+                    s.catalog[name] = item;
+                }
+            }
+            auto queueFile = dir.parent_path() / "latest_brawler_data.json";
+            if (q.empty() && fs::is_regular_file(queueFile) && !fs::is_symlink(queueFile))
+                q = normalizeQueue(load(queueFile), s.catalog);
+            if (data["history"].empty() && fs::is_regular_file(dir / "match_history.csv"))
+                data["history"] = importHistory(dir / "match_history.csv", bad);
+            commit(next);
+        } catch (...) {
+            data = old;
+            s.catalog = oldCatalog;
+            throw;
+        }
+        auto msg = "Imported " + std::to_string(n) + " fields. History rows skipped: " + std::to_string(bad) +
+                   ". Originals unchanged. Confirm controls again.";
+        s.log(msg);
+        return {{"ok", true},
+                {"message", msg},
+                {"imported", n},
+                {"skipped", bad},
+                {"skipped_details", J::array()}};
+    }
+    if (path.starts_with("/api/settings/") && (put || post)) {
+        auto k = path.substr(14);
+        bool reset = post && k.ends_with("/reset");
+        if (reset)
+            k.resize(k.size() - 6);
+        check((put || reset) && cfg.contains(k) && k != "lobby", "Unknown section");
+        auto next = cfg;
+        if (reset)
+            next[k] = i.defaults.at(k);
+        else {
+            for (auto &[key, value] : body.items()) {
+                if (!next[k].contains(key))
+                    continue;
+                if (k == "webhook" && (key == "webhook_url" || key == "telegram_token") && value == "")
+                    continue;
+                auto &old = next[k][key];
+                if (old.is_boolean())
+                    check(value.is_boolean(), "Expected checkbox " + key);
+                if (old.is_number() && key != "used_threads" && key != "max_fps")
+                    check(value.is_number() && value >= 0 && value <= 10000000, "Invalid " + key);
+                if (key.ends_with("confidence"))
+                    check(value <= 1, "Confidence outside [0,1]");
+                if (old.is_string() && key != "used_threads" && key != "max_fps")
+                    check(value.is_string() && value.get_ref<const string &>().size() < 1024,
+                          "Expected text " + key);
+                old = value;
+            }
+            if (k == "webhook")
+                for (auto &key : body.value("_clear_secrets", J::array()))
+                    if (key == "webhook_url" || key == "telegram_token")
+                        next[k][key.get<string>()] = "";
+        }
+        next["general"]["usage_stats"] = false;
+        next["native"]["hold_extra"] = next["bot"]["seconds_to_hold_attack_after_reaching_max"];
+        commit(next);
+        return exposed(cfg).at(k);
+    }
+    return error(404, "NOT_FOUND", "Unknown route");
+} catch (const std::exception &e) {
+    return error(400, "INVALID_REQUEST", e.what());
+}
