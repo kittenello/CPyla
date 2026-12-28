@@ -251,6 +251,10 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         }
     }
     check(player && terrain, "Missing mandatory registry entry");
+    auto first = std::ranges::find_if(impl->nets, [](const auto &net) {
+        return net->meta["id"] == "mainInGameModel";
+    });
+    std::rotate(impl->nets.begin(), first, std::next(first));
     auto add = [&](string key, string file, string label) {
         auto &c = cfg["lobby"]["template_matching"].at(key);
         impl->patterns.push_back(
@@ -276,11 +280,17 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     Scene s;
     double start = now();
     v.small.prepare(rgb, 640, 384);
-    v.large.prepare(rgb, 832, 480);
     s.timing["prepare_ms"] = (now() - start) * 1000;
     double post = 0;
     for (auto &n : v.nets) {
         bool terrain = n->meta["handler"] == "terrain";
+        if (ui && n->meta["id"] != "mainInGameModel" && !s.get("player"))
+            continue;
+        if (terrain) {
+            double prepare = now();
+            v.large.prepare(rgb, 832, 480);
+            s.timing["prepare_ms"] = s.timing.at("prepare_ms").get<double>() + (now() - prepare) * 1000;
+        }
         auto &i = terrain ? v.large : v.small;
         double before = now();
         auto r = n->run(i);
