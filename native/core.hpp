@@ -46,7 +46,7 @@ struct Decision{
  J json()const{return J{{"move",xy(move)},{"aim",xy(aim)},{"target",target},{"actions",actions},{"reason",reason}};}
 };
 struct Brain{
- Tracker tracks;double hold=-1,gadgetAt=0;int target=0;std::mt19937 rng{41};
+ Tracker tracks;double hold=-1,gadgetAt=0,watchSince=-1,escapeUntil=0;V watchOrigin{},travel{},escape{};int target=0;std::mt19937 rng{41};
  Decision decide(Scene&s,double t,const Script&,const string&name,const J&info,const J&opts,V camera={});
 };
 struct Frame{uint64_t id=0,generation=0;double received=0,decoded=0;int64_t pts=0;cv::Mat rgb;string serial;};
@@ -64,13 +64,14 @@ struct Device{
  void run(std::stop_token,const J&,std::function<Decision(Frame&,uint64_t)>,std::function<void(const J&)>);
 };
 J decodeTest(fs::path path,bool gpu);
+J chooseModel(string id,fs::path candidate,bool rollback);
 J benchmark(const J&,int loops=100);
 J replay(fs::path,const J&,bool step=false);
 J settings(fs::path cfg);
 J selfTest(const J&);
 struct Flow{
  string state="unknown",candidate,lastResult,picked;
- int count=0,pick=0; double lastClick=-10,matchStart=0;bool inMatch=false;
+ int count=0,pick=0; double lastClick=-10,matchStart=0,restUntil=0;bool inMatch=false;
  Decision process(const Scene&,double,J&,const J&,bool allowMenu);
 };
 struct Service{

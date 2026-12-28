@@ -16,7 +16,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR line,int)try{
   auto child=spawn("cpyla-engine.exe",flags);WaitForSingleObject(child.h,INFINITE);DWORD code=1;GetExitCodeProcess(child.h,&code);return int(code);
  }
  auto guard=uniqueProcess("launcher");
- if(guard.h&&!ready()){
+ if(!ready()){
   auto engine=spawn("cpyla-engine.exe",L"--serve");
   for(int n=0;n<150&&!ready();n++)if(WaitForSingleObject(engine.h,80)!=WAIT_TIMEOUT)break;
   check(ready(),"Engine failed. Run cpyla-engine.exe --self-test from a terminal.");

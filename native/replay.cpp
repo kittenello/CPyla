@@ -9,6 +9,7 @@ J settings(fs::path cfg){
  auto&b=out["bot"];auto again=b.value("play_again_on_win",J(false));b["play_again_on_win"]=again=="yes"||again==true;
  out["general"]["usage_stats"]=false;
  out["native"]["hold_extra"]=b.value("seconds_to_hold_attack_after_reaching_max",1.5);
+ out["native"]["stuck_delay"]=b.value("unstuck_movement_delay",2.4);out["native"]["escape_time"]=b.value("unstuck_movement_hold_time",1.4);
  auto &w=out["webhook"];w.erase("discord_bot_token");w.erase("discord_guild_id");w["webhook_enabled"]=false;w["telegram_enabled"]=false;
  return out;
 }
@@ -31,13 +32,17 @@ Decision Flow::process(const Scene&s,double t,J&data,const J&cfg,bool allowMenu)
    if(history.size()>5000)history.erase(history.begin());
    auto type=item.value("type","wins");bool completed=item.value("push_until",0)>0&&item.value(type,0)>=item.value("push_until",0);
    bool again=cfg["bot"].value("play_again_on_win",false)&&result=="victory"&&!completed;
-   if(completed){queue.erase(queue.begin());picked.clear();pick=0;}
+   if(completed){queue.erase(queue.begin());picked.clear();pick=0;
+    if(!queue.empty()&&!queue.front().value("automatically_pick",false))restUntil=t+10;
+   }
+   auto pause=cfg["native"].value("break_seconds",0);if(pause>0){restUntil=std::max(restUntil,t+pause);again=false;}
    tap(again?"play_again":"proceed");
   }
   return d;
  }
  if(state=="lobby_menu"){
   inMatch=false;
+  if(t<restUntil)return d;
   if(item.value("automatically_pick",false)&&picked!=name){
    if(pick==4){picked=name;pick=0;lastClick=t;}
    else if(pick==0&&tap("brawlers_menu"))pick=1;
@@ -46,7 +51,10 @@ Decision Flow::process(const Scene&s,double t,J&data,const J&cfg,bool allowMenu)
   if(pick==1&&tap("brawler_search"))pick=2;
   else if(pick==2&&tap("text:"+name))pick=3;
   else if(pick==3&&tap("first_brawler_icon"))pick=5;
- }else if(state=="powerpoint"&&pick==5&&tap("select_brawler"))pick=4;
+ }else if(state=="powerpoint"&&pick==5){d.reason="Confirm brawler manually, then return to lobby";pick=4;}
+ else if(state=="friend_menu_icon")tap("exit_friend_menu");
+ else if(state=="star_drop"&&!lastResult.empty())tap("proceed");
+ else if(state=="daily_wins"&&!lastResult.empty())tap("middle");
  else if(state=="trophies_screen"&&!lastResult.empty()&&tap("proceed"))lastResult.clear();
  else if(state=="showdown_exit"&&inMatch&&cfg["debug"].value("press_showdown_exit",true))tap("exit_showdown");
  return d;
@@ -71,7 +79,8 @@ J replay(fs::path file,const J&cfg,bool step){
     for(auto&w:f["walls"])cv::rectangle(s.terrain,cv::Point(int(w[0])/3,int(w[1])/3),cv::Point(int(w[2])/3,int(w[3])/3),cv::Scalar(1),cv::FILLED);
    }
   }
-  auto d=flow.process(s,t,data,cfg,true);
+  auto previous=data["history"].size();auto d=flow.process(s,t,data,cfg,true);
+  if(data["history"].size()>previous){auto &entry=data["history"].back();entry["date_time"]=nullptr;entry["replay_s"]=t;entry["playstyle_name"]=style;}
   if(s.state=="match"&&s.get("player"))d=brain.decide(s,t,script,name,info,cfg["native"]);
   else{brain={};controls.release(t);controls.flush(t,record);}
   controls.apply(d,t);controls.flush(t,record);

@@ -44,6 +44,8 @@ $engine=(Get-Content "$env:LOCALAPPDATA/CPyla/*/engine.json" -Raw|ConvertFrom-Js
 try{
  Start-Panel; Assert-CPyla ($uiPid -eq $first) 'duplicate panel'
  $boot=Invoke-Panel bootstrap
+ $asset=Invoke-WebRequest "$url/static/brand.jpg" -NoProxy
+ Assert-CPyla ($asset.StatusCode -eq 200 -and $asset.Headers['Content-Type'] -match 'image/jpeg') 'static JPEG asset'
  Assert-CPyla ($boot.brawlers.Count -ge 100 -and $boot.playstyles.items.Count -ge 6) 'bootstrap'
  Assert-CPyla ((Invoke-WebRequest "$url/api/bootstrap" -SkipHttpErrorCheck -NoProxy).StatusCode -eq 403) 'token guard'
  Assert-CPyla ((Invoke-WebRequest "$url/api/bootstrap" -Headers @{'X-Pyla-UI-Token'=$secret;Origin='http://invalid.local'} -SkipHttpErrorCheck -NoProxy).StatusCode -eq 403) 'origin guard'
@@ -62,7 +64,16 @@ try{
  Assert-CPyla (!((Invoke-Panel 'profile/export'|ConvertTo-Json -Depth 35).Contains('example-hidden'))) 'export'
  $null=Invoke-Panel 'settings/webhook' PUT @{_clear_secrets=@("telegram_token")}
  $null=Invoke-Panel history
- $null=Invoke-Panel 'history?start_date=2020-02-31' -Expected 400
+ $export=Invoke-Panel 'profile/export'
+ $null=Invoke-Panel 'profile/import' POST $export
+ $null=Invoke-Panel 'playstyles/import' POST @{filename='../outside.pyla';content='{}'} -Expected 400
+ $null=Invoke-Panel 'settings/native' PUT @{max_age_ms=10000} -Expected 400
+ $null=Invoke-Panel 'queue/import' POST @{content='[{"brawler":"shelly","type":"wins","push_until":3}]'}
+ $null=Invoke-Panel 'queue/import' POST @{content='[{"brawler":"unknown-brawler"}]'} -Expected 400
+ $null=Invoke-Panel 'settings/native' PUT @{tracking=$false} -Rid "save-001"
+ $null=Invoke-Panel 'settings/native' PUT @{tracking=$true} -Rid "save-001"
+ Assert-CPyla (!(Invoke-Panel 'settings/native').tracking) 'repeat id'
+  $null=Invoke-Panel 'history?start_date=2020-02-31' -Expected 400
  $null=Invoke-Panel 'playstyles/active' PUT @{filename="default_up.pyla"}
  $null=Invoke-Panel 'settings/native' PUT @{confirmed=$false;tracking=$true;menu=$false}
  $null=Invoke-Panel 'runtime/start' POST -Expected 400
@@ -90,6 +101,8 @@ try{
   Start-Sleep -Seconds 13
   $a=Invoke-Panel instances
   $a.items | Select-Object device,state,frame_id,age_ms,stale,dropped,screen,last_error | Format-Table | Out-Host
+  Assert-CPyla (($a.items | Where-Object device -eq 'fixture-33').state -eq 'error') 'fragmented header timeout'
+  $a.items | ConvertTo-Json -Depth 20 | Set-Content "$Root/session-report.json"
   foreach($id in $ids[0..1]){
    $r=(Invoke-Panel 'runtime/status' -Serial $id).runtime
    Assert-CPyla ($r.frame_id -gt 3 -and $r.screen -eq "match") "$id stream $($r.last_error)"
@@ -113,6 +126,11 @@ try{
    Assert-CPyla ($held.Count -eq 0) 'pointer left down'
    Write-Host "$id - $($bytes.Length/32) packets, 0 held"
   }
+ }
+ if($Fixture){
+  $null=Invoke-Panel 'runtime/start' POST
+  $null=Invoke-Panel 'runtime/stop' POST
+  Assert-CPyla (!(Invoke-Panel 'runtime/status').runtime.is_running) 'stop during model startup'
  }
  Write-Host "smoke PASS, Flask=$flask, simulated=$Fixture, $($timer.Elapsed.TotalSeconds) s"
  if($KeepOpen){Write-Host $url}

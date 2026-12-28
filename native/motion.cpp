@@ -177,6 +177,19 @@ Decision Brain::decide(Scene&s,double t,const Script&script,const string&name,co
   if(opts.value("objectives",false)&&cube&&(survive||team)&&(!enemy||distance>len(cube->p-me)+180)&&!s.blocked(me,cube->p))d.move=cube->p-me;
   if(len(s.gas)>0&&(team||survive||rush))d.move=norm(s.gas);
  }
+ if(opts.value("unstuck",false)&&opts.value("camera_compensation",false)&&len(d.move)>1){
+  travel-=camera;
+  if(watchSince<0||len(me-watchOrigin+travel)>38){
+   watchSince=t;watchOrigin=me;travel={};
+  }
+  if(t>=escapeUntil&&t-watchSince>=opts.value("stuck_delay",2.4)&&s.blocked(me,me+norm(d.move,95))){
+   auto side=norm(V(-d.move.y,d.move.x),88);escape={};
+   for(V attempt:{side,-side,-norm(d.move,80)})if(!s.blocked(me,me+attempt)){escape=attempt;break;}
+   escapeUntil=t+std::clamp(opts.value("escape_time",1.4),.15,2.);
+   watchSince=escapeUntil;watchOrigin=me;travel={};
+  }
+  if(t<escapeUntil){d.move=escape;d.reason="no progress near barrier";}
+ }else watchSince=-1;
  if(opts.value("pathfinding",false)){
   auto planned=route(s,me,d.move);
   if(len(planned)<1&&len(d.move)>1)d.reason="no safe route";

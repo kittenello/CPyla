@@ -25,6 +25,16 @@ int main()try{
  c.apply(d,1);c.flush(1,send);check(c.active.size()==2,"Hold");c.release(2);c.flush(2,send);check(c.active.empty()&&n==5,"Release");
  bool refused=false;try{parseStyle("test.pyla","{\"name\":\"example\"}\nimport os");}catch(...){refused=true;}check(refused,"Unsafe script");
  check(parseStyle("test.pyla","{\"name\":\"example\"}\nmovement = (0, 100)\nattack()").commands.size()==2,"Import");
+ cv::Mat prev(180,320,CV_8UC1),next;cv::randu(prev,0,255);cv::Mat shift=(cv::Mat_<double>(2,3)<<1,0,4,0,1,-2);cv::warpAffine(prev,next,shift,prev.size());
+ check(len(estimateCamera(prev,next,{})-V(24,-12))<.5,"Camera translation");prev.setTo(0);check(len(estimateCamera(prev,prev,{}))==0,"Blank camera");
+ Tracker trk;int movingId=0;for(int j=0;j<5;j++){
+  Scene s;s.units={{"enemy",{500.+j*22,300.}},{"enemy",{600.-j*22,300.}}};if(j%2)std::reverse(s.units.begin(),s.units.end());
+  trk.update(s,j*.05,true);auto&u=s.units[j%2];if(!j)movingId=u.id;check(u.id==movingId,"Crossing tracks");
+ }
+ auto cfg=settings("cfg");Flow flow;J data={{"queue",J::array({J{{"brawler","shelly"},{"type","wins"},{"push_until",2}}})},{"history",J::array()}};
+ Scene screen;for(int i=0;i<5;i++)check(flow.process(screen,i,data,cfg,true).actions.empty(),"Unknown menu input");
+ screen.state="match";flow.process(screen,6,data,cfg,true);screen.state="victory";
+ for(int i=7;i<13;i++)flow.process(screen,i,data,cfg,true);check(data["history"].size()==1&&data["queue"][0]["wins"]==1,"Duplicate result");
  std::cout<<"Contracts OK\n";return 0;
 }catch(std::exception&e){std::cerr<<e.what();return 1;}
 

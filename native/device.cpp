@@ -160,9 +160,15 @@ void Device::run(std::stop_token stop,const J&cfg,std::function<Decision(Frame&,
    uint8_t meta[76];video->receive(meta);check(get(meta+64,4)==0x68323634,"Expected H.264");
    Transform tr{int(get(meta+68,4)),int(get(meta+72,4)),options.value("left",0),options.value("top",0)};
    check(tr.width>tr.height&&tr.width<=8192&&tr.height>0&&tr.top>=0&&tr.left>=0&&tr.top*2<tr.height&&tr.left*2<tr.width,"Landscape calibration required");
+   check(std::abs(double(tr.width-2*tr.left)/(tr.height-2*tr.top)-16./9.)<.08,"Adjust margins to the active 16:9 play area");
    Decoder decoder;decoder.init(gpu);
    std::mutex mx;std::condition_variable cv;std::optional<Frame> latest;std::optional<std::pair<Decision,Frame>> action;
    std::exception_ptr failure;std::atomic<int> dropped=0,stale=0;std::atomic<double> inputAge=0;
+   std::deque<double> decisions,deliveries;std::mutex statsLock;int processed=0;double began=now();std::atomic<bool> hardware=false;
+   auto percentiles=[](const std::deque<double>&samples){
+    if(samples.empty())return J(nullptr);vector<double> sorted(samples.begin(),samples.end());std::sort(sorted.begin(),sorted.end());
+    J values;for(int p:{50,95,99})values["p"+std::to_string(p)]=sorted[(sorted.size()-1)*p/100];return values;
+   };
    auto fail=[&]{lock_guard lock(mx);failure=std::current_exception();cv.notify_all();};
    std::jthread reader([&](std::stop_token finish){
     try{
@@ -177,7 +183,7 @@ void Device::run(std::stop_token stop,const J&cfg,std::function<Decision(Frame&,
       auto g=generation.load();
       decoder.push(data,[&](cv::Mat rgb){
        check(rgb.cols==tr.width&&rgb.rows==tr.height,"Resolution changed");
-       lock_guard lock(mx);if(latest)dropped++;
+       hardware=decoder.used;lock_guard lock(mx);if(latest)dropped++;
        latest=Frame{++id,g,arrival,now(),int64_t(flags&((1ULL<<62)-1)),std::move(rgb),serial};cv.notify_all();
       });
      }
@@ -197,7 +203,11 @@ void Device::run(std::stop_token stop,const J&cfg,std::function<Decision(Frame&,
        if(f.generation!=generation||expiry<t){stale++;continue;}
        valid=expiry;last=f.generation;
        if(d.reason=="release")c.release(t);else c.apply(d,t);
-       c.flush(t,send);if(!d.actions.empty()||len(d.move)>1)inputAge=(now()-f.received)*1000;
+       bool issued=std::ranges::any_of(c.pending,[t](auto&e){return e.due<=t;});
+       c.flush(t,send);
+       if(issued&&d.reason!="release"){
+        inputAge=(now()-f.received)*1000;lock_guard g(statsLock);deliveries.push_back(inputAge.load());if(deliveries.size()>600)deliveries.pop_front();
+       }
       }else c.flush(t,send);
      }
      c.release(now());c.flush(now(),send);
@@ -211,10 +221,12 @@ void Device::run(std::stop_token stop,const J&cfg,std::function<Decision(Frame&,
     if(!latest)continue;Frame f=std::move(*latest);latest.reset();lock.unlock();
     if(f.generation!=generation)continue;
     auto d=decide(f,gen);double age=(now()-f.received)*1000;
+    processed++;decisions.push_back(age);if(decisions.size()>600)decisions.pop_front();
     f.rgb.release();lock.lock();cv.wait_for(lock,100ms,[&]{return !action||failure;});
     if(!action&&generation==f.generation){action.emplace(std::move(d),f);cv.notify_all();}lock.unlock();
     if(now()-lastReport>.4){
-     report({{"frame_id",f.id},{"received",f.received},{"age_ms",age},{"decode_ms",1000*(f.decoded-f.received)},{"input_age_ms",inputAge.load()},{"dropped",dropped.load()},{"stale",stale.load()},{"size",{tr.width,tr.height}},{"retries",attempt}});
+     J times;{lock_guard g(statsLock);times=percentiles(deliveries);}
+     report({{"fps_decoded",f.id/(now()-began)},{"fps_processed",processed/(now()-began)},{"frame_age_at_decision_ms",percentiles(decisions)},{"receive_to_send_ms",times},{"decoder",hardware.load()?"NVDEC":"CPU"},{"pts_device_us",f.pts},{"frame_id",f.id},{"received",f.received},{"age_ms",age},{"decode_ms",1000*(f.decoded-f.received)},{"input_age_ms",inputAge.load()},{"dropped",dropped.load()},{"stale",stale.load()},{"size",{tr.width,tr.height}},{"retries",attempt}});
      lastReport=now();
     }
    }

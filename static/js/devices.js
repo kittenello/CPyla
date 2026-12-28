@@ -43,7 +43,7 @@
         try {await fetchJSON("/api/exit",json("POST"));document.body.textContent = "CPyla завершает работу. Вкладку можно закрыть.";} catch(e){error(e);}
     };
     const fields = {
-        predictive_aim:"Упреждение выстрела", pathfinding:"Поиск пути", game_objects:"Мяч, кубы и объекты", tracking:"Сглаживание скорости", camera_compensation:"Компенсация движения камеры", target_lock:"Удержание цели", objectives:"Безопасный подбор кубов в Showdown", nvdec:"Декодирование NVDEC", pixels_per_second:"Скорость, пикселей/с · оценка", latency_ms:"Задержка, мс · оценка", max_age_ms:"Предельный возраст кадра, мс", left:"Боковые поля, пикселей с каждого края", top:"Поля сверху и снизу, пикселей", menu:"Разрешить действия в распознанном лобби", confirmed:"Подтверждаю раскладку кнопок"
+        predictive_aim:"Упреждение выстрела", pathfinding:"Поиск пути", game_objects:"Мяч, кубы и объекты", tracking:"Сглаживание скорости", camera_compensation:"Компенсация движения камеры", unstuck:"Выход из тупика с компенсацией камеры", break_seconds:"Перерыв после матча, с", target_lock:"Удержание цели", objectives:"Безопасный подбор кубов в Showdown", nvdec:"Декодирование NVDEC", pixels_per_second:"Скорость, пикселей/с · оценка", latency_ms:"Задержка, мс · оценка", max_age_ms:"Предельный возраст кадра, мс", left:"Боковые поля, пикселей с каждого края", top:"Поля сверху и снизу, пикселей", menu:"Разрешить действия в распознанном лобби", confirmed:"Подтверждаю раскладку кнопок"
     };
     const apiFor = async (id, cmd) => {
         const response = await fetch("/api/runtime/" + cmd,{method:"POST",headers:{"X-Device":id,"X-Pyla-UI-Token":UI_API_TOKEN}});

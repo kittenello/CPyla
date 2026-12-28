@@ -8,23 +8,27 @@ cv::Mat picture(fs::path p){
 }
 namespace {
 struct Input{
- int w=0,h=0,x=0,y=0,rw=0,rh=0;cv::Mat padded;vector<float> data;
+ int w=0,h=0,x=0,y=0,rw=0,rh=0;cv::Mat padded;cv::Mat channels[3];vector<float> data;
  void prepare(const cv::Mat& img,int width,int height){
   w=width;h=height;
   double scale=std::min(double(w)/img.cols,double(h)/img.rows);
   rw=int(std::round(img.cols*scale));rh=int(std::round(img.rows*scale));x=(w-rw)/2;y=(h-rh)/2;
   padded.create(h,w,CV_8UC3);padded.setTo(cv::Scalar::all(114));
   cv::resize(img,padded(cv::Rect(x,y,rw,rh)),{rw,rh});
-  int n=w*h;data.resize(3*n);auto rgb=padded.ptr<unsigned char>();
-  for(int i=0;i<n;++i)for(int c=0;c<3;c++)data[i+c*n]=rgb[i*3+c]*(1.f/255.f);
+  int n=w*h;data.resize(3*n);cv::split(padded,channels);
+  for(int c=0;c<3;c++){
+   cv::Mat plane(h,w,CV_32FC1,data.data()+c*n);
+   channels[c].convertTo(plane,CV_32F,1.f/255.f);
+  }
  }
  V game(double a,double b)const{return {(a-x)*1920/rw,(b-y)*1080/rh};}
 };
 struct Net{
  Ort::Session session{nullptr};J meta;string provider,warning;
  vector<int64_t> shape;std::mutex mutex;std::condition_variable cv;size_t ticket=0,current=0;
- Net(const J&m,string ep):meta(m){
+ Net(const J&m,string ep,fs::path overrideFile={}):meta(m){
   fs::path file=fs::path("models")/path8(m.at("file"));check(leaf(m.at("file")),"Model filename");
+  if(!overrideFile.empty())file=overrideFile;
   auto bytes=read(file,128<<20);check(hash256(bytes)==m.at("sha256").get<string>(),"SHA256 mismatch: "+utf(file));
   static Ort::Env env(ORT_LOGGING_LEVEL_ERROR,"CPyla");
   auto create=[&](string p){
@@ -68,10 +72,19 @@ struct Net{
   catch(...){advance();throw;}
  }
 };
-std::shared_ptr<Net> sharedNet(const J&m,string ep){
+fs::path overridePath(const string&hash){
+ check(hash.size()==64&&hash.find_first_not_of("0123456789abcdef")==string::npos,"Invalid digest");
+ return local()/"models"/(hash+".onnx");
+}
+std::shared_ptr<Net> sharedNet(J m,string ep){
+ fs::path file;auto overrides=local()/"models"/"active.json";
+ if(fs::exists(overrides)){
+  auto active=load(overrides);auto id=m.at("id").get<string>();
+  if(active.contains(id)){auto hash=active.at(id).get<string>();file=overridePath(hash);m["sha256"]=hash;}
+ }
  static std::mutex guard;static std::map<string,std::weak_ptr<Net>> pool;
  lock_guard lock(guard);auto& weak=pool[m.at("sha256").get<string>()+ep];auto p=weak.lock();
- if(!p){p=std::make_shared<Net>(m,ep);weak=p;}return p;
+ if(!p){p=std::make_shared<Net>(m,ep,file);weak=p;}return p;
 }
 void pose(Scene&out,const J&m,const Input&i,Ort::Value&value,double threshold,double t){
  int nc=int(m.at("classes").size());auto shape=value.GetTensorTypeAndShapeInfo().GetShape();
@@ -109,7 +122,7 @@ Vision::Vision(const J&cfg):impl(std::make_shared<Impl>()){
   if(optional&&!cfg["native"].value("game_objects",true))continue;
   try{
    auto net=sharedNet(m,ep);
-   impl->nets.push_back(net);providers[id]={{"provider",net->provider},{"reason",net->warning}};
+   impl->nets.push_back(net);providers[id]={{"provider",net->provider},{"reason",net->warning},{"sha256",net->meta["sha256"]}};
    player|=id=="mainInGameModel";terrain|=id=="tileDetector";
   }catch(const std::exception&e){if(!optional)throw runtime_error("models/"+id+".onnx: "+e.what());providers[id]={{"provider","off"},{"reason",e.what()}};}
  }
@@ -119,7 +132,8 @@ Vision::Vision(const J&cfg):impl(std::make_shared<Impl>()){
   impl->patterns.push_back({label,cv::Rect(c[0],c[1],c[2],c[3]),picture("images/"+file+".png")});
  };
  for(string n:{"victory","defeat","draw","1st","2nd","3rd","3rd_alt","4th"})add("match_result","end_results/"+n,n);
- for(string n:{"lobby_menu","brawler_menu_search","brawler_menu_heart","loading_logo","exit_match_making","trophies_screen","showdown_exit","daily_wins","powerpoint","close_popup"})add(n,"states/"+(n=="showdown_exit"?"exit_outline":n),n);
+ for(string n:{"lobby_menu","brawler_menu_search","brawler_menu_heart","loading_logo","exit_match_making","trophies_screen","showdown_exit","daily_wins","powerpoint","close_popup","friend_menu_icon","prestige_continue","present_tree_star","buffie_machine","buffie","brawl_pass_house","go_back_arrow"})add(n,"states/"+(n=="showdown_exit"?"exit_outline":n=="buffie_machine"?"buffie_lever":n),n);
+ for(string n:{"angelic_star_drop","demonic_star_drop","star_drop","starr_nova_star_drop"})add("star_drop","star_drop_types/"+n,"star_drop");
 }
 Scene Vision::run(const cv::Mat&rgb,double t,bool ui){
  auto&v=*impl;auto&b=v.cfg.at("bot");Scene s;
@@ -190,5 +204,28 @@ V estimateCamera(const cv::Mat&before,const cv::Mat&after,const Scene&scene){
  V shift(median(dx),median(dy));int agree=0;
  for(size_t i=0;i<dx.size();i++)agree+=len(V(dx[i],dy[i])-shift)<1.6;
  return agree>=.65*dx.size()?shift*6:V{};
+}
+
+
+J chooseModel(string id,fs::path candidate,bool rollback){
+ auto reg=load("models/registry.json");auto file=local()/"models"/"active.json";
+ auto active=fs::exists(file)?load(file):J::object();
+ for(auto m:reg)if(m.at("id")==id&&m.at("handler")!="unused"){
+  string digest=m.at("sha256");
+  if(!rollback){auto bytes=read(candidate,128<<20);digest=hash256(bytes);m["sha256"]=digest;}
+  Net net(m,"cpu",rollback?fs::path{}:candidate);Input input;input.prepare(picture("docs/debug_view.png"),int(net.shape[3]),int(net.shape[2]));
+  auto values=net.run(input);
+  for(auto&v:values){
+   auto info=v.GetTensorTypeAndShapeInfo();if(info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)continue;
+   auto p=v.GetTensorData<float>();for(size_t n=0;n<info.GetElementCount();n++)check(std::isfinite(p[n]),"Non-finite model output");
+  }
+  if(rollback)active.erase(id);else{
+   auto bytes=read(candidate,128<<20);check(hash256(bytes)==digest,"File changed during verification");
+   writeFile(overridePath(digest),bytes);active[id]=digest;
+  }
+  if(fs::exists(file))writeFile(file.parent_path()/"previous.json",read(file));
+  writeFile(file,active.dump(2));return {{"ok",true},{"id",id},{"sha256",digest},{"stock",rollback},{"trial","cpu"}};
+ }
+ throw runtime_error("Use an active id from models/registry.json");
 }
 

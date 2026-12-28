@@ -40,6 +40,28 @@ J queueView(J q){
  }
  return q;
 }
+J importHistory(fs::path p,int& bad){
+ J result=J::array();std::istringstream input(read(p));string line;std::getline(input,line);
+ check(line.find("date_time,brawler_name,result,current_trophies,trophy_delta,new_winstreak")!=string::npos,"Invalid match_history.csv columns");
+ while(std::getline(input,line)){
+  vector<string> fields;bool quoted=false;string value;
+  for(size_t j=0;j<line.size();j++){
+   char c=line[j];
+   if(c=='"'){if(quoted&&j+1<line.size()&&line[j+1]=='"'){value+='"';j++;}else quoted=!quoted;}
+   else if(c==','&&!quoted){fields.push_back(value);value.clear();}
+   else if(c!='\r')value+=c;
+  }
+  fields.push_back(value);
+  if(line.empty()||line.find_first_not_of(",\r")==string::npos)continue;
+  if(quoted||fields.size()<8||!leaf(fields[1])||fields[0].size()<10){bad++;continue;}
+  try{
+   int delta=fields[4].empty()?0:std::stoi(fields[4]);int streak=fields[5].empty()?0:std::stoi(fields[5]);J after=nullptr;
+   if(!fields[3].empty())after=std::stoll(fields[3])+delta;
+   result.push_back({{"date_time",fields[0]},{"brawler",fields[1]},{"result",fields[2]},{"trophy_after",after},{"trophy_delta",delta},{"win_streak",streak},{"playstyle_name",fields[7]}});
+  }catch(...){bad++;}
+ }
+ check(result.size()<=5000,"History exceeds 5000 rows");return result;
+}
 J historyView(const J&list,J since,const J&q){
  string begin=q.value("start_date",""),end=q.value("end_date","");
  for(auto&d:{begin,end})if(!d.empty()){
@@ -127,6 +149,7 @@ struct Session{
   auto script=parseStyle(style,read(fs::path("playstyles")/path8(style)));
   if(worker.joinable())worker.join();
   lastError.clear();stat=J::object();started=epoch();running=true;paused=false;auto cfg=config;log("Starting "+serial);
+  cfg["native"]["stuck_delay"]=cfg["bot"]["unstuck_movement_delay"];cfg["native"]["escape_time"]=cfg["bot"]["unstuck_movement_hold_time"];
   worker=std::jthread([this,cfg,script](std::stop_token stop){
    string reason="stopped";try{
     Vision v(cfg);{lock_guard lock(mx);stat["models"]=v.providers;}
@@ -146,7 +169,8 @@ struct Session{
      if(last.empty()||cv::norm(sample,last,cv::NORM_L1)>2304)lastChange=now();last=sample;
      if(now()-lastChange>cfg["timers"].value("frozen_screen_restart",60.))throw runtime_error("Static video");
      auto s=v.run(rgb,f.received);
-     if(gen!=prev||paused||stop.stop_requested()||(now()-f.received)*1000>cfg["native"].value("max_age_ms",180))return release;
+     if(gen!=prev||paused||stop.stop_requested())return release;
+     if((now()-f.received)*1000>cfg["native"].value("max_age_ms",180)){brain={};report({{"warning","Stale frame, input released"}});return release;}
      V shift{};
      if(cfg["native"].value("camera_compensation",false)&&s.state=="match"){
       cv::Mat reduced,gray;cv::resize(rgb,reduced,{320,180},0,0,cv::INTER_AREA);cv::cvtColor(reduced,gray,cv::COLOR_RGB2GRAY);
@@ -155,8 +179,8 @@ struct Session{
      lock_guard lock(mx);if(data["queue"].empty())return finish("queue complete");
      string name=data["queue"][0]["brawler"];auto n=data["history"].size();bool was=flow.inMatch;
      auto d=flow.process(s,f.received,data,cfg,cfg["native"].value("menu",false));
-     stat["screen"]=flow.state;stat["timing"]=s.timing;stat["match"]=data["history"].size()+int(flow.inMatch);
-     if(was&&!flow.inMatch&&n!=data["history"].size()){
+     stat["received"]=f.received;stat["reason"]=d.reason;stat["screen"]=flow.state;stat["timing"]=s.timing;stat["match"]=data["history"].size()+int(flow.inMatch);
+     if(was&&!flow.inMatch&&!flow.lastResult.empty()&&!data["history"].empty()){
       data["history"].back()["session"]=started;save();string msg=name+" "+flow.lastResult;log(msg);
       auto w=cfg["webhook"];auto every=w.value("ping_every_x_match",0);
       bool goal=data["queue"].empty()||data["queue"][0]["brawler"].get<string>()!=name;
@@ -170,7 +194,7 @@ struct Session{
       return d;
      }
      missing=now();auto choice=brain.decide(s,f.received,script,name,catalog.at(name),cfg["native"],shift);
-     stat["camera_shift"]=xy(shift);stat["decision"]=choice.json();
+     stat["warning"]="";stat["camera_shift"]=xy(shift);stat["decision"]=choice.json();
      return choice;
     },report);
    }catch(const std::exception&e){
@@ -282,7 +306,7 @@ J Service::dispatch(const J&r)try{
    string name=post?body.at("brawler").get<string>():path.substr(11);
    auto it=std::find_if(next.begin(),next.end(),[&](auto&v){return v["brawler"]==name;});
    if(del){if(it!=next.end())next.erase(it);}
-   else{body["brawler"]=name;auto entry=normalize(body,s.catalog);if(it==next.end())next.push_back(entry);else *it=entry;}
+   else{body["brawler"]=name;auto entry=normalize(body,s.catalog);if(it==next.end())next.push_back(entry);else it->update(entry);}
   }else return error(405,"METHOD","Invalid queue operation");
   next=normalizeQueue(next,s.catalog);
   string order=cfg["general"].value("play_order","in_order");
@@ -302,7 +326,7 @@ J Service::dispatch(const J&r)try{
    for(auto&[_,x]:i.sessions)check(x->config["bot"]["current_playstyle"]!=file,"Strategy is active");
    check(fs::exists(dest)&&!fs::is_symlink(dest),"Unknown strategy");fs::rename(dest,dest.wstring()+L".bak");
   }else return error(405,"METHOD","Playstyle operation");
-  return {{"ok",true},{"playstyles",styles(cfg)}};
+  return {{"ok",true},{"filename",file},{"playstyles",styles(cfg)}};
  }
  if(path=="/api/profile/import"&&post){
   check(body.value("schema",0)==1,"Expected profile version 1");
@@ -334,8 +358,24 @@ J Service::dispatch(const J&r)try{
   for(auto&[k,v]:imported.items())if(k!="webhook"&&k!="lobby"){
    for(auto&[field,value]:v.items())if(next[k].contains(field)){next[k][field]=value;n++;}
   }
-  next["native"]["confirmed"]=false;next["native"]["menu"]=false;commit(next);
-  return {{"ok",true},{"message","Imported "+std::to_string(n)+" fields. Confirm controls again."},{"imported",n},{"skipped",0},{"skipped_details",J::array()}};
+  next["native"]["confirmed"]=false;next["native"]["menu"]=false;
+  auto old=data,oldCatalog=s.catalog;int bad=0;
+  try{
+   if(fs::is_regular_file(dir/"brawlers_info.json")){
+    auto additions=load(dir/"brawlers_info.json");check(additions.is_object()&&additions.size()<=500,"Invalid brawlers");
+    for(auto&[name,item]:additions.items()){
+     check(leaf(name)&&item.is_object(),"Invalid brawler");
+     for(string key:{"safe_range","attack_range","super_range","hold_attack"})check(item.at(key).is_number()&&item.at(key)>=0&&item.at(key)<10000,"Invalid brawler field");
+     s.catalog[name]=item;
+    }
+   }
+   auto queueFile=dir.parent_path()/"latest_brawler_data.json";
+   if(q.empty()&&fs::is_regular_file(queueFile)&&!fs::is_symlink(queueFile))q=normalizeQueue(load(queueFile),s.catalog);
+   if(data["history"].empty()&&fs::is_regular_file(dir/"match_history.csv"))data["history"]=importHistory(dir/"match_history.csv",bad);
+   commit(next);
+  }catch(...){data=old;s.catalog=oldCatalog;throw;}
+  auto msg="Imported "+std::to_string(n)+" fields. History rows skipped: "+std::to_string(bad)+". Originals unchanged. Confirm controls again.";
+  s.log(msg);return {{"ok",true},{"message",msg},{"imported",n},{"skipped",bad},{"skipped_details",J::array()}};
  }
  if(path.starts_with("/api/settings/")&&(put||post)){
   auto k=path.substr(14);bool reset=post&&k.ends_with("/reset");if(reset)k.resize(k.size()-6);

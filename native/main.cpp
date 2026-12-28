@@ -19,9 +19,10 @@ int serve(fs::path cfg){
    else if(input.value("method","GET")=="GET")out=service.dispatch(input);
    else{
     lock_guard g(cacheLock);
-    auto hit=std::find_if(cache.begin(),cache.end(),[&](auto&pair){return pair.first==id;});
+    auto key=input.at("device").get<string>()+"|"+id;
+    auto hit=std::find_if(cache.begin(),cache.end(),[&](auto&pair){return pair.first==key;});
     if(hit!=cache.end())out=hit->second;
-    else{out=service.dispatch(input);cache.emplace_back(id,out);if(cache.size()>64)cache.pop_front();}
+    else{out=service.dispatch(input);cache.emplace_back(key,out);if(cache.size()>64)cache.pop_front();}
    }
    res.set_content(J{{"v",1},{"id",id},{"result",out}}.dump(-1,' ',false,J::error_handler_t::replace),"application/json");
    if(exit)quit=true;
@@ -38,14 +39,15 @@ int serve(fs::path cfg){
 int wmain(int argc,wchar_t**argv)try{
  SetConsoleOutputCP(CP_UTF8);SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
  WSADATA wsa{};check(WSAStartup(MAKEWORD(2,2),&wsa)==0,"Winsock");cv::setNumThreads(2);
- fs::path cfg="cfg",trace,packetFile,body;string command,device="default",provider,path,method="GET";bool test=false,bench=false,step=false,gpu=false;
+ fs::path cfg="cfg",trace,packetFile,body;string command,device="default",provider,path,method="GET",model;fs::path install;bool restore=false;bool test=false,bench=false,step=false,gpu=false;
  auto origin=fs::current_path();
- if(!fs::exists(home()/"cfg")&&fs::exists("cfg")){}else fs::current_path(home());
+ if(fs::exists(home()/"cfg")||!fs::exists("cfg"))fs::current_path(home());
  for(int i=1;i<argc;i++){
   string flag=utf(argv[i]);auto arg=[&]{check(i+1<argc,"Missing value: "+flag);return utf(argv[++i]);};
   if(flag=="--help"||flag=="-h"){
    std::cout<<R"(cpyla-engine.exe [--headless | --no-webapp] [--config CFG_DIRECTORY]
   --self-test | --benchmark [--provider cpu|gpu|cuda|tensorrt]
+  --install-model ID MODEL.onnx | --restore-model ID (engine stopped)
   --decode FILE.h264p [--nvdec] | --replay FILE.json [--step]
   --command devices|status|start|pause|resume|stop|queue|history|logs|exit [--device SERIAL]
   --request GET|PUT|POST|DELETE /api/... [--body JSON_FILE] [--device SERIAL]
@@ -55,6 +57,8 @@ Start the engine once, then use --command or --request from another console.
   else if(flag=="--benchmark")bench=true;
   else if(flag=="--step")step=true;
   else if(flag=="--nvdec")gpu=true;
+  else if(flag=="--install-model"){model=arg();install=origin/path8(arg());}
+  else if(flag=="--restore-model"){model=arg();restore=true;}
   else if(flag=="--decode")packetFile=origin/path8(arg());
   else if(flag=="--replay")trace=origin/path8(arg());
   else if(flag=="--config")cfg=origin/path8(arg());
@@ -66,7 +70,8 @@ Start the engine once, then use --command or --request from another console.
   else check(flag=="--no-console"||flag=="--headless"||flag=="--no-webapp"||flag=="--serve","Unknown option: "+flag);
  }
  J out;
- if(!command.empty()||!path.empty()){
+ if(!model.empty()){auto lock=uniqueProcess("engine");check(lock.h,"Stop the engine before changing models");out=chooseModel(model,install,restore);}
+ else if(!command.empty()||!path.empty()){
   if(!command.empty()){
    if(command=="exit"){path="shutdown";method="POST";}
    else if(command=="devices")path="/api/adb/devices";
