@@ -1,4 +1,6 @@
-param([ValidateSet("core-only","flask","native-web")][string]$Profile="core-only",[switch]$SkipTests,[switch]$Archive)
+param([ValidateSet("core-only","flask","native-web")][string]$Profile="core-only",[switch]$SkipTests,[switch]$Archive,
+      [string]$Generator = "Visual Studio 17 2022",
+      [string]$SevenZip = "$env:ProgramFiles/7-Zip/7z.exe")
 $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 function Invoke-Step([string]$Executable, [string[]]$Params){
@@ -7,13 +9,13 @@ function Invoke-Step([string]$Executable, [string[]]$Params){
 }
 $d="$PSScriptRoot/build/deps"
 New-Item -ItemType Directory -Force $d | Out-Null
-$seven="$env:ProgramFiles/7-Zip/7z.exe"
+$seven=$SevenZip
 if(!(Test-Path $seven)){throw "Install 7-Zip x64 before building."}
 foreach($dep in (Get-Content release/deps.json -Raw | ConvertFrom-Json)){
  if($dep.name -eq 'python.zip' -and $Profile -ne 'flask'){continue}
  $file="$d/$($dep.name)"
  if(!(Test-Path $file)){Invoke-Step curl.exe @("-fsSL","--retry","3","-o",$file,$dep.url)}
- if((Get-FileHash $file).Hash -ne $dep.sha256){throw "SHA256 mismatch for $file. Use the exact version in release/deps.json."}
+ if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $dep.sha256){throw "SHA256 mismatch for $file. Use the exact version in release/deps.json."}
 }
 $ff="ffmpeg-N-131011-gd65878e7c9-win64-lgpl-shared"
 if(!(Test-Path "$d/opencv/build/x64/vc16/bin/opencv_world4120.dll")){
@@ -29,7 +31,7 @@ foreach($entry in @("ffmpeg,$ff","ort,ort","dml,dml","adb,platform-tools")){
  }
 }
 $build="build/$Profile"
-Invoke-Step cmake @("-S",".","-B",$build,"-G","Visual Studio 17 2022","-A","x64","-DPROFILE=$Profile")
+Invoke-Step cmake @("-S",".","-B",$build,"-G",$Generator,"-A","x64","-DPROFILE=$Profile")
 Invoke-Step cmake @("--build",$build,"--config","Release","--parallel","3")
 $out="$build/Release"
 $vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

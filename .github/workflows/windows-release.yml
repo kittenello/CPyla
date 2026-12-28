@@ -1,0 +1,104 @@
+name: Windows build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [core-only, native-web, flask]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: matrix.profile == 'flask'
+        with:
+          python-version: '3.11.9'
+      - name: Build, test and package
+        shell: pwsh
+        run: ./build.ps1 -Profile '${{ matrix.profile }}' -Archive
+      - name: Check packaged executable
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist/CPyla-*-win64.zip -File
+          if (@($zip).Count -ne 1) { throw 'Expected one Windows archive' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath build/package-check
+          Push-Location build/package-check
+          try {
+            ./cpyla-engine.exe --self-test --provider cpu
+            if ($LASTEXITCODE) { throw 'Packaged self-test failed' }
+            $profile = '${{ matrix.profile }}'
+            if ($profile -ne 'core-only' -and !(Test-Path CPyla.exe)) {
+              throw 'Packaged launcher is missing'
+            }
+            if ($profile -ne 'flask' -and (Get-ChildItem -Recurse -File -Include 'python*.dll','python*.exe','*.pyd','*.py')) {
+              throw 'Unexpected Python files in native package'
+            }
+          } finally {
+            Pop-Location
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.profile }}
+          path: dist/CPyla-*-win64.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-*
+          merge-multiple: true
+          path: packages
+      - name: Publish release with changelog and checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem packages/CPyla-*-win64.zip -File | Sort-Object Name)
+          if ($files.Count -ne 3) { throw 'Expected all three tested archives' }
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content packages/SHA256SUMS.txt -Encoding ascii
+          $notes = @'
+          • для обычного запуска скачайте CPyla-native-win64.zip, распакуйте целиком и запустите CPyla.exe.
+          • CPyla-flask-win64.zip содержит вариант с flask. CPyla-core-only-win64.zip предназначен для терминала.
+          • контрольные суммы архивов находятся в SHA256SUMS.txt.
+          '@
+          $previous = git tag --merged HEAD --sort=-version:refname |
+            Where-Object { $_ -match '^v\d' -and $_ -ne $env:RELEASE_TAG } | Select-Object -First 1
+          $base = if ($previous) { $previous } else { '602395d' }
+          $changes = @(git log "$base..HEAD" --no-merges --format='- %s (%h)')
+          if ($LASTEXITCODE) { throw 'Could not generate the changelog' }
+          if ($changes.Count) { $notes += "`n`n## изменения в версии`n`n" + ($changes -join "`n") }
+          $argsList = @('release','create',$env:RELEASE_TAG,'--repo',$env:GITHUB_REPOSITORY,'--verify-tag','--generate-notes','--title',"CPyla $env:RELEASE_TAG",'--notes',$notes)
+          if ($env:RELEASE_TAG -match '-') { $argsList += '--prerelease' }
+          $argsList += @($files | ForEach-Object FullName)
+          $argsList += 'packages/SHA256SUMS.txt'
+          gh @argsList
+          if ($LASTEXITCODE) { throw 'GitHub release publication failed' }
+
