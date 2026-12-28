@@ -1,20 +1,69 @@
-$ErrorActionPreference = 'Stop'
+param([ValidateSet("core-only","flask","native-web")][string]$Profile="core-only",[switch]$SkipTests,[switch]$Archive)
+$ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
-function Invoke-BuildStep([string]$Program,[string[]]$Arguments) {
-    & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) {throw "$Program failed with code $LASTEXITCODE"}
+function Invoke-Step([string]$Executable, [string[]]$Params){
+ & $Executable @Params
+ if($LASTEXITCODE){throw "$Executable exited with $LASTEXITCODE"}
 }
-New-Item -ItemType Directory -Force build | Out-Null
-Invoke-BuildStep py @('-3.11','-m','venv','build/env')
-$python = "$PSScriptRoot/build/env/Scripts/python.exe"
-Invoke-BuildStep $python @('-m','pip','install','-r','requirements.txt','pybind11==3.1.0')
-Invoke-BuildStep cmake @('-S','.','-B','build/native','-A','x64',"-DPython_EXECUTABLE=$python")
-Invoke-BuildStep cmake @('--build','build/native','--config','Release','--parallel','4')
-if (!(Test-Path build/python.zip)) {
-    Invoke-WebRequest https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -OutFile build/python.zip
+$d="$PSScriptRoot/build/deps"
+New-Item -ItemType Directory -Force $d | Out-Null
+$seven="$env:ProgramFiles/7-Zip/7z.exe"
+foreach($dep in (Get-Content release/deps.json -Raw | ConvertFrom-Json)){
+ if($dep.name -eq 'python.zip' -and $Profile -ne 'flask'){continue}
+ $file="$d/$($dep.name)"
+ if(!(Test-Path $file)){Invoke-Step curl.exe @("-fsSL","--retry","3","-o",$file,$dep.url)}
+ if((Get-FileHash $file).Hash -ne $dep.sha256){throw "SHA256 mismatch for $file. Use the exact version in release/deps.json."}
 }
-if (!(Test-Path build/adb.zip)) {
-    Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile build/adb.zip
+$ff="ffmpeg-N-131011-gd65878e7c9-win64-lgpl-shared"
+if(!(Test-Path "$d/opencv/build/x64/vc16/bin/opencv_world4120.dll")){
+ Invoke-Step $seven @("x","-y","-o$d","$d/opencv.exe","opencv/build/include/*","opencv/build/x64/vc16/bin/opencv_world4120.dll","opencv/build/x64/vc16/lib/opencv_world4120.lib","opencv/LICENSE*")
 }
-./package.ps1 build/env build/native dist/CPyla-win64 build/python.zip build/adb.zip build/native/_deps/imgui-src
-Invoke-BuildStep ./dist/CPyla-win64/CPyla.exe @('--self-test',"$PSScriptRoot/docs/debug_view.png")
+foreach($entry in @("ffmpeg,$ff","ort,ort","dml,dml","adb,platform-tools")){
+ $name,$dest=$entry.Split(',')
+ if(!(Test-Path "$d/$dest")){
+  $dir=if($name -in "ort","dml"){"$d/$name"}else{$d}
+  $params=@("x","-y","-o$dir","$d/$name.zip")
+  if($name -eq "dml"){$params+=@("bin/x64-win/DirectML.dll","*LICENSE*","-r")}
+  Invoke-Step $seven $params
+ }
+}
+$build="build/$Profile"
+Invoke-Step cmake @("-S",".","-B",$build,"-G","Visual Studio 17 2022","-A","x64","-DPROFILE=$Profile")
+Invoke-Step cmake @("--build",$build,"--config","Release","--parallel","3")
+$out="$build/Release"
+$vs=& "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$crt=(Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+foreach($p in "$d/ort/runtimes/win-x64/native/*.dll","$d/dml/bin/x64-win/DirectML.dll","$d/opencv/build/x64/vc16/bin/opencv_world4120.dll","$d/$ff/bin/avcodec*.dll","$d/$ff/bin/avutil*.dll","$d/$ff/bin/swresample*.dll","$d/$ff/bin/swscale*.dll","$crt/*.dll"){
+ Copy-Item $p $out -Force
+}
+if(!$SkipTests){Invoke-Step ctest @("--test-dir",$build,"-C","Release","--output-on-failure")}
+$dest="dist/$Profile"
+if(Test-Path $dest){$backup="build/previous-$Profile-$([guid]::NewGuid().ToString('N'))";Move-Item -LiteralPath $dest -Destination $backup}
+foreach($dir in "","licenses","platform-tools","docs","tests","scrcpy"){New-Item -ItemType Directory -Force "$dest/$dir"|Out-Null}
+Copy-Item "$out/*.dll","$out/*.exe","LICENSE","UPSTREAM.md","README.md" $dest
+foreach($dir in "images","models","cfg","playstyles"){Copy-Item $dir $dest -Recurse}
+Copy-Item "docs/debug_view.png" "$dest/docs"
+Copy-Item "tests/*.json","tests/*.h264p" "$dest/tests"
+Copy-Item "scrcpy/scrcpy-server.jar" "$dest/scrcpy"
+Copy-Item "$d/platform-tools/adb*","$d/platform-tools/NOTICE.txt","$d/platform-tools/source.properties" "$dest/platform-tools"
+Copy-Item "$d/dml/LICENSE.txt" "$dest/licenses/DirectML.txt"
+Copy-Item "$d/*-LICENSE","$d/ort/ThirdPartyNotices.txt" "$dest/licenses"
+foreach($key in "opencv","dml","ort",$ff){Copy-Item (Get-ChildItem "$d/$key" -Filter 'LICENSE*' -File -Recurse | Select-Object -First 1).FullName "$dest/licenses/$key.txt"}
+if($Profile -ne 'core-only'){
+ foreach($dir in "static","templates"){Copy-Item $dir $dest -Recurse}
+ New-Item -ItemType Directory -Force "$dest/api"|Out-Null
+ Copy-Item api/assets "$dest/api" -Recurse
+}
+if($Profile -eq "flask"){
+ Invoke-Step $seven @("x","-y","-o$dest/ui","$d/python.zip")
+ @("python311.zip",".","site-packages") | Set-Content "$dest/ui/python311._pth" -Encoding ascii
+ Invoke-Step py @("-3.11","-m","pip","install","--disable-pip-version-check","--no-compile","--require-hashes","--only-binary=:all:","--target","$dest/ui/site-packages","-r","ui/requirements.txt")
+ Copy-Item ui/app.py "$dest/ui"
+}
+if($Archive){
+ $suffix=if($Profile -eq "native-web"){"native"}else{$Profile}
+ $zip="$PSScriptRoot/dist/CPyla-$suffix-win64.zip"
+ if(Test-Path $zip){Move-Item -LiteralPath $zip -Destination "build/old-$([guid]::NewGuid()).zip"}
+ Invoke-Step $seven @("a","-tzip","-mx=3",$zip,"$dest/*")
+}
+

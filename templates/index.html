@@ -4,10 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="pyla-ui-token" content="{{ ui_api_token }}">
-    <title>PylaAI Public</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <title>CPyla · Windows x64</title>
+    <link rel="stylesheet" href="/static/css/devices.css">
     <link rel="icon" type="image/png" href="/api/assets/support/logo_no_background.png">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}">
 </head>
@@ -58,6 +56,13 @@
                     </label>
                 </div>
             </header>
+            <div id="deviceStrip" data-i18n-skip>
+                <select id="deviceChoice" aria-label="Устройство ADB"></select>
+                <button id="refreshDevices" class="btn btn-sm">Обновить ADB</button>
+                <span id="deviceState" role="status">…</span>
+                <button id="profileOpen" class="btn btn-sm">Профиль и ввод</button>
+                <button id="appExit" class="btn btn-sm" title="Остановить все сессии и закрыть панель">Выход</button>
+            </div>
             <div id="alertStack" class="alerts-container"></div>
             <aside id="tipsBand" class="tips-band hidden" aria-label="Pyla tips" aria-roledescription="carousel">
                 <span class="tips-label">
@@ -94,5 +99,6 @@
     <script src="{{ url_for('static', filename='js/i18n_es_ko.js') }}"></script>
     <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    <script src="/static/js/devices.js"></script>
 </body>
 </html>

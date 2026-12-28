@@ -48,7 +48,7 @@ const PYLA_TIPS = [
     { id: "boost-premium", audience: "free", title: "Get Premium with a server boost", text: "Boosting the official Discord while the server is below Level 3 gives you Premium access while your boost remains active. Check Discord for current details.", link: "discord" },
     { id: "early-access-pathfinding", audience: "free", title: "Find a way around obstacles", text: "Early Access v1.1.0 plans routes around walls and water, avoids poison gas, and looks for a reachable position when its destination is blocked.", link: "early-access" },
     { id: "early-access-bush-camper", audience: "free", title: "Try Showdown Bush Camper", text: "Early Access v1.1.0 includes Showdown Bush Camper. It moves between bushes towards the centre, keeps moving while hiding, and retreats or defends itself when enemies approach. Check its supported gamemodes.", link: "early-access" },
-    { id: "early-access-emulator-test", audience: "free", title: "Find out what's causing lag", text: "Early Access v1.1.0 adds Test emulator delay on the dashboard. Measure emulator delay, capture FPS and bot processing time to see where a slowdown comes from.", link: "early-access" },
+    { id: "early-access-emulator-test", audience: "free", title: "Find out what's causing lag", text: "Early Access v1.1.0 adds Тест моделей on the dashboard. Measure emulator delay, capture FPS and bot processing time to see where a slowdown comes from.", link: "early-access" },
     { id: "weekly-free-access", audience: "free", title: "Try Early Access free each week", text: "Try Early Access free for one day each week, with every Premium feature on the newest build. The day can change; check the official Discord for this week's announcement.", link: "discord" },
     { id: "premium-instances", audience: "free", title: "Run more than one account", text: "Run multiple emulator instances at once with Stable v1.0 Premium or Early Access, each with its own Pyla profile and queue.", link: "pricing" },
     { id: "premium-aiming", audience: "free", title: "Try predictive aiming", text: "Stable v1.0 Standard and Premium, or Early Access, include Aimbot playstyles that lead moving targets.", link: "pricing" },
@@ -189,6 +189,8 @@ const SETTINGS_META = {
         { key: "frozen_screen_restart", label: "Frozen Screen Restart", min: 0, max: 300, step: 5, help: "Restart Brawl Stars when the screen stays exactly the same for this many seconds (the game froze, e.g. stuck on a loading screen). 0 = off." },
     ],
     webhook: [
+        { key: "telegram_enabled", label: "Telegram · исходящие уведомления", type: "checkbox", help: "Только текст, после запуска новой сессии." },
+        { key: "webhook_enabled", label: "Discord · исходящий webhook", type: "checkbox", help: "Только уведомления о матчах." },
         { key: "webhook_url", label: "Webhook URL", type: "url", secret: true, help: "Discord webhook endpoint used for notifications." },
         { key: "ping_when_stuck", label: "Ping When Stuck", type: "checkbox", help: "Send a ping when Pyla gets stuck." },
         { key: "ping_when_target_is_reached", label: "Ping On Target", type: "checkbox", help: "Send a ping when a target finishes." },
@@ -553,7 +555,7 @@ function renderDashboard() {
         </button>
         <p class="runtime-note ${runtime.state === "error" ? "runtime-error" : ""}">${escapeHtml(statusCopy)}</p>
         ${!queue.length ? '<button id="goToBrawlersBtn" class="btn" style="margin-top: 12px;">Go to Brawlers</button>' : ''}
-        <button id="benchmarkBtn" class="btn btn-sm" type="button" style="margin-top: 12px;" data-tooltip="Measures the emulator's delay, the capture frame rate and this PC's processing, to tell whether lag comes from the emulator or from the bot.">Test emulator delay</button>
+        <button id="benchmarkBtn" class="btn btn-sm" type="button" style="margin-top: 12px;" data-tooltip="Измерение на одном кадре без Android.">Тест моделей</button>
     `;
 
     if (runtime.state === "stopping") {
@@ -607,30 +609,7 @@ function renderDashboard() {
                 </section>
             </div>
 
-            <section class="panel profile-switcher-card premium-profile-preview">
-                <div class="profile-switcher-heading">
-                    <div class="profile-heading-copy">
-                        <p class="eyebrow">Profiles</p>
-                        <div class="profile-title-row"><h3 class="panel-title">One setup today, more with Premium</h3><span class="premium-badge-inline">Premium</span></div>
-                    </div>
-                    <a class="btn btn-sm profile-add-btn premium-cta" href="https://pyla-ai.angelfirela.dev/premium" target="_blank" rel="noreferrer">Explore Premium</a>
-                </div>
-                <div class="profile-list premium-profile-list">
-                    <div class="profile-entry is-active">
-                        <div class="profile-entry-main">
-                            <span class="profile-entry-name">Public profile</span>
-                            <span class="profile-entry-details"><span class="profile-runtime-status status-${runtimeState}"><span class="profile-status-dot"></span>${escapeHtml(runtimeLabel(runtime))}</span><span class="profile-port-summary">ADB ${emulatorPort}</span></span>
-                        </div>
-                        <span class="profile-active-label">Active</span>
-                    </div>
-                    <button class="profile-entry premium-profile-locked premium-locked-action" type="button">
-                        <div class="profile-entry-main"><span class="profile-entry-name">Second emulator profile</span><span class="profile-entry-details">Separate queue, settings, history and runtime</span></div><span class="premium-profile-lock">Premium</span>
-                    </button>
-                    <button class="profile-entry premium-profile-locked premium-locked-action" type="button">
-                        <div class="profile-entry-main"><span class="profile-entry-name">Additional profile</span><span class="profile-entry-details">Run independent account configurations</span></div><span class="premium-profile-lock">Premium</span>
-                    </button>
-                </div>
-            </section>
+            <section class="panel profile-switcher-card"><div class="profile-heading-copy"><p class="eyebrow">Profiles</p><h3 class="panel-title" id="currentProfileName"></h3></div><div class="profile-list" id="currentInstances"></div></section>
         </div>`;
 
     document.getElementById("browsePlaystylesBtn")?.addEventListener("click", () => setView("playstyles"));
@@ -2080,25 +2059,7 @@ function openBenchmarkModal() {
             <section class="modal" style="max-width: 640px;">
                 <header class="modal-header">
                     <p class="eyebrow">Performance check</p>
-                    <h3 id="benchmarkTitle">Emulator delay test</h3>
-                    <p style="margin-top: 10px; line-height: 1.6;">Keep Brawl Stars open on the emulator (the lobby is fine). Android's notification shade opens and closes a few times; nothing in the game is touched. It takes about a minute.</p>
-                </header>
-                <div id="benchmarkBody" style="margin-top: 16px;">
-                    <p class="meta" style="margin-bottom: 8px;">Also measure (the two test apps are tiny, installed on the emulator for a few seconds and removed afterwards):</p>
-                    <label style="display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; cursor: pointer; margin-bottom: 8px;">
-                        <input id="benchmarkFrameAge" type="checkbox" checked style="margin-top: 4px;">
-                        <span><strong>Frame age</strong>: how old each frame is when Pyla gets it (test app 1).</span>
-                    </label>
-                    <label style="display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; cursor: pointer; margin-bottom: 8px;">
-                        <input id="benchmarkInputLatency" type="checkbox" checked style="margin-top: 4px;">
-                        <span><strong>Touch reaction</strong>: how long a tap or swipe sent by Pyla takes to reach Android (test app 2).</span>
-                    </label>
-                    <label style="display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; cursor: pointer;">
-                        <input id="benchmarkPing" type="checkbox" checked style="margin-top: 4px;">
-                        <span><strong>Network ping</strong>: round trips to the Brawl Stars game server. Nothing is installed and no game data is sent.</span>
-                    </label>
-                </div>
-                <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+                    <h3 id="benchmarkTitle">Тест трёх моделей</h3></header><div id="benchmarkBody">Кадр из репозитория, 1280 × 720. Без подключения к эмулятору.</div><div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
                     <button id="startBenchmarkBtn" class="btn btn-primary" type="button">Start test</button>
                     <button id="closeBenchmarkBtn" class="btn" type="button">Close</button>
                 </div>
@@ -2154,6 +2115,7 @@ function renderBenchmark(job) {
         return `<ul style="margin: 0; padding-left: 18px; line-height: 1.8;">${steps || "<li>Starting…</li>"}</ul>`;
     }
     const result = job.result;
+    if (result.runs) return `<p>1280×720 · 3 × 100 · p50 / p95 / p99, мс</p><pre>${escapeHtml(result.runs.map(r => r.map(v => v.toFixed(2)).join(" / ")).join("\n"))}</pre>`;
     const ratings = result.verdict?.ratings || {};
     const row = (label, rating, value) => `
         <div style="display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border-light);">
@@ -3461,6 +3423,7 @@ async function fetchJSON(url, options = {}, allowFailure = false) {
 
     const headers = new Headers(options.headers || {});
     headers.set("X-Pyla-UI-Token", UI_API_TOKEN);
+    headers.set("X-Device", sessionStorage.getItem("cpyla.device") || "default");
     const response = await fetch(url, {
         ...options,
         headers,
@@ -3879,3 +3842,5 @@ function renderTip(manual = false) {
         target?.scrollIntoView({ block: "center" });
     });
 }
+
+

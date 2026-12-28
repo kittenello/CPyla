@@ -119,7 +119,7 @@ Vision::Vision(const J&cfg):impl(std::make_shared<Impl>()){
   impl->patterns.push_back({label,cv::Rect(c[0],c[1],c[2],c[3]),picture("images/"+file+".png")});
  };
  for(string n:{"victory","defeat","draw","1st","2nd","3rd","3rd_alt","4th"})add("match_result","end_results/"+n,n);
- for(string n:{"lobby_menu","brawler_menu_search","brawler_menu_heart","loading_logo","exit_match_making","trophies_screen","showdown_exit","daily_wins","powerpoint","close_popup"})add(n,"states/"+n,n);
+ for(string n:{"lobby_menu","brawler_menu_search","brawler_menu_heart","loading_logo","exit_match_making","trophies_screen","showdown_exit","daily_wins","powerpoint","close_popup"})add(n,"states/"+(n=="showdown_exit"?"exit_outline":n),n);
 }
 Scene Vision::run(const cv::Mat&rgb,double t,bool ui){
  auto&v=*impl;auto&b=v.cfg.at("bot");Scene s;
@@ -164,5 +164,31 @@ Scene Vision::run(const cv::Mat&rgb,double t,bool ui){
   }
  }
  s.timing["total_ms"]=(now()-start)*1000;return s;
+}
+
+
+// Robust translation from textured background patches in 320x180 grayscale images.
+V estimateCamera(const cv::Mat&before,const cv::Mat&after,const Scene&scene){
+ if(before.empty()||before.size()!=after.size())return {};
+ vector<double> dx,dy;
+ for(int y=40;y<=132;y+=23)for(int x=40;x<=280;x+=30){
+  V p(x*6,y*6);bool dynamic=false;
+  for(auto&u:scene.units)if(len(p-u.p)<135)dynamic=true;
+  if(dynamic)continue;
+  cv::Rect tile(x-7,y-7,14,14),search(x-17,y-17,34,34);
+  cv::Scalar mean,sd;cv::meanStdDev(before(tile),mean,sd);if(sd[0]<14)continue;
+  cv::Mat match;cv::matchTemplate(after(search),before(tile),match,cv::TM_CCOEFF_NORMED);
+  double best=0;cv::Point at;cv::minMaxLoc(match,nullptr,&best,nullptr,&at);
+  if(best<.85)continue;
+  cv::rectangle(match,at-cv::Point(2,2),at+cv::Point(2,2),cv::Scalar(-1),cv::FILLED);
+  double second=0;cv::minMaxLoc(match,nullptr,&second);
+  if(second>best-.04)continue;
+  dx.push_back(at.x-10);dy.push_back(at.y-10);
+ }
+ if(dx.size()<6)return {};
+ auto median=[](vector<double> v){std::sort(v.begin(),v.end());return v[v.size()/2];};
+ V shift(median(dx),median(dy));int agree=0;
+ for(size_t i=0;i<dx.size();i++)agree+=len(V(dx[i],dy[i])-shift)<1.6;
+ return agree>=.65*dx.size()?shift*6:V{};
 }
 

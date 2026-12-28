@@ -1,0 +1,18 @@
+#deviceStrip {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 3% 10px;padding:8px 0;border-bottom:1px solid var(--border-light);font-size:13px}
+#deviceState {flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c3c9d6}
+#deviceChoice,#devicePanel input:not([type=checkbox]),#devicePanel select {background:#13151e;color:white;border:1px solid #383e4e;border-radius:8px;max-width:210px;padding:8px}
+#devicePanel {color:var(--text-primary);background:var(--bg-surface);border:1px solid #3a3b46;border-radius:16px;margin:auto;padding:22px;width:min(640px,95vw);max-height:88vh;overflow:auto;line-height:1.55}
+#devicePanel::backdrop{background:#000b}
+#devicePanel h3{margin:0 0 6px}
+#devicePanel fieldset{margin:12px 0;border:1px solid var(--border-strong);padding:10px;border-radius:12px}
+#devicePanel label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px;font-size:14px}
+#devicePanel input[type=checkbox]{accent-color:var(--brand-main);width:18px;height:18px}
+#devicePanel pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+#devicePanel summary {cursor:pointer;padding:7px 0}
+#devicePanel .group {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#devicePanel small{color:#b4bdce}
+#devicePanel output {color:#ff8790}
+#devicePanel input[type=number]{width:90px}
+#devicePanel button{font-size:13px}
+@media(max-width:680px){#deviceState{flex-basis:100%;order:5}#deviceStrip button{font-size:11px;padding:6px}}
+

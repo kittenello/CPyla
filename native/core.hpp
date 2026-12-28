@@ -35,6 +35,7 @@ struct Vision{
  Scene run(const cv::Mat&rgb,double t,bool ui=true);
 };
 cv::Mat picture(fs::path path);
+V estimateCamera(const cv::Mat&before,const cv::Mat&after,const Scene&scene);
 struct Tracker{vector<Object> last;int next=1;void update(Scene&,double,bool smooth,V shift={});};
 std::optional<V> intercept(V pos,V velocity,double speed,double latency,double range);
 V route(const Scene&,V from,V desired);

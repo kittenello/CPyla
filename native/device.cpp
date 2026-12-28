@@ -219,7 +219,7 @@ void Device::run(std::stop_token stop,const J&cfg,std::function<Decision(Frame&,
     }
    }
    return;
-  }catch(const std::exception&e){
+  }catch(const std::logic_error&){throw;}catch(const std::exception&e){
    if(stop.stop_requested())return;
    report({{"retries",attempt},{"connection_error",e.what()}});if(attempt>=3)throw;
    gpu=false;for(int i=0;i<(10<<attempt)&&!stop.stop_requested();i++)std::this_thread::sleep_for(100ms);
