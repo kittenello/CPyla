@@ -271,6 +271,28 @@ bool joystickRing(const cv::Mat &rgb, V center, bool attack) {
     }
     return false;
 }
+bool superControl(const cv::Mat &rgb, V center) {
+    const auto sample = [&](V direction, int radius) {
+        const auto point = center + direction * radius;
+        const int x = cvRound(point.x), y = cvRound(point.y);
+        return x >= 0 && y >= 0 && x < rgb.cols && y < rgb.rows ? rgb.at<cv::Vec3b>(y, x) : cv::Vec3b{};
+    };
+    int blueRim = 0, goldRim = 0, blueSkull = 0, whiteSkull = 0;
+    for (int i = 0; i < 32; ++i) {
+        const double angle = 2 * CV_PI * i / 32;
+        const V direction(std::cos(angle), std::sin(angle));
+        const auto inner = sample(direction, 30), outer = sample(direction, 51);
+        const int r = inner[0], g = inner[1], b = inner[2];
+        blueRim += b >= r + 53 && g >= r + 24 && b >= g + 28 && b >= outer[2] + 25;
+        goldRim += r >= 204 && g >= 125 && g >= b + 75;
+        for (const int radius : {4, 8, 12}) {
+            const auto ink = sample(direction, radius);
+            blueSkull += ink[2] >= 167 && ink[1] >= 131 && ink[0] >= 80 && ink[2] >= ink[0] + 40;
+            whiteSkull += ink[0] >= 216 && ink[1] >= 201 && ink[2] >= 180;
+        }
+    }
+    return (blueRim >= 16 && blueSkull >= 18) || (goldRim >= 17 && whiteSkull >= 12);
+}
 struct Pattern {
     string name;
     cv::Rect roi;
@@ -364,10 +386,12 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             cv::Mat result;
             cv::matchTemplate(screen(rect), pat.img, result, cv::TM_CCOEFF_NORMED);
             double score = 0;
-            cv::minMaxLoc(result, nullptr, &score);
+            cv::Point match;
+            cv::minMaxLoc(result, nullptr, &score, nullptr, &match);
             if (score > threshold) {
                 best = pat.name;
                 threshold = score;
+                s.menuPoint = V(2 * (rect.x + match.x) + pat.img.cols, 2 * (rect.y + match.y) + pat.img.rows);
             }
         }
         return best;
@@ -446,8 +470,16 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             const auto &buttons = v.cfg.at("buttons");
             cv::Mat full;
             cv::resize(rgb, full, {1920, 1080});
-            s.battleHud = joystickRing(full, vec(buttons.at("attack")), true) &&
-                          joystickRing(full, vec(buttons.at("movement_joystick")), false);
+            s.battleHud = joystickRing(full, vec(buttons.at("movement_joystick")), false) &&
+                          (joystickRing(full, vec(buttons.at("attack")), true) ||
+                           superControl(full, vec(buttons.at("super"))));
+            if (!s.battleHud) {
+                const auto menu = detectUi(false);
+                s.state = menu.empty() ? "unknown" : menu;
+                clearAbilities();
+                s.timing["total_ms"] = (now() - start) * 1000;
+                return s;
+            }
         }
         auto ready = [&](string key, cv::Scalar lo, cv::Scalar hi) {
             const auto &c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);

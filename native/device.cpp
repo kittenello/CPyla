@@ -226,6 +226,10 @@ void Controls::apply(const Decision &d, double t) {
         add(1, 2, origin + norm(d.move), t);
     } else if (active.contains(1))
         add(1, 1, active[1], t);
+    if (d.menuTap && !busy(6)) {
+        add(6, 0, *d.menuTap, t);
+        add(6, 1, *d.menuTap, t + .028);
+    }
     for (auto a : d.actions) {
         if (a.starts_with("text:")) {
             pending.push_back({0, 0, {}, t, a.substr(5)});

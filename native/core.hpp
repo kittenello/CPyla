@@ -51,6 +51,7 @@ struct Scene {
     bool battleHud = true;
     V gas{};
     string state = "unknown";
+    std::optional<V> menuPoint;
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
     bool blocked(V a, V b, bool shot = false, double radius = 22, bool avoidGas = true) const;
@@ -88,12 +89,14 @@ struct Decision {
     int target = 0;
     vector<string> actions;
     string reason;
+    std::optional<V> menuTap;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"target", target},
                  {"actions", actions},
-                 {"reason", reason}};
+                 {"reason", reason},
+                 {"menu_tap", menuTap ? xy(*menuTap) : J(nullptr)}};
     }
 };
 struct Brain {
