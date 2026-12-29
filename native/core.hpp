@@ -33,14 +33,27 @@ struct Object {
     V velocity{};
     double seen = 0;
 };
+enum class Tile : uint8_t {
+    ground = 0,
+    wall = 1,
+    bush = 2,
+    ropeFence = 3,
+    water = 4,
+    outOfBounds = 5,
+    indestructibleWall = 6,
+    damage = 12,
+    gas = 14
+};
 struct Scene {
     vector<Object> units;
     cv::Mat1b terrain;
     bool gadget = false, super = false, hyper = false;
+    bool battleHud = true;
     V gas{};
     string state = "unknown";
     J timing = J::object();
-    bool blocked(V a, V b, bool shot = false, double radius = 22) const;
+    bool nearTile(V point, Tile tile, double radius = 18) const;
+    bool blocked(V a, V b, bool shot = false, double radius = 22, bool avoidGas = true) const;
     const Object *get(string kind) const {
         for (auto &u : units)
             if (u.kind == kind)
@@ -86,7 +99,10 @@ struct Decision {
 struct Brain {
     Tracker tracks;
     double hold = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
-    V watchOrigin{}, travel{}, escape{};
+    V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
+    double detourUntil = 0;
+    V exploration{};
+    double exploreUntil = 0;
     int target = 0;
     std::mt19937 rng{41};
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,

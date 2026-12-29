@@ -17,7 +17,16 @@ V Transform::game(V p) const {
     }
     return {a * 1920, b * 1080};
 }
-bool Scene::blocked(V from, V to, bool shot, double radius) const {
+bool Scene::nearTile(V point, Tile tile, double radius) const {
+    if (terrain.empty())
+        return false;
+    const double sx = terrain.cols / 1920., sy = terrain.rows / 1080.;
+    const cv::Rect area(cv::Point(cvFloor((point.x - radius) * sx), cvFloor((point.y - radius) * sy)),
+                        cv::Point(cvCeil((point.x + radius) * sx) + 1, cvCeil((point.y + radius) * sy) + 1));
+    const auto crop = area & cv::Rect(0, 0, terrain.cols, terrain.rows);
+    return !crop.empty() && cv::countNonZero(terrain(crop) == int(tile)) > 0;
+}
+bool Scene::blocked(V from, V to, bool shot, double radius, bool avoidGas) const {
     if (terrain.empty())
         return false;
     double sx = terrain.cols / 1920., sy = terrain.rows / 1080.;
@@ -31,21 +40,91 @@ bool Scene::blocked(V from, V to, bool shot, double radius) const {
             auto row = terrain.ptr<uchar>(cy + y) + cx;
             int half = int(std::sqrt(r * r - y * y));
             for (int x = -half; x <= half; x++) {
-                int c = row[x];
-                if (c == 1 || c == 6 || c == 5 || (!shot && (c == 3 || c == 4 || c == 12 || c == 14)))
+                const auto c = Tile(row[x]);
+                if (c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds ||
+                    (!shot && (c == Tile::ropeFence || c == Tile::water || c == Tile::damage ||
+                               (avoidGas && c == Tile::gas))))
                     return true;
             }
         }
     }
     return false;
 }
+static bool clearEscape(const Scene &scene, V from, V step, bool avoidGas = true) {
+    if (!scene.blocked(from, from + step, false, 22, avoidGas))
+        return true;
+    if (!scene.blocked(from, from, false, 22, avoidGas) || scene.blocked(from, from, false, 0, avoidGas) ||
+        scene.blocked(from + step, from + step, false, 22, avoidGas))
+        return false;
+    V previous = from;
+    for (int i = 1; i <= 8; ++i) {
+        V next = from + step * (i / 8.);
+        if (scene.blocked(previous, next, false, 22. * (i - 1) / 8, avoidGas))
+            return false;
+        previous = next;
+    }
+    return true;
+}
+
+static V fallbackRoute(const Scene &scene, V from, V desired) {
+    const V forward = norm(desired, 1);
+    const V side(-forward.y, forward.x);
+    constexpr double diagonal = .7071067811865475;
+    for (const V dir : {diagonal * (forward + side), diagonal * (forward - side), side, -side,
+                        diagonal * (side - forward), diagonal * (-side - forward), -forward, forward}) {
+        for (double distance : {104., 60.})
+            if (const V step = dir * distance; clearEscape(scene, from, step))
+                return step;
+    }
+    return {};
+}
+
+static V escapeGas(const Scene &scene, V from) {
+    const V outward = len(scene.gas) > 1 ? norm(scene.gas, 1) : V(0, 1);
+    for (double distance : {72., 120., 192., 288., 384.}) {
+        for (int i = 0; i < 16; ++i) {
+            double angle = ((i + 1) / 2) * (i % 2 ? 1 : -1) * (CV_PI / 8);
+            V direction(outward.x * std::cos(angle) - outward.y * std::sin(angle),
+                        outward.x * std::sin(angle) + outward.y * std::cos(angle));
+            const auto goal = from + direction * distance;
+            if (!scene.blocked(goal, goal) && clearEscape(scene, from, direction * distance, false))
+                return direction * 100;
+        }
+    }
+    return {};
+}
+
+static V exploreRoute(const Scene &scene, V from, V preferred) {
+    const V forward = norm(preferred, 1);
+    const V side(-forward.y, forward.x);
+    constexpr double diagonal = .7071067811865475;
+    V best;
+    double score = 0;
+    for (const V dir : {forward, diagonal * (forward + side), diagonal * (forward - side), side, -side,
+                        diagonal * (side - forward), diagonal * (-side - forward), -forward}) {
+        double clearance = 0;
+        for (double distance : {72., 120., 192., 264.}) {
+            if (scene.blocked(from, from + dir * distance))
+                break;
+            clearance = distance;
+        }
+        double quality = clearance + 24 * dir.dot(forward);
+        if (clearance > 0 && quality > score) {
+            best = dir * 100;
+            score = quality;
+        }
+    }
+    return best;
+}
+
 V route(const Scene &s, V from, V desired) {
     if (len(desired) < 1 || s.terrain.empty())
         return desired;
     auto forward = norm(desired, 110);
     if (!s.blocked(from, from + forward))
         return desired;
-    // Local grid, swept edges and a conservative stop when no reachable cell improves the cost.
+    if (s.blocked(from, from))
+        return fallbackRoute(s, from, desired);
     constexpr int side = 15, mid = side / 2, start = mid * side + mid;
     auto point = [&](int i) { return from + V(i % side - mid, i / side - mid) * 24.; };
     auto h = [&](int i) { return len(point(i) - from - norm(desired, 145)) / 24; };
@@ -86,7 +165,7 @@ V route(const Scene &s, V from, V desired) {
     for (int j = best; j != start; j = parent[j])
         if (!s.blocked(from, point(j)))
             return point(j) - from;
-    return {};
+    return fallbackRoute(s, from, desired);
 }
 std::optional<V> intercept(V pos, V velocity, double speed, double latency, double range) {
     if (!(speed > 0 && std::isfinite(speed) && latency >= 0))
@@ -148,13 +227,17 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
         u.seen = t;
     }
     auto memory = s.units;
-    for (size_t j = 0; j < last.size(); j++)
-        if (!used[j] && t - last[j].seen < .18 && memory.size() < 64) {
+    for (size_t j = 0; j < last.size(); j++) {
+        const auto &previous = last[j];
+        const double memoryTime =
+            previous.kind == "enemy" && s.nearTile(previous.p + shift, Tile::bush) ? .35 : .18;
+        if (!used[j] && t - previous.seen < memoryTime && memory.size() < 64) {
             auto ghost = last[j];
             ghost.confidence *= .7;
             ghost.p += shift;
             memory.push_back(ghost);
         }
+    }
     last = std::move(memory);
 }
 Script parseStyle(string filename, string content) {
@@ -240,7 +323,16 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             enemy = &u;
         }
     }
-    target = d.target = enemy ? enemy->id : 0;
+    const Object *occluded = nullptr;
+    if (!enemy && target && opts.value("tracking", true)) {
+        const auto remembered = std::ranges::find_if(tracks.last, [&](const Object &u) {
+            return u.id == target && u.kind == "enemy" && t > u.seen && s.nearTile(u.p, Tile::bush);
+        });
+        if (remembered != tracks.last.end())
+            occluded = &*remembered;
+    }
+    target = enemy ? enemy->id : occluded ? occluded->id : 0;
+    d.target = enemy ? enemy->id : 0;
     V delta = enemy ? enemy->p - me : V{};
     double distance = len(delta);
     bool hittable = enemy && (lob || !s.blocked(me, enemy->p, true)), real = enemy && enemy->kind == "enemy";
@@ -317,6 +409,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 auto strafe = V(-delta.y, delta.x) * (int(t / 2) % 2 ? -1. : 1.);
                 d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
             }
+        } else if (occluded && !ally) {
+            d.reason = "last seen near bushes";
+            const auto offset = occluded->p - me;
+            if (len(offset) > std::max(safe, 60.))
+                d.move = offset;
         } else {
             d.reason = "no visible target";
             d.move = style == "default_right.pyla" ? V(100, 0) : V(0, -100);
@@ -353,7 +450,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             auto side = norm(V(-d.move.y, d.move.x), 88);
             escape = {};
             for (V attempt : {side, -side, -norm(d.move, 80)})
-                if (!s.blocked(me, me + attempt)) {
+                if (clearEscape(s, me, attempt)) {
                     escape = attempt;
                     break;
                 }
@@ -362,17 +459,58 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             watchOrigin = me;
             travel = {};
         }
-        if (t < escapeUntil) {
+        if (t < escapeUntil && len(escape) > 1 && clearEscape(s, me, escape)) {
             d.move = escape;
             d.reason = "no progress near barrier";
         }
     } else
         watchSince = -1;
+    if (s.nearTile(me, Tile::gas, 24) && s.blocked(me, me)) {
+        if (const auto outward = escapeGas(s, me); len(outward) > 1) {
+            d.move = outward;
+            d.reason = "escaping poison gas";
+            exploreUntil = detourUntil = 0;
+            return d;
+        }
+    }
     if (opts.value("pathfinding", false)) {
-        auto planned = route(s, me, d.move);
-        if (len(planned) < 1 && len(d.move) > 1)
-            d.reason = "no safe route";
-        d.move = planned;
+        if (script.commands.empty() && !enemy && !occluded && !ally && !survive && len(d.move) > 1 &&
+            len(s.gas) < 1) {
+            if (t < exploreUntil && len(exploration) > 1 && !s.blocked(me, me + norm(exploration, 96))) {
+                d.move = exploration;
+                d.reason = "exploring clear ground";
+            } else if (s.blocked(me, me + norm(d.move, 110))) {
+                exploration = exploreRoute(s, me, d.move);
+                if (len(exploration) > 1) {
+                    exploreUntil = t + 2.8;
+                    d.move = exploration;
+                    d.reason = "exploring clear ground";
+                }
+            }
+        } else
+            exploreUntil = 0;
+        if (len(d.move) < 1 || !s.blocked(me, me + norm(d.move, 110))) {
+            detour = {};
+            detourUntil = 0;
+        } else if (t < detourUntil && len(detour) > 1 && detourIntent.dot(d.move) > 0 &&
+                   clearEscape(s, me, detour)) {
+            d.move = detour;
+            d.reason = "going around obstacle";
+        } else {
+            const V requested = d.move;
+            const V planned = route(s, me, requested);
+            if (len(planned) < 1) {
+                detour = {};
+                detourUntil = 0;
+                d.reason = "no safe route";
+            } else {
+                detour = planned;
+                detourIntent = requested;
+                detourUntil = t + .75;
+                d.reason = "going around obstacle";
+            }
+            d.move = planned;
+        }
     } else if (s.blocked(me, me + norm(d.move, 80))) {
         auto v = d.move;
         d.move = {};

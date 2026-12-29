@@ -32,17 +32,18 @@ J settings(fs::path cfg) {
 static std::optional<int> estimateTrophies(int before, int streak, const string &result, int multiplier) {
     if (multiplier < 1 || multiplier > 10 || before < 0 || before > 10000000)
         return {};
-    static constexpr std::pair<int, int> wins[] = {
-        {1999, 10}, {2499, 8}, {2799, 6}, {2999, 4}, {3099, 2}, {INT_MAX, 1}};
-    static constexpr std::pair<int, int> losses[] = {
-        {49, 0}, {299, 1}, {599, 2}, {799, 3}, {999, 4}, {1099, 5}, {1199, 6}, {1299, 7},
-        {1499, 8}, {1799, 9}, {3999, 10}, {INT_MAX, 15}};
+    static constexpr std::pair<int, int> wins[] = {{1999, 10}, {2499, 8}, {2799, 6},
+                                                   {2999, 4},  {3099, 2}, {INT_MAX, 1}};
+    static constexpr std::pair<int, int> losses[] = {{49, 0},   {299, 1},  {599, 2},   {799, 3},
+                                                     {999, 4},  {1099, 5}, {1199, 6},  {1299, 7},
+                                                     {1499, 8}, {1799, 9}, {3999, 10}, {INT_MAX, 15}};
     int delta = 0;
     if (result == "victory") {
         auto [limit, gain] = *std::ranges::find_if(wins, [before](auto row) { return before <= row.first; });
         delta = gain * multiplier + (before < 2000 ? std::clamp(streak - 1, 0, 10) : 0);
     } else if (result == "defeat") {
-        auto [limit, loss] = *std::ranges::find_if(losses, [before](auto row) { return before <= row.first; });
+        auto [limit, loss] =
+            *std::ranges::find_if(losses, [before](auto row) { return before <= row.first; });
         delta = -loss;
     } else if (result != "draw")
         return {};
@@ -53,15 +54,18 @@ static std::optional<int> estimateTrophies(int before, int streak, const string 
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
     Decision d;
     d.reason = "release";
-    if (candidate != s.state) {
-        candidate = s.state;
+    const string observed = s.state == "match" && !s.battleHud ? "unknown" : s.state;
+    if (candidate != observed) {
+        candidate = observed;
         count = 0;
     }
-    if (++count < 2 && s.state != "match") {
+    if (count < 2)
+        ++count;
+    if (count < 2) {
         state = "unknown";
         return d;
     }
-    state = s.state;
+    state = observed;
     auto &queue = data.at("queue");
     if (queue.empty())
         return d;
@@ -172,8 +176,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             auto search = brawlers.value(name, J::object()).value("actual_name", name);
             if (tap("text:" + search))
                 pick = 3;
-        }
-        else if (pick == 3 && tap("first_brawler_icon"))
+        } else if (pick == 3 && tap("first_brawler_icon"))
             pick = 5;
     } else if (state == "powerpoint" && pick == 5) {
         if (tap("select_brawler"))
@@ -195,6 +198,7 @@ J replay(fs::path file, const J &cfg, bool step) {
     auto &frames = content.at("frames");
     check(frames.is_array() && frames.size() <= 50000, "Replay frames");
     J result = J::array();
+    const bool diagnostic = content.value("diagnostics", false);
     string name = content.value("brawler", "shelly"),
            style = content.value("style", cfg["bot"]["current_playstyle"].get<string>());
     check(leaf(style), "Invalid playstyle");
@@ -246,7 +250,7 @@ J replay(fs::path file, const J &cfg, bool step) {
             entry["replay_s"] = t;
             entry["playstyle_name"] = style;
         }
-        if (s.state == "match" && s.get("player"))
+        if (flow.state == "match" && s.get("player"))
             d = brain.decide(s, t, script, name, info, cfg["native"]);
         else {
             brain = {};
@@ -260,6 +264,37 @@ J replay(fs::path file, const J &cfg, bool step) {
         detail["state"] = flow.state;
         detail["hits"] = s.units.size();
         detail["holding"] = brain.hold >= 0;
+        if (diagnostic) {
+            const auto *player = s.get("player");
+            J units = J::array();
+            for (const auto &u : s.units) {
+                J unit = {{"kind", u.kind},
+                          {"point", xy(u.p)},
+                          {"confidence", u.confidence},
+                          {"near_bush", s.nearTile(u.p, Tile::bush)}};
+                if (player && u.kind.starts_with("enemy")) {
+                    unit["distance_px"] = len(u.p - player->p);
+                    unit["shot_clear"] = !s.blocked(player->p, u.p, true);
+                }
+                units.push_back(std::move(unit));
+            }
+            const auto countTile = [&](Tile tile) {
+                return s.terrain.empty() ? 0 : cv::countNonZero(s.terrain == int(tile));
+            };
+            detail["perception"] = {{"screen", s.state},
+                                    {"hud_confirmed", s.state == "match" && s.battleHud},
+                                    {"units", std::move(units)},
+                                    {"terrain_size", {s.terrain.cols, s.terrain.rows}},
+                                    {"water_pixels", countTile(Tile::water)},
+                                    {"bush_pixels", countTile(Tile::bush)},
+                                    {"gas_pixels", countTile(Tile::gas)},
+                                    {"attack_range_px", info.at("attack_range")},
+                                    {"super_range_px", info.at("super_range")},
+                                    {"super_ready", s.super},
+                                    {"gadget_ready", s.gadget},
+                                    {"hypercharge_ready", s.hyper},
+                                    {"timing_ms", s.timing}};
+        }
         result.push_back(detail);
         if (step) {
             std::cout << detail.dump() << std::endl;
@@ -330,7 +365,21 @@ J selfTest(const J &cfg) {
     J counts = J::object();
     for (auto &u : s.units)
         counts[u.kind] = counts.value(u.kind, 0) + 1;
-    check(s.get("player") && s.get("enemy"), "Reference recognition failed");
+    check(s.state == "match" && s.battleHud && s.get("player") && s.get("enemy"),
+          "Reference recognition failed");
+    cv::Mat menu;
+    cv::resize(picture("docs/debug_view.png"), menu, {1920, 1080});
+    const auto pass = picture("images/states/brawl_pass_house.png");
+    const auto roi = cfg["lobby"]["template_matching"]["brawl_pass_house"];
+    pass.copyTo(menu(cv::Rect(roi[0], roi[1], pass.cols, pass.rows)));
+    const auto blockedMenu = v.run(menu, 1);
+    check(blockedMenu.state == "brawl_pass_house" && !blockedMenu.get("player"),
+          "Brawl Pass template must gate gameplay inference");
+    cv::Mat charged;
+    cv::resize(picture("docs/debug_view.png"), charged, {1920, 1080});
+    cv::circle(charged, vec(cfg["buttons"]["super"]), 38, cv::Scalar(255, 195, 0), cv::FILLED);
+    check(!v.run(charged, 2).super && v.run(charged, 2.1).super && !v.run(menu, 2.2).super,
+          "Super must require consecutive observations of its own button");
     auto trace = replay("tests/match.json", cfg);
     check(trace.at("history").size() == 1 && !trace["touches"].empty(), "Replay failed");
     return {{"ok", true},

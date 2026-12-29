@@ -213,6 +213,29 @@ void pose(Scene &out, const J &m, const Input &i, Ort::Value &value, double thre
             out.units.push_back(o);
     }
 }
+bool joystickRing(const cv::Mat &rgb, V center, bool attack) {
+    for (int radius = 90; radius <= 122; ++radius) {
+        int matches = 0;
+        for (int sample = 0; sample < 32; ++sample) {
+            double angle = sample * (2 * CV_PI / 32);
+            V direction(std::cos(angle), std::sin(angle));
+            const auto chroma = [&](int delta) {
+                V p = center + direction * (radius + delta);
+                int x = cvRound(p.x), y = cvRound(p.y);
+                if (x < 0 || y < 0 || x >= rgb.cols || y >= rgb.rows)
+                    return 0.;
+                auto color = rgb.at<cv::Vec3b>(y, x);
+                double red = color[0] - .5 * (color[1] + color[2]);
+                return attack ? red : -red;
+            };
+            if (chroma(0) > std::max(chroma(-7), chroma(7)) + 8)
+                ++matches;
+        }
+        if (matches >= (attack ? 10 : 8))
+            return true;
+    }
+    return false;
+}
 struct Pattern {
     string name;
     cv::Rect roi;
@@ -224,6 +247,8 @@ struct Vision::Impl {
     Input small, large;
     vector<Pattern> patterns;
     J cfg;
+    std::array<bool, 3> previousAbilities{};
+    double previousBattleFrame = -1;
 };
 Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
     impl->cfg = cfg;
@@ -251,14 +276,20 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         }
     }
     check(player && terrain, "Missing mandatory registry entry");
-    auto first = std::ranges::find_if(impl->nets, [](const auto &net) {
-        return net->meta["id"] == "mainInGameModel";
-    });
+    auto first = std::ranges::find_if(impl->nets,
+                                      [](const auto &net) { return net->meta["id"] == "mainInGameModel"; });
     std::rotate(impl->nets.begin(), first, std::next(first));
     auto add = [&](string key, string file, string label) {
         auto &c = cfg["lobby"]["template_matching"].at(key);
+        cv::Rect roi(c[0], c[1], c[2], c[3]);
+        if (key == "lobby_menu")
+            roi |= cv::Rect(roi.x - 12, 0, roi.width + 24, roi.height + roi.y);
+        const auto image = picture("images/" + file + ".png");
+        cv::Mat scaled;
+        cv::resize(image, scaled, {}, .5, .5, cv::INTER_AREA);
+        cv::cvtColor(scaled, scaled, cv::COLOR_RGB2GRAY);
         impl->patterns.push_back(
-            {label, cv::Rect(c[0], c[1], c[2], c[3]), picture("images/" + file + ".png")});
+            {label, cv::Rect(roi.x / 2, roi.y / 2, roi.width / 2, roi.height / 2), std::move(scaled)});
     };
     for (string n : {"victory", "defeat", "draw", "1st", "2nd", "3rd", "3rd_alt", "4th"})
         add("match_result", "end_results/" + n, n);
@@ -279,8 +310,50 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     auto &b = v.cfg.at("bot");
     Scene s;
     double start = now();
+    cv::Mat screen;
+    const auto detectUi = [&](bool beforeInference) -> string {
+        if (screen.empty()) {
+            cv::resize(rgb, screen, {960, 540}, 0, 0, cv::INTER_AREA);
+            cv::cvtColor(screen, screen, cv::COLOR_RGB2GRAY);
+        }
+        string best;
+        double threshold = std::max(beforeInference ? .88 : .82, b.value("state_detection_confidence", .75));
+        for (const auto &pat : v.patterns) {
+            if (beforeInference && pat.name != "lobby_menu" && pat.name != "brawl_pass_house" &&
+                pat.name != "brawler_menu_search" && pat.name != "brawler_menu_heart" &&
+                pat.name != "loading_logo" && pat.name != "exit_match_making")
+                continue;
+            const auto rect = pat.roi & cv::Rect(0, 0, screen.cols, screen.rows);
+            if (rect.width < pat.img.cols || rect.height < pat.img.rows)
+                continue;
+            cv::Mat result;
+            cv::matchTemplate(screen(rect), pat.img, result, cv::TM_CCOEFF_NORMED);
+            double score = 0;
+            cv::minMaxLoc(result, nullptr, &score);
+            if (score > threshold) {
+                best = pat.name;
+                threshold = score;
+            }
+        }
+        return best;
+    };
+    const auto clearAbilities = [&] {
+        v.previousAbilities = {};
+        v.previousBattleFrame = -1;
+    };
+    if (ui) {
+        const auto menu = detectUi(true);
+        s.timing["screen_ms"] = (now() - start) * 1000;
+        if (!menu.empty()) {
+            s.state = menu;
+            clearAbilities();
+            s.timing["total_ms"] = s.timing["screen_ms"];
+            return s;
+        }
+    }
+    double prepStart = now();
     v.small.prepare(rgb, 640, 384);
-    s.timing["prepare_ms"] = (now() - start) * 1000;
+    s.timing["prepare_ms"] = (now() - prepStart) * 1000;
     double post = 0;
     for (auto &n : v.nets) {
         bool terrain = n->meta["handler"] == "terrain";
@@ -306,14 +379,25 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             auto conf = r[1].GetTensorData<float>();
             float cutoff = b.value("wall_detection_confidence", .6f);
             s.terrain.create(i.rh, i.rw);
+            cv::Mat1b uncertain = cv::Mat1b::zeros(i.rh, i.rw);
             for (int y = 0; y < i.rh; y++) {
                 auto dst = s.terrain.ptr<uint8_t>(y);
+                auto boundary = uncertain.ptr<uint8_t>(y);
                 int offset = (y + i.y) * i.w + i.x;
                 for (int x = 0; x < i.rw; x++) {
                     int k = offset + x;
                     auto id = ids[k];
-                    dst[x] = id == 5 || conf[k] >= cutoff ? id : 0;
+                    dst[x] = id == int(Tile::outOfBounds) || conf[k] >= cutoff ? id : 0;
+                    if (!dst[x] && conf[k] >= std::max(.35f, cutoff - .15f) &&
+                        (id == int(Tile::water) || id == int(Tile::bush) || id == int(Tile::gas)))
+                        boundary[x] = id;
                 }
+            }
+            for (const auto tile : {Tile::water, Tile::bush, Tile::gas}) {
+                cv::Mat1b neighbors = s.terrain == int(tile);
+                neighbors /= 255;
+                cv::boxFilter(neighbors, neighbors, CV_8U, {3, 3}, {-1, -1}, false, cv::BORDER_CONSTANT);
+                s.terrain.setTo(int(tile), (neighbors >= 3) & (uncertain == int(tile)));
             }
         }
         post += now() - after;
@@ -321,44 +405,59 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     s.timing["post_ms"] = post * 1000;
     if (auto p = s.get("player")) {
         s.state = "match";
+        if (ui) {
+            const auto &buttons = v.cfg.at("buttons");
+            cv::Mat full;
+            cv::resize(rgb, full, {1920, 1080});
+            s.battleHud = joystickRing(full, vec(buttons.at("attack")), true) &&
+                          joystickRing(full, vec(buttons.at("movement_joystick")), false);
+        }
         auto ready = [&](string key, cv::Scalar lo, cv::Scalar hi) {
-            auto c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);
+            const auto &c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);
+            const V center = vec(v.cfg["buttons"].at(key));
             double x = rgb.cols / 1920., y = rgb.rows / 1080.;
-            cv::Rect area(cv::Point(int(c[0].get<int>() * x), int(c[1].get<int>() * y)),
-                          cv::Point(int(c[2].get<int>() * x), int(c[3].get<int>() * y)));
+            double halfWidth = (c[2].get<int>() - c[0].get<int>()) * .5;
+            double halfHeight = (c[3].get<int>() - c[1].get<int>()) * .5;
+            cv::Rect area(
+                cv::Point(cvRound((center.x - halfWidth) * x), cvRound((center.y - halfHeight) * y)),
+                cv::Point(cvRound((center.x + halfWidth) * x), cvRound((center.y + halfHeight) * y)));
             auto crop = area & cv::Rect(0, 0, rgb.cols, rgb.rows);
             if (crop.empty())
                 return false;
             cv::Mat hsv, mask;
             cv::cvtColor(rgb(crop), hsv, cv::COLOR_RGB2HSV);
             cv::inRange(hsv, lo, hi, mask);
+            cv::Mat1b button = cv::Mat1b::zeros(crop.size());
+            cv::ellipse(button, cv::Point(cvRound(center.x * x) - crop.x, cvRound(center.y * y) - crop.y),
+                        cv::Size(std::max(1, cvRound(46 * x)), std::max(1, cvRound(46 * y))), 0, 0, 360, 255,
+                        cv::FILLED);
+            cv::bitwise_and(mask, button, mask);
             return cv::countNonZero(mask) > x * y * b.at(key + "_pixels_minimum").get<double>();
         };
-        s.hyper = ready("hypercharge", {137, 158, 159}, {179, 255, 255});
-        s.super = ready("super", {17, 170, 200}, {27, 255, 255});
-        s.gadget = ready("gadget", {57, 219, 165}, {62, 255, 255});
+        const std::array raw{ready("hypercharge", {137, 158, 159}, {179, 255, 255}),
+                             ready("super", {17, 170, 200}, {27, 255, 255}),
+                             ready("gadget", {57, 219, 165}, {62, 255, 255})};
+        const bool recent =
+            v.previousBattleFrame >= 0 && t > v.previousBattleFrame && t - v.previousBattleFrame <= .6;
+        s.hyper = recent && v.previousAbilities[0] && raw[0];
+        s.super = recent && v.previousAbilities[1] && raw[1];
+        s.gadget = recent && v.previousAbilities[2] && raw[2];
+        v.previousAbilities = raw;
+        v.previousBattleFrame = t;
         for (int y = -120; y <= 120; y += 8)
             for (int x = -120; x <= 120; x += 8) {
                 int u = int((p->p.x + x) * s.terrain.cols / 1920),
                     w = int((p->p.y + y) * s.terrain.rows / 1080);
-                if (u >= 0 && u < s.terrain.cols && w >= 0 && w < s.terrain.rows && s.terrain(w, u) == 14)
+                if (u >= 0 && u < s.terrain.cols && w >= 0 && w < s.terrain.rows &&
+                    s.terrain(w, u) == int(Tile::gas))
                     s.gas -= V(x, y);
             }
-    } else if (ui) {
-        cv::Mat full;
-        cv::resize(rgb, full, {1920, 1080});
-        for (auto &pat : v.patterns) {
-            auto rect = pat.roi & cv::Rect(0, 0, 1920, 1080);
-            if (rect.width < pat.img.cols || rect.height < pat.img.rows)
-                continue;
-            cv::Mat result;
-            cv::matchTemplate(full(rect), pat.img, result, cv::TM_CCOEFF_NORMED);
-            double score = 0;
-            cv::minMaxLoc(result, nullptr, &score);
-            if (score > std::max(.82, b.value("state_detection_confidence", .75))) {
-                s.state = pat.name;
-                break;
-            }
+    } else {
+        clearAbilities();
+        if (ui) {
+            const auto menu = detectUi(false);
+            if (!menu.empty())
+                s.state = menu;
         }
     }
     s.timing["total_ms"] = (now() - start) * 1000;

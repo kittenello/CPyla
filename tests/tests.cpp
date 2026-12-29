@@ -38,6 +38,30 @@ int main() try {
     check(len(route(trap, {600, 300}, {50, 10})) == 0, "Enclosed");
     trap.terrain.setTo(4);
     check(!trap.blocked({60, 60}, {90, 90}, true) && trap.blocked({60, 60}, {90, 90}), "Water");
+    Scene shore;
+    shore.terrain = cv::Mat1b::zeros(360, 640);
+    shore.terrain.rowRange(0, 172).setTo(4);
+    const V atBank(960, 530);
+    check(shore.blocked(atBank, atBank) && !shore.blocked(atBank, atBank, false, 0), "Shore fixture");
+    const auto away = route(shore, atBank, {0, -100});
+    check(away.y > 0 && !shore.blocked(atBank + away, atBank + away), "Retreat from water");
+    const V beforeBank(960, 557);
+    const auto around = route(shore, beforeBank, {0, -100});
+    check(len(around) > 1 && !shore.blocked(beforeBank, beforeBank + around), "Slide along water");
+    check(len(route(shore, {960, 490}, {0, 100})) == 0, "Avoid steering through water");
+    Scene poison;
+    poison.terrain = cv::Mat1b::zeros(360, 640);
+    poison.terrain.rowRange(0, 172).setTo(int(Tile::gas));
+    poison.units = {{"player", {960, 480}}};
+    poison.gas = {0, 100};
+    const auto shelly = load("cfg/brawlers_info.json").at("shelly");
+    const auto basic = Script{"default.pyla", {}, {}};
+    Brain gasBrain;
+    const auto escape = gasBrain.decide(poison, 0, basic, "shelly", shelly, J{{"pathfinding", true}});
+    check(escape.move.y > 0 && escape.reason == "escaping poison gas", "Escape poison to clear ground");
+    poison.terrain.rowRange(172, 360).setTo(int(Tile::water));
+    const auto enclosed = gasBrain.decide(poison, .1, basic, "shelly", shelly, J{{"pathfinding", true}});
+    check(len(enclosed.move) < 1, "Do not cross water to escape poison");
     Controls c{fromToml("cfg/buttons_config.toml")};
     Decision d;
     d.move = {0, 100};
@@ -91,17 +115,35 @@ int main() try {
     for (int i = 0; i < 5; i++)
         check(flow.process(screen, i, data, cfg, true).actions.empty(), "Unknown menu input");
     screen.state = "match";
-    flow.process(screen, 6, data, cfg, true);
+    screen.battleHud = false;
+    for (double t : {5.1, 5.2, 5.3})
+        check(flow.process(screen, t, data, cfg, true).reason == "release" && !flow.inMatch,
+              "Repeated player detections without battle controls cannot start input");
+    screen.battleHud = true;
+    check(flow.process(screen, 6, data, cfg, true).reason == "release" && !flow.inMatch,
+          "Single gameplay frame cannot start input");
+    flow.process(screen, 6.1, data, cfg, true);
+    check(flow.inMatch, "Two gameplay frames confirm match");
+    screen.battleHud = false;
+    check(flow.process(screen, 6.15, data, cfg, true).reason == "release" && flow.state != "match",
+          "Spectating without battle controls releases input");
+    screen.battleHud = true;
+    screen.state = "brawl_pass_house";
+    check(flow.process(screen, 6.2, data, cfg, true).reason == "release" && flow.state != "match",
+          "Pass screen immediately releases input");
     screen.state = "victory";
     for (int i = 7; i < 13; i++)
         flow.process(screen, i, data, cfg, true);
     check(data["history"].size() == 1 && data["queue"][0]["wins"] == 1, "Duplicate result");
     flow = {};
     cfg["native"]["estimate_trophies"] = true;
-    data = {{"queue", J::array({J{{"brawler", "shelly"}, {"type", "trophies"}, {"trophies", 995}, {"push_until", 1005}}})},
-            {"history", J::array()}};
+    data = {
+        {"queue",
+         J::array({J{{"brawler", "shelly"}, {"type", "trophies"}, {"trophies", 995}, {"push_until", 1005}}})},
+        {"history", J::array()}};
     screen.state = "match";
     flow.process(screen, 1, data, cfg, true);
+    flow.process(screen, 1.1, data, cfg, true);
     screen.state = "victory";
     flow.process(screen, 2, data, cfg, true);
     flow.process(screen, 3, data, cfg, true);

@@ -453,8 +453,9 @@ struct Session {
                                 });
                             }
                         }
-                        if (s.state != "match") {
+                        if (flow.state != "match" || !s.get("player")) {
                             brain = {};
+                            stat["decision"] = d.json();
                             if (s.state != "unknown")
                                 missing = now();
                             if (now() - missing > cfg["timers"].value("no_detections_restart", 300.))
