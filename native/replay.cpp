@@ -22,6 +22,8 @@ J settings(fs::path cfg) {
     out["native"]["hold_extra"] = b.value("seconds_to_hold_attack_after_reaching_max", 1.5);
     out["native"]["stuck_delay"] = b.value("unstuck_movement_delay", 2.4);
     out["native"]["escape_time"] = b.value("unstuck_movement_hold_time", 1.4);
+    out["native"]["shot_interval"] = .12;
+    out["native"]["super_interval"] = .34;
     auto &w = out["webhook"];
     w.erase("discord_bot_token");
     w.erase("discord_guild_id");
@@ -61,7 +63,9 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     if (count < 2)
         ++count;
-    if (count < 2) {
+    const bool resumesBattle = observed == "match" && inMatch && lastBattle >= 0 && t >= lastBattle &&
+                               t - lastBattle <= .6;
+    if (count < 2 && !resumesBattle) {
         state = "unknown";
         return d;
     }
@@ -69,7 +73,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     auto &queue = data.at("queue");
     auto tap = [&](string key) {
         if (allowMenu && t - lastClick >= 1.25) {
-            if (state == "lobby_menu" && key == "proceed" && s.menuPoint)
+            if (((state == "lobby_menu" && key == "proceed") || key == "clear_brawler_search") && s.menuPoint)
                 d.menuTap = s.menuPoint;
             else
                 d.actions = {key};
@@ -80,12 +84,17 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
         return false;
     };
     const bool resultScreen = state == "victory" || state == "defeat" || state == "draw" || state == "1st" ||
-                              state == "2nd" || state == "3rd" || state == "3rd_alt" || state == "4th";
-    if (!resultScreen)
+                              state == "2nd" || state == "3rd" || state == "3rd_alt" || state == "4th" ||
+                              state == "showdown_result";
+    if (state == "lobby_menu" || state == "match")
         resultAction.clear();
     if (resultScreen && !inMatch) {
+        if (t - lastClick < 4)
+            return d;
         if (state == lastResult && !resultAction.empty())
             tap(resultAction);
+        else if (lastResult.empty() && !queue.empty())
+            tap("proceed");
         return d;
     }
     if (!lastResult.empty() && (state == "star_drop" || state == "daily_wins" || state == "trophies_screen")) {
@@ -101,6 +110,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
         pick = selectionAttempts = 0;
     }
     if (state == "match") {
+        lastBattle = t;
         if (!inMatch) {
             matchStart = t;
             inMatch = true;
@@ -188,21 +198,32 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             }
         } else if (t - lastClick > 4)
             tap("proceed");
-    } else if ((state == "brawler_menu_search" || state == "brawler_menu_heart") &&
+    } else if (state.starts_with("brawler_") &&
                item.value("automatically_pick", false) && picked != name) {
         if (pick == 0 && selectionAttempts < 3) {
             ++selectionAttempts;
             pick = 1;
         }
-        if (pick == 1 && tap("brawler_search"))
-            pick = 2;
-        else if (pick == 2) {
+        const bool filtered = state == "brawler_search_results" || state == "brawler_search_empty";
+        const bool roster = state == "brawler_menu_search" || state == "brawler_menu_heart";
+        if (pick == 2 && state == "brawler_search_input") {
             static const auto brawlers = load("cfg/brawlers_info.json");
             auto search = brawlers.value(name, J::object()).value("actual_name", name);
             if (tap("text:" + search))
                 pick = 3;
-        } else if (pick == 3 && tap("first_brawler_icon"))
+        } else if (pick == 3 && state == "brawler_search_results" && tap("first_brawler_icon"))
             pick = 5;
+        else if (pick == 1 && filtered && s.menuPoint)
+            tap("clear_brawler_search");
+        else if (pick == 1 && state == "brawler_search_input")
+            pick = 2;
+        else if (pick == 1 && roster && tap("brawler_search"))
+            pick = 2;
+        else if (pick > 1 && t - lastClick > 7 && (roster || filtered || state == "brawler_search_input")) {
+            pick = 0;
+            if (selectionAttempts >= 3)
+                d.reason = "Brawler selection timed out. Select manually or restart the session.";
+        }
     } else if (state == "powerpoint" && pick == 5) {
         if (tap("select_brawler"))
             pick = 4;
@@ -214,7 +235,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
         lastClick = t;
     } else if (state == "friend_menu_icon")
         tap("exit_friend_menu");
-    else if (state == "showdown_exit" && inMatch && cfg["debug"].value("press_showdown_exit", true))
+    else if (state == "showdown_exit" && inMatch && lastBattle >= 0 && t - lastBattle >= 1.25 &&
+             cfg["debug"].value("press_showdown_exit", true))
         tap("exit_showdown");
     return d;
 }
@@ -233,6 +255,7 @@ J replay(fs::path file, const J &cfg, bool step) {
     Brain brain;
     Flow flow;
     Controls controls{cfg["buttons"]};
+    cv::Mat background;
     double time = -1;
     J events = J::array();
     J data = {{"queue", J::array({J{{"brawler", name}, {"wins", 0}, {"push_until", 3}, {"type", "wins"}}})},
@@ -250,14 +273,21 @@ J replay(fs::path file, const J &cfg, bool step) {
         time = t;
         controls.flush(t, record);
         Scene s;
+        V shift{};
         if (f.contains("image")) {
             if (!vision)
                 vision = std::make_unique<Vision>(cfg);
             auto p = path8(f.at("image"));
             check(p.is_relative() && utf(p).find("..") == string::npos, "Invalid replay path");
-            s = vision->run(picture(p), t);
+            const auto rgb = picture(p);
+            s = vision->run(rgb, t);
+            if (cfg["native"].value("camera_compensation", false))
+                shift = updateCamera(background, rgb, s);
         } else {
             s.state = f.value("state", "unknown");
+            s.ammoEmpty = f.value("ammo_empty", false);
+            if (f.contains("player_health") && f.at("player_health").is_number())
+                s.playerHealth = f.at("player_health").get<double>();
             for (auto &u : f.value("units", J::array()))
                 s.units.push_back({u.at(0), {u.at(1), u.at(2)}});
             if (f.contains("walls")) {
@@ -276,9 +306,9 @@ J replay(fs::path file, const J &cfg, bool step) {
             entry["playstyle_name"] = style;
         }
         if (flow.state == "match" && s.get("player"))
-            d = brain.decide(s, t, script, name, info, cfg["native"]);
+            d = brain.decide(s, t, script, name, info, cfg["native"], shift);
         else {
-            brain = {};
+            brain.suspend(t, flow.inMatch && flow.state == "unknown");
             controls.release(t);
             controls.flush(t, record);
         }
@@ -289,6 +319,7 @@ J replay(fs::path file, const J &cfg, bool step) {
         detail["state"] = flow.state;
         detail["hits"] = s.units.size();
         detail["holding"] = brain.hold >= 0;
+        detail["healing"] = d.healing;
         if (diagnostic) {
             const auto *player = s.get("player");
             J units = J::array();
@@ -306,9 +337,20 @@ J replay(fs::path file, const J &cfg, bool step) {
             const auto countTile = [&](Tile tile) {
                 return s.terrain.empty() ? 0 : cv::countNonZero(s.terrain == int(tile));
             };
+            J projectiles = J::array();
+            for (const auto &shot : s.projectiles)
+                projectiles.push_back({{"point", xy(shot.point)}, {"axis", xy(shot.axis)}});
             detail["perception"] = {{"screen", s.state},
+                                    {"controls_observed", s.battleHud},
                                     {"hud_confirmed", s.state == "match" && s.battleHud},
                                     {"units", std::move(units)},
+                                    {"projectiles", std::move(projectiles)},
+                                    {"ball_game", s.ballGame},
+                                    {"carrying_ball", s.carryingBall},
+                                    {"ammo_empty", s.ammoEmpty},
+                                    {"player_health", s.playerHealth ? J(*s.playerHealth) : J(nullptr)},
+                                    {"waited_for_ammo", d.waitedForAmmo},
+                                    {"own_goal", s.ownGoal ? xy(*s.ownGoal) : J(nullptr)},
                                     {"terrain_size", {s.terrain.cols, s.terrain.rows}},
                                     {"water_pixels", countTile(Tile::water)},
                                     {"bush_pixels", countTile(Tile::bush)},
