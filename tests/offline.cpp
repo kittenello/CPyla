@@ -199,6 +199,12 @@ void replayContracts(const J &cfg) {
     auto other = replayTrace(input, cfg);
     other["frames"][1]["perception"]["timing_ms"]["total_ms"] = 1234.;
     check(compareReplay(output, other).at("equal") == true, "comparing decisions must ignore machine timing");
+    other["frames"][1]["perception"]["ammo_empty"] = false;
+    const auto changed = compareReplay(output, other);
+    check(changed["observations"]["first"] == 1 && changed["observations"]["changed"] == 1 &&
+              changed["frames"]["changed"] == 0 && changed["equal"] == false,
+          "separate observational differences");
+    other["frames"][1]["perception"]["ammo_empty"] = true;
     other["frames"][1]["reason"] = "changed";
     check(compareReplay(output, other)["frames"]["first"] == 1, "reason diff");
     other["touches"][0]["pos"][0] = 876;
@@ -228,6 +234,22 @@ void replayContracts(const J &cfg) {
     reject({{"t", 0}}, "increase");
     reject({{"extra_scene", true}}, "extra_scene");
     reject({{"frame_id", 3.1}}, "frame_id");
+    reject({{"ammo_state", "full"}}, "ammo_state");
+    reject({{"health_confidence", .9}}, "health_confidence");
+    reject({{"camera_reliable", 1}}, "camera_reliable");
+    reject({{"hazards",
+             J::array({J{
+                 {"kind", "area"}, {"radius", 80}, {"point", {1, 1}}, {"ttl_ms", -1}, {"confidence", .9}}})}},
+           "ttl_ms");
+    reject({{"mode", "heist"},
+            {"safes", J::array({J{{"point", {90, 630}}, {"team", "both"}, {"confidence", 1}}})}},
+           "owner");
+    reject({{"mode", "hot_zone"},
+            {"zones",
+             J::array({J{{"point", {70, 630}}, {"owner", "ally"}, {"radius", 0}, {"confidence", .9}}})}},
+           "zone radius");
+    reject({{"gem_game", true}, {"gem_score", {9, -1}}}, "score");
+    reject({{"gem_game", true}, {"gem_carriers", {99}}}, "gem_carrier");
     reject({{"ball_game", false}}, "ball_game");
     reject({{"projectiles", J::array({J{{"point", {2, 1}}}})}}, "axis");
     reject({{"projectiles", J::array({J{{"point", {1, 1}}, {"axis", {1, 2}}, {"side", 4}}})}}, "side");

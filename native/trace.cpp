@@ -764,9 +764,31 @@ bool equivalent(const J &a, const J &b) {
     }
     return a == b;
 }
+bool sameObservation(const J &expected, const J &actual) {
+    if (expected.is_object() && actual.is_object()) {
+        for (auto &[key, value] : expected.items()) {
+            if (key == "timing_ms")
+                continue;
+            if (!actual.contains(key) || !sameObservation(value, actual.at(key)))
+                return false;
+        }
+        return true;
+    }
+    if (expected.is_array() && actual.is_array()) {
+        if (expected.size() != actual.size())
+            return false;
+        for (size_t i = 0; i < expected.size(); ++i)
+            if (!sameObservation(expected[i], actual[i]))
+                return false;
+        return true;
+    }
+    return equivalent(expected, actual);
+}
 } // namespace
 J compareReplay(const J &reference, const J &actual) {
     J result = {{"equal", true}};
+    size_t observed = 0, changedObservations = 0;
+    J firstObservation = nullptr;
     for (string field : {"frames", "touches"}) {
         const auto &left = reference.at(field);
         const auto &right = actual.at(field);
@@ -776,6 +798,15 @@ J compareReplay(const J &reference, const J &actual) {
         for (size_t i = 0; i < std::max(left.size(), right.size()); ++i) {
             bool mismatch = i >= left.size() || i >= right.size();
             if (!mismatch && field == "frames") {
+                if (left[i].contains("perception")) {
+                    ++observed;
+                    if (!right[i].contains("perception") ||
+                        !sameObservation(left[i].at("perception"), right[i].at("perception"))) {
+                        if (!changedObservations)
+                            firstObservation = i;
+                        ++changedObservations;
+                    }
+                }
                 for (auto key : {"t", "state", "target", "move", "aim", "super_aim", "actions", "reason",
                                  "holding", "healing", "menu_tap"})
                     if (!equivalent(left.at(i).at(key), right.at(i).at(key))) {
@@ -798,6 +829,23 @@ J compareReplay(const J &reference, const J &actual) {
         result[field] = {
             {"changed", changed}, {"first", first}, {"expected", left.size()}, {"actual", right.size()}};
         if (changed)
+            result["equal"] = false;
+    }
+    result["observations"] = {
+        {"compared", observed}, {"changed", changedObservations}, {"first", firstObservation}};
+    if (changedObservations)
+        result["equal"] = false;
+    if (reference.contains("history") && actual.contains("history")) {
+        const auto placements = [](const J &history) {
+            J rows = J::array();
+            for (const auto &row : history)
+                rows.push_back(
+                    {row.value("screen", ""), row.value("place", J(nullptr)), row.value("result", "")});
+            return rows;
+        };
+        const bool same = placements(reference.at("history")) == placements(actual.at("history"));
+        result["results_equal"] = same;
+        if (!same)
             result["equal"] = false;
     }
     return result;
