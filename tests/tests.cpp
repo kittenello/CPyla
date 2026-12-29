@@ -1,6 +1,16 @@
 #include "core.hpp"
+#include "spawn_health.hpp"
 int main() try {
     cv::setNumThreads(2);
+    cv::Mat health = cv::Mat::zeros(100, 100, CV_8UC3);
+    const auto side = [&] {
+        return spawn_health::read(health.ptr<std::uint8_t>(), health.step, health.cols, health.rows, .2, .2, .6, .6);
+    };
+    check(side() == spawn_health::Side::unknown, "An empty crop cannot decide a spawnable's side");
+    cv::line(health, {30, 29}, {69, 29}, cv::Scalar(25, 200, 247), 2);
+    check(side() == spawn_health::Side::teammate, "Cyan health bar confirms an allied spawnable");
+    cv::line(health, {30, 29}, {69, 29}, cv::Scalar(239, 51, 79), 2);
+    check(side() == spawn_health::Side::enemy, "Red health bar confirms an enemy spawnable");
     auto infos = load("cfg/brawlers_info.json");
     auto trace = load("tests/strategy.json");
     Brain brain;

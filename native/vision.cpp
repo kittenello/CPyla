@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "spawn_health.hpp"
 #include <onnxruntime_cxx_api.h>
 
 cv::Mat picture(fs::path p) {
@@ -213,6 +214,40 @@ void pose(Scene &out, const J &m, const Input &i, Ort::Value &value, double thre
             out.units.push_back(o);
     }
 }
+void resolveOpposingSpawnables(Scene &scene, const cv::Mat &rgb) {
+    const auto readSide = [&](const cv::Rect2d &box) {
+        return spawn_health::read(rgb.ptr<std::uint8_t>(), rgb.step, rgb.cols, rgb.rows, box.x / 1920,
+                                  box.y / 1080, box.width / 1920, box.height / 1080);
+    };
+    auto &units = scene.units;
+    for (size_t allyIndex = 0; allyIndex < units.size();) {
+        if (units[allyIndex].kind != "teammate_spawnable") {
+            ++allyIndex;
+            continue;
+        }
+        const auto &ally = units[allyIndex];
+        const auto enemy = std::ranges::find_if(units, [&](const Object &other) {
+            if (other.kind != "enemy_spawnable" ||
+                len(other.p - ally.p) > std::min(ally.box.width, other.box.width) * .15)
+                return false;
+            const auto intersection = (ally.box & other.box).area();
+            return intersection >= .9 * (ally.box.area() + other.box.area() - intersection);
+        });
+        if (enemy != units.end()) {
+            const auto side = readSide(ally.box);
+            if (side != spawn_health::Side::unknown && side == readSide(enemy->box)) {
+                if (side == spawn_health::Side::enemy) {
+                    units.erase(units.begin() + allyIndex);
+                    continue;
+                }
+                if (enemy < units.begin() + allyIndex)
+                    --allyIndex;
+                units.erase(enemy);
+            }
+        }
+        ++allyIndex;
+    }
+}
 bool joystickRing(const cv::Mat &rgb, V center, bool attack) {
     for (int radius = 90; radius <= 122; ++radius) {
         int matches = 0;
@@ -369,9 +404,11 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         auto r = n->run(i);
         double after = now();
         s.timing[n->meta["id"].get<string>()] = (after - before) * 1000;
-        if (!terrain)
+        if (!terrain) {
             pose(s, n->meta, i, r.at(0), b.value("entity_detection_confidence", .55), t);
-        else {
+            if (n->meta["id"] == "mainInGameModel")
+                resolveOpposingSpawnables(s, rgb);
+        } else {
             check(r.size() == 2 && r[0].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(i.w * i.h) &&
                       r[1].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(i.w * i.h),
                   "Invalid terrain size");
