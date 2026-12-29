@@ -152,5 +152,17 @@ void hudContracts() {
     wounded.terrain.setTo(int(Tile::water));
     d = decide(wounded);
     check(len(d.move) < 1, "fully blocked retreat stops");
+    Scene nearCover;
+    nearCover.playerHealth = .38;
+    nearCover.terrain = cv::Mat1b::zeros(360, 640);
+    nearCover.units = {{"player", from}, {"enemy", {1250, 540}}};
+    cv::rectangle(nearCover.terrain, {356, 138}, {375, 221}, cv::Scalar(int(Tile::wall)), cv::FILLED);
+    d = decide(nearCover);
+    check(d.healing && d.move.x < -35 && d.actions.empty() &&
+              nearCover.blocked(nearCover.units[1].p, from + d.move, true),
+          "Keep moving away from a nearby enemy without breaking cover");
+    nearCover.units[1].p.x += 230;
+    d = decide(nearCover);
+    check(d.healing && len(d.move) < 1, "Wait when already far from covered enemies");
     std::cout << "Healing: recovery confirmation, cover, bush memory, gas and ball priorities OK\n";
 }

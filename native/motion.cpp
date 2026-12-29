@@ -282,7 +282,8 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         return result;
     };
     const auto initial = danger(from);
-    if (initial.score < 15)
+    const auto nearest = std::ranges::min_element(threats, {}, &Threat::distance)->distance;
+    if (initial.score < 15 && nearest >= 470)
         return {};
     const auto safeStep = [&](V step) {
         if (carrying && scene.headsToGoal(from, step))
@@ -317,8 +318,17 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
             if (!clearEscape(scene, from, step))
                 continue;
             const auto after = danger(from + step);
-            if (after.score >= initial.score - 8 || (dist > 115 && after.visible >= initial.visible))
+            if (initial.score < 15) {
+                if (after.visible > initial.visible || after.score > initial.score + 2)
+                    continue;
+                double nextNearest = INFINITY;
+                for (const auto &threat : threats)
+                    nextNearest = std::min(nextNearest, len(threat.point - from - step));
+                if (nextNearest < nearest + 38)
+                    continue;
+            } else if (after.score >= initial.score - 8 || (dist > 115 && after.visible >= initial.visible)) {
                 continue;
+            }
             const double score = cost(step, after);
             if (score < best) {
                 best = score;
