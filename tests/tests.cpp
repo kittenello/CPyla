@@ -1,7 +1,12 @@
 #include "core.hpp"
 #include "spawn_health.hpp"
-int main() try {
+void offlineTests();
+int main(int argc, char **argv) try {
     cv::setNumThreads(2);
+    if (argc == 2 && std::string_view(argv[1]) == "--offline") {
+        offlineTests();
+        return 0;
+    }
     cv::Mat health = cv::Mat::zeros(100, 100, CV_8UC3);
     const auto side = [&] {
         return spawn_health::read(health.ptr<std::uint8_t>(), health.step, health.cols, health.rows, .2, .2, .6, .6);

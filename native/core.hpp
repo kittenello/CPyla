@@ -41,11 +41,19 @@ enum class Tile : uint8_t {
     water = 4,
     outOfBounds = 5,
     indestructibleWall = 6,
+    jumpPad = 7,
+    teleport = 8,
+    healPad = 9,
+    speed = 10,
+    slow = 11,
     damage = 12,
+    fragile = 13,
     gas = 14
 };
+enum class ProjectileSide { unknown, enemy, ally };
 struct ProjectileObservation {
     V point{}, axis{};
+    ProjectileSide side = ProjectileSide::unknown;
 };
 struct Scene {
     vector<Object> units;
@@ -180,6 +188,8 @@ J decodeTest(fs::path path, bool gpu);
 J chooseModel(string id, fs::path candidate, bool rollback);
 J benchmark(const J &, int loops = 100);
 J replay(fs::path, const J &, bool step = false);
+J replayTrace(const J &content, const J &cfg, bool step = false);
+J compareReplay(const J &reference, const J &actual);
 J settings(fs::path cfg);
 J selfTest(const J &);
 struct Flow {

@@ -1,0 +1,527 @@
+#include "core.hpp"
+#include <set>
+
+namespace {
+void fields(const J &obj, std::initializer_list<std::string_view> names) {
+    check(obj.is_object(), "expected an object");
+    for (auto &[key, value] : obj.items())
+        check(std::ranges::find(names, key) != names.end(), "unknown field '" + key + "'");
+}
+double number(const J &v, double low, double high, const string &key) {
+    check(v.is_number(), key + " must be a number");
+    double n = v.get<double>();
+    check(std::isfinite(n) && low <= n && n <= high, key + " out of range");
+    return n;
+}
+uint64_t counter(const J &v, const string &key) {
+    check(v.is_number_integer(), key + " must be an integer");
+    return uint64_t(number(v, 0, 9007199254740991., key));
+}
+bool flag(const J &v, const string &key, bool fallback = false) {
+    if (!v.contains(key))
+        return fallback;
+    check(v.at(key).is_boolean(), key + " must be boolean");
+    return v.at(key).get<bool>();
+}
+V point(const J &p, const string &key, bool direction = false) {
+    check(p.is_array() && p.size() == 2, key + " must be [x, y]");
+    return {number(p[0], direction ? -1920 : 0, 1920, key + ".x"),
+            number(p[1], direction ? -1080 : 0, 1080, key + ".y")};
+}
+const J &arrayField(const J &obj, const string &key, size_t limit) {
+    static const J empty = J::array();
+    if (!obj.contains(key))
+        return empty;
+    const auto &a = obj.at(key);
+    check(a.is_array() && a.size() <= limit, key + " must be an array of at most " + std::to_string(limit));
+    return a;
+}
+void paintTerrain(Scene &s, const J &f) {
+    if (!f.contains("tiles") && !f.contains("walls"))
+        return;
+    static const std::map<string, Tile> kinds{{"ground", Tile::ground},
+                                              {"wall", Tile::wall},
+                                              {"bush", Tile::bush},
+                                              {"rope_fence", Tile::ropeFence},
+                                              {"water", Tile::water},
+                                              {"out_of_bounds", Tile::outOfBounds},
+                                              {"indestructible_wall", Tile::indestructibleWall},
+                                              {"jump_pad", Tile::jumpPad},
+                                              {"teleport", Tile::teleport},
+                                              {"heal_pad", Tile::healPad},
+                                              {"speed", Tile::speed},
+                                              {"slow", Tile::slow},
+                                              {"damage", Tile::damage},
+                                              {"fragile", Tile::fragile},
+                                              {"gas", Tile::gas}};
+    s.terrain = cv::Mat1b::zeros(360, 640);
+    for (string field : {"walls", "tiles"}) {
+        const int offset = field == "tiles" ? 1 : 0;
+        for (auto &row : arrayField(f, field, 512)) {
+            check(row.is_array() && row.size() == 4 + offset, field + " requires rectangle coordinates");
+            const auto kind = offset ? row[0].get<string>() : "wall";
+            check(kinds.contains(kind), "unknown tile '" + kind + "'");
+            auto a = point(J::array({row[offset], row[offset + 1]}), field);
+            auto b = point(J::array({row[offset + 2], row[offset + 3]}), field);
+            check(a.x <= b.x && a.y <= b.y && a.x < 1920 && a.y < 1080,
+                  field + " inverted or empty rectangle");
+            cv::rectangle(s.terrain, {cvFloor(a.x / 3), cvFloor(a.y / 3)},
+                          {cvFloor(b.x / 3), cvFloor(b.y / 3)}, cv::Scalar(int(kinds.at(kind))), cv::FILLED);
+        }
+    }
+}
+Scene observations(const J &f) {
+    Scene s;
+    s.state = f.value("state", "unknown");
+    static const std::set<string> states{"unknown",
+                                         "match",
+                                         "lobby_menu",
+                                         "loading_logo",
+                                         "exit_match_making",
+                                         "victory",
+                                         "defeat",
+                                         "draw",
+                                         "1st",
+                                         "2nd",
+                                         "3rd",
+                                         "3rd_alt",
+                                         "4th",
+                                         "showdown_result",
+                                         "star_drop",
+                                         "daily_wins",
+                                         "trophies_screen",
+                                         "brawler_menu_search",
+                                         "brawler_menu_heart",
+                                         "brawler_search_results",
+                                         "brawler_search_empty",
+                                         "brawler_search_input",
+                                         "powerpoint",
+                                         "close_popup",
+                                         "go_back_arrow",
+                                         "brawl_pass_house",
+                                         "friend_menu_icon",
+                                         "showdown_exit",
+                                         "prestige_continue",
+                                         "present_tree_star",
+                                         "buffie_machine",
+                                         "buffie"};
+    check(states.contains(s.state), "unknown screen '" + s.state + "'");
+    s.battleHud = flag(f, "battle_hud", s.state == "match");
+    s.ammoEmpty = flag(f, "ammo_empty");
+    if (f.contains("player_health") && !f.at("player_health").is_null())
+        s.playerHealth = number(f.at("player_health"), 0, 1, "player_health");
+    s.super = flag(f, "super_ready");
+    s.gadget = flag(f, "gadget_ready");
+    s.hyper = flag(f, "hypercharge_ready");
+    if (f.contains("menu_point"))
+        s.menuPoint = point(f.at("menu_point"), "menu_point");
+    static const std::set<string> kinds{"player",          "teammate",          "enemy", "teammate_spawnable",
+                                        "enemy_spawnable", "ignored_spawnable", "ball",  "box",
+                                        "power_cube",      "teammate_indicator"};
+    for (auto &u : arrayField(f, "units", 128)) {
+        check(u.is_array() && (u.size() == 3 || u.size() == 4), "units must contain [kind,x,y,confidence?]");
+        string kind = u.at(0);
+        check(kinds.contains(kind), "unknown unit '" + kind + "'");
+        check(kind != "player" || !s.get("player"), "duplicate player");
+        s.units.push_back({kind,
+                           point(J::array({u[1], u[2]}), "units"),
+                           {},
+                           u.size() == 4 ? number(u[3], 0, 1, "confidence") : 1});
+    }
+    if (f.contains("ball")) {
+        check(!s.get("ball"), "use either ball or units for the ball");
+        s.units.push_back({"ball", point(f.at("ball"), "ball")});
+    }
+    if (f.contains("own_goal"))
+        s.ownGoal = point(f.at("own_goal"), "own_goal");
+    s.carryingBall = flag(f, "carrying_ball");
+    s.ballGame = flag(f, "ball_game", s.carryingBall || s.get("ball") || bool(s.ownGoal));
+    check(s.ballGame || !s.carryingBall, "carrying_ball requires ball_game");
+    if (f.contains("gas"))
+        s.gas = point(f.at("gas"), "gas", true);
+    for (auto &shot : arrayField(f, "projectiles", 64)) {
+        fields(shot, {"point", "axis", "side"});
+        auto axis = point(shot.at("axis"), "projectile axis", true);
+        check(len(axis) > 1e-6, "projectile axis cannot be zero");
+        string side = shot.value("side", "unknown");
+        check(side == "ally" || side == "enemy" || side == "unknown", "invalid projectile side");
+        s.projectiles.push_back({point(shot.at("point"), "projectile point"), norm(axis, 1),
+                                 side == "ally"    ? ProjectileSide::ally
+                                 : side == "enemy" ? ProjectileSide::enemy
+                                                   : ProjectileSide::unknown});
+    }
+    paintTerrain(s, f);
+    return s;
+}
+struct Sample {
+    double time, delay, sendDelay;
+    uint64_t generation;
+    std::optional<uint64_t> frame;
+    std::optional<V> destination;
+    V shift{};
+    string event;
+    fs::path image;
+    Scene scene;
+};
+Sample parseSample(const J &f, uint64_t generation) {
+    Sample sample{};
+    check(f.is_object(), "expected frame object");
+    sample.time = number(f.at("t"), 0, 1e9, "t");
+    sample.generation = f.contains("generation") ? counter(f.at("generation"), "generation") : generation;
+    if (f.contains("event")) {
+        fields(f, {"t", "generation", "event"});
+        sample.event = f.at("event").get<string>();
+        static const std::set<string> events{"drop",   "pause", "resume",  "disconnect",
+                                             "freeze", "stop",  "respawn", "generation"};
+        check(events.contains(sample.event), "invalid event '" + sample.event + "'");
+        return sample;
+    }
+    if (f.contains("frame_id"))
+        sample.frame = counter(f.at("frame_id"), "frame_id");
+    if (f.contains("destination"))
+        sample.destination = point(f.at("destination"), "destination");
+    if (f.contains("camera_shift"))
+        sample.shift = point(f.at("camera_shift"), "camera_shift", true);
+    if (f.contains("delay_ms"))
+        sample.delay = number(f.at("delay_ms"), 0, 60000, "delay_ms") / 1000.;
+    if (f.contains("send_delay_ms"))
+        sample.sendDelay = number(f.at("send_delay_ms"), 0, 60000, "send_delay_ms") / 1000.;
+    if (f.contains("image")) {
+        fields(f, {"t", "frame_id", "generation", "delay_ms", "send_delay_ms", "image", "destination",
+                   "camera_shift"});
+        sample.image = path8(f.at("image").get<string>());
+        check(!sample.image.empty() && sample.image.is_relative() && !sample.image.has_root_name() &&
+                  utf(sample.image).find("..") == string::npos && utf(sample.image).find(':') == string::npos,
+              "invalid replay image path");
+    } else {
+        fields(f, {"t",
+                   "frame_id",
+                   "generation",
+                   "delay_ms",
+                   "send_delay_ms",
+                   "state",
+                   "battle_hud",
+                   "player_health",
+                   "ammo_empty",
+                   "super_ready",
+                   "gadget_ready",
+                   "hypercharge_ready",
+                   "units",
+                   "ball",
+                   "ball_game",
+                   "carrying_ball",
+                   "own_goal",
+                   "projectiles",
+                   "gas",
+                   "tiles",
+                   "walls",
+                   "menu_point",
+                   "camera_shift",
+                   "destination"});
+        sample.scene = observations(f);
+    }
+    return sample;
+}
+struct MotionStats {
+    int turns = 0, reversals = 0, changes = 0, moves = 0;
+    double seconds = 0, progress = 0;
+    V last{};
+    std::optional<double> distance;
+    int target = 0;
+    void reset() {
+        last = {};
+        target = 0;
+        distance.reset();
+    }
+    void add(const Decision &d, const Scene &scene, const Sample &sample, double dt) {
+        if (len(d.move) > 1) {
+            auto next = norm(d.move, 1);
+            ++moves;
+            if (len(last) > 0) {
+                const double cosine = next.dot(last);
+                turns += cosine < .8660254;
+                reversals += cosine < -.5;
+                seconds += dt;
+            }
+            last = next;
+        } else
+            last = {};
+        if (target && d.target && target != d.target)
+            ++changes;
+        target = d.target;
+        if (auto player = scene.get("player"); player && sample.destination) {
+            auto remaining = len(player->p - *sample.destination);
+            if (distance)
+                progress += *distance - remaining;
+            distance = remaining;
+        } else
+            distance.reset();
+    }
+    J json() const {
+        return {{"moving_frames", moves},
+                {"turns_over_30_deg", turns},
+                {"reversals_over_120_deg", reversals},
+                {"turns_per_second", seconds > 0 ? turns / seconds : 0.},
+                {"observed_progress_px", progress},
+                {"target_changes", changes}};
+    }
+};
+void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V shift) {
+    const auto *player = s.get("player");
+    J units = J::array();
+    for (auto &u : s.units) {
+        J unit = {{"kind", u.kind}, {"point", xy(u.p)},           {"confidence", u.confidence},
+                  {"track", u.id},  {"velocity", xy(u.velocity)}, {"near_bush", s.nearTile(u.p, Tile::bush)}};
+        if (player && u.kind.starts_with("enemy")) {
+            unit["distance_px"] = len(u.p - player->p);
+            unit["shot_clear"] = !s.blocked(player->p, u.p, true);
+        }
+        units.push_back(std::move(unit));
+    }
+    const auto countTile = [&](Tile tile) {
+        return s.terrain.empty() ? 0 : cv::countNonZero(s.terrain == int(tile));
+    };
+    J shots = J::array();
+    for (auto &shot : s.projectiles)
+        shots.push_back({{"point", xy(shot.point)},
+                         {"axis", xy(shot.axis)},
+                         {"side", shot.side == ProjectileSide::ally    ? "ally"
+                                  : shot.side == ProjectileSide::enemy ? "enemy"
+                                                                       : "unknown"}});
+    detail["perception"] = {{"screen", s.state},
+                            {"controls_observed", s.battleHud},
+                            {"hud_confirmed", s.state == "match" && s.battleHud},
+                            {"units", std::move(units)},
+                            {"projectiles", std::move(shots)},
+                            {"ball_game", s.ballGame},
+                            {"carrying_ball", s.carryingBall},
+                            {"ammo_empty", s.ammoEmpty},
+                            {"player_health", s.playerHealth ? J(*s.playerHealth) : J(nullptr)},
+                            {"waited_for_ammo", d.waitedForAmmo},
+                            {"own_goal", s.ownGoal ? xy(*s.ownGoal) : J(nullptr)},
+                            {"terrain_size", {s.terrain.cols, s.terrain.rows}},
+                            {"water_pixels", countTile(Tile::water)},
+                            {"bush_pixels", countTile(Tile::bush)},
+                            {"gas_pixels", countTile(Tile::gas)},
+                            {"attack_range_px", info.at("attack_range")},
+                            {"super_range_px", info.at("super_range")},
+                            {"super_ready", s.super},
+                            {"gadget_ready", s.gadget},
+                            {"hypercharge_ready", s.hyper},
+                            {"camera_shift", xy(shift)},
+                            {"timing_ms", s.timing}};
+}
+} // namespace
+
+J replayTrace(const J &content, const J &cfg, bool step) {
+    fields(content, {"frames", "diagnostics", "brawler", "style", "max_age_ms"});
+    auto &frames = content.at("frames");
+    check(frames.is_array() && !frames.empty() && frames.size() <= 50000,
+          "frames must contain 1..50000 samples");
+    const auto &opts = cfg.at("native");
+    const bool diagnostics = flag(content, "diagnostics");
+    const double maxAge =
+        (content.contains("max_age_ms") ? number(content.at("max_age_ms"), 25, 500, "max_age_ms")
+                                        : opts.value("max_age_ms", 180.)) /
+        1000.;
+    const string name = content.value("brawler", "shelly");
+    const string style = content.value("style", cfg.at("bot").at("current_playstyle").get<string>());
+    check(leaf(style), "Invalid playstyle");
+    const auto script = parseStyle(style, read(fs::path("playstyles") / path8(style)));
+    const auto info = load("cfg/brawlers_info.json").at(name);
+    J data = {{"queue", J::array({J{{"brawler", name}, {"wins", 0}, {"push_until", 3}, {"type", "wins"}}})},
+              {"history", J::array()}};
+    std::unique_ptr<Vision> vision;
+    Brain brain;
+    Flow flow;
+    Controls controls{cfg.at("buttons")};
+    MotionStats stats;
+    cv::Mat background;
+    J result = J::array(), events = J::array();
+    auto record = [&](const Event &e) {
+        J event = {
+            {"id", e.pointer}, {"action", e.action}, {"pos", xy(e.point)}, {"time", e.due}, {"text", e.text}};
+        if (e.keycode)
+            event["keycode"] = e.keycode;
+        events.push_back(std::move(event));
+    };
+    double time = -1, lastReceived = -1;
+    uint64_t generation = 0;
+    std::optional<uint64_t> frame;
+    int dropped = 0, stale = 0;
+    bool paused = false, stopped = false;
+    const auto release = [&](double t) {
+        controls.release(t);
+        controls.flush(t, record);
+    };
+    const auto reset = [&](double t) {
+        release(t);
+        brain = {};
+        flow = {};
+        stats.reset();
+        background.release();
+        vision.reset();
+        frame.reset();
+        lastReceived = -1;
+    };
+    for (size_t index = 0; index < frames.size(); ++index)
+        try {
+            const auto &f = frames[index];
+            auto sample = parseSample(f, generation);
+            const double t = sample.time;
+            check(t > time, "t must increase strictly");
+            const auto dt = time < 0 ? 0 : t - time;
+            time = t;
+            const double age = sample.delay + sample.sendDelay;
+            const double received = t - age;
+            Decision d;
+            auto &s = sample.scene;
+            controls.flush(t, record);
+            if (sample.generation > generation) {
+                generation = sample.generation;
+                reset(t);
+            }
+            const auto &event = sample.event;
+            if (sample.generation < generation || (sample.frame && frame && *sample.frame <= *frame)) {
+                d.reason = "old frame";
+                ++stale;
+            } else if (!event.empty()) {
+                d.reason = event;
+                if (event == "drop")
+                    ++dropped;
+                else {
+                    if (event == "pause")
+                        paused = true;
+                    if (event == "resume")
+                        paused = false;
+                    if (event == "stop")
+                        stopped = true;
+                    if (!f.contains("generation") && event != "freeze")
+                        ++generation;
+                    reset(t);
+                }
+            } else if (paused || stopped) {
+                d.reason = stopped ? "stopped" : "paused";
+            } else if (age > maxAge || received <= lastReceived) {
+                ++stale;
+                d.reason = "stale frame";
+            } else {
+                check(received >= 0, "delay exceeds virtual timestamp");
+                if (sample.frame)
+                    frame = sample.frame;
+                lastReceived = received;
+                if (!sample.image.empty()) {
+                    if (!vision)
+                        vision = std::make_unique<Vision>(cfg);
+                    const auto rgb = picture(sample.image);
+                    s = vision->run(rgb, received);
+                    if (!f.contains("camera_shift") && opts.value("camera_compensation", false))
+                        sample.shift = updateCamera(background, rgb, s);
+                } else
+                    background.release();
+                const auto prior = data.at("history").size();
+                d = flow.process(s, received, data, cfg, true);
+                if (data["history"].size() > prior) {
+                    auto &entry = data["history"].back();
+                    entry["date_time"] = nullptr;
+                    entry["replay_s"] = received;
+                    entry["playstyle_name"] = style;
+                }
+                if (flow.state == "match" && s.get("player")) {
+                    d = brain.decide(s, received, script, name, info, opts, sample.shift, sample.delay);
+                    stats.add(d, s, sample, dt);
+                } else {
+                    brain.suspend(received, flow.inMatch && flow.state == "unknown");
+                    release(t);
+                    stats.reset();
+                }
+                controls.apply(d, t);
+                controls.flush(t, record);
+            }
+            auto detail = d.json();
+            detail["t"] = t;
+            detail["state"] = flow.state;
+            detail["hits"] = s.units.size();
+            detail["holding"] = brain.hold >= 0;
+            detail["healing"] = d.healing;
+            detail["generation"] = generation;
+            detail["age_ms"] = age * 1000;
+            detail["waited_for_ammo"] = d.waitedForAmmo;
+            if (diagnostics)
+                diagnostic(detail, s, d, info, sample.shift);
+            if (step) {
+                std::cout << detail.dump() << std::endl;
+                std::cin.get();
+            }
+            result.push_back(std::move(detail));
+        } catch (const std::exception &e) {
+            throw runtime_error("frames[" + std::to_string(index) + "]: " + e.what());
+        }
+    release(time + .1);
+    auto metrics = stats.json();
+    metrics["dropped"] = dropped;
+    metrics["stale"] = stale;
+    metrics["touches"] = events.size();
+    return {{"frames", std::move(result)},   {"touches", std::move(events)}, {"metrics", metrics},
+            {"history", data.at("history")}, {"queue", data.at("queue")},    {"live", false}};
+}
+J replay(fs::path file, const J &cfg, bool step) {
+    try {
+        return replayTrace(load(file), cfg, step);
+    } catch (const std::exception &e) {
+        throw runtime_error(utf(file) + ": " + e.what());
+    }
+}
+namespace {
+bool equivalent(const J &a, const J &b) {
+    if (a.is_number() && b.is_number())
+        return std::abs(a.get<double>() - b.get<double>()) <= 1e-6;
+    if (a.type() != b.type() || a.size() != b.size())
+        return false;
+    if (a.is_array()) {
+        for (size_t k = 0; k < a.size(); k++)
+            if (!equivalent(a.at(k), b.at(k)))
+                return false;
+        return true;
+    }
+    if (a.is_object()) {
+        for (const auto &[key, val] : a.items())
+            if (!b.contains(key) || !equivalent(val, b.at(key)))
+                return false;
+        return true;
+    }
+    return a == b;
+}
+} // namespace
+J compareReplay(const J &reference, const J &actual) {
+    J result = {{"equal", true}};
+    for (string field : {"frames", "touches"}) {
+        const auto &left = reference.at(field);
+        const auto &right = actual.at(field);
+        check(left.is_array() && right.is_array(), "expected --replay output with frames and touches");
+        J first = nullptr;
+        size_t changed = 0;
+        for (size_t i = 0; i < std::max(left.size(), right.size()); ++i) {
+            bool mismatch = i >= left.size() || i >= right.size();
+            if (!mismatch && field == "frames") {
+                for (auto key : {"t", "state", "target", "move", "aim", "super_aim", "actions", "reason",
+                                 "holding", "healing", "menu_tap"})
+                    if (!equivalent(left.at(i).at(key), right.at(i).at(key))) {
+                        mismatch = true;
+                        break;
+                    }
+            } else if (!mismatch)
+                mismatch = !equivalent(left.at(i), right.at(i));
+            if (mismatch) {
+                if (first.is_null())
+                    first = i;
+                ++changed;
+            }
+        }
+        result[field] = {
+            {"changed", changed}, {"first", first}, {"expected", left.size()}, {"actual", right.size()}};
+        if (changed)
+            result["equal"] = false;
+    }
+    return result;
+}

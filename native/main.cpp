@@ -82,7 +82,7 @@ int wmain(int argc, wchar_t **argv) try {
     WSADATA wsa{};
     check(WSAStartup(MAKEWORD(2, 2), &wsa) == 0, "Winsock");
     cv::setNumThreads(2);
-    fs::path cfg = "cfg", trace, packetFile, body;
+    fs::path cfg = "cfg", trace, packetFile, body, reference;
     string command, device = "default", provider, path, method = "GET", model;
     fs::path install;
     bool restore = false;
@@ -100,7 +100,7 @@ int wmain(int argc, wchar_t **argv) try {
             std::cout << R"(cpyla-engine.exe [--headless | --no-webapp] [--config CFG_DIRECTORY]
   --self-test | --benchmark [--provider cpu|gpu|cuda|tensorrt]
   --install-model ID MODEL.onnx | --restore-model ID (engine stopped)
-  --decode FILE.h264p [--nvdec] | --replay FILE.json [--step]
+  --decode FILE.h264p [--nvdec] | --replay FILE.json [--step] [--compare RESULT.json]
   --command devices|status|start|pause|resume|stop|queue|history|logs|exit [--device SERIAL]
   --request GET|PUT|POST|DELETE /api/... [--body JSON_FILE] [--device SERIAL]
 Start the engine once, then use --command or --request from another console.
@@ -124,6 +124,8 @@ Start the engine once, then use --command or --request from another console.
             packetFile = origin / path8(arg());
         else if (flag == "--replay")
             trace = origin / path8(arg());
+        else if (flag == "--compare")
+            reference = origin / path8(arg());
         else if (flag == "--config")
             cfg = origin / path8(arg());
         else if (flag == "--body")
@@ -142,6 +144,9 @@ Start the engine once, then use --command or --request from another console.
                       flag == "--serve",
                   "Unknown option: " + flag);
     }
+    check(reference.empty() || !trace.empty(), "--compare requires --replay");
+    check(trace.empty() || (command.empty() && path.empty() && model.empty() && packetFile.empty() && !test && !bench),
+          "Replay is an independent offline command");
     J out;
     if (!model.empty()) {
         auto lock = uniqueProcess("engine");
@@ -175,6 +180,11 @@ Start the engine once, then use --command or --request from another console.
         if (provider != "")
             config["general"]["cpu_or_gpu"] = provider;
         out = test ? selfTest(config) : bench ? benchmark(config) : replay(trace, config, step);
+        if (!reference.empty()) {
+            auto comparison = compareReplay(J::parse(read(reference, 128 << 20)), out);
+            out["ok"] = comparison.at("equal");
+            out["comparison"] = std::move(comparison);
+        }
     } else
         return serve(cfg);
     std::cout << out.dump(2) << std::endl;

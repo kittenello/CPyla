@@ -1,0 +1,19 @@
+{
+  "diagnostics": true,
+  "max_age_ms": 180,
+  "brawler": "colt",
+  "style": "default_up.pyla",
+  "frames": [
+    {"t":0,"state":"match","units":[["player",960,540]]},
+    {"t":1,"state":"match","units":[["player",960,540],["enemy",1210,540,0.93]],
+     "frame_id":1,"delay_ms":60,"send_delay_ms":4,"camera_shift":[12,-6],
+     "ammo_empty":true,"player_health":null,"super_ready":true,"gadget_ready":true,"hypercharge_ready":true,
+     "ball":[1320,610],"ball_game":true,"carrying_ball":false,"own_goal":[960,940],
+     "projectiles":[{"point":[1200,560],"axis":[1,0],"side":"enemy"}],
+     "tiles":[["water",0,200,260,700],["gas",20,0,300,120],["bush",1160,500,1280,655]]},
+    {"t":1.5,"state":"match","frame_id":2,"units":[["player",960,540],["enemy",1010,540]],"delay_ms":500},
+    {"t":1.9,"state":"match","frame_id":3,"units":[["player",960,540],["enemy",1010,540]],"delay_ms":150,"send_delay_ms":150},
+    {"t":2.1,"event":"drop"},
+    {"t":2.2,"event":"disconnect"}
+  ]
+}
