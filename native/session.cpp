@@ -352,13 +352,20 @@ struct Session {
         log("Starting " + serial);
         cfg["native"]["stuck_delay"] = cfg["bot"]["unstuck_movement_delay"];
         cfg["native"]["escape_time"] = cfg["bot"]["unstuck_movement_hold_time"];
-        worker = std::jthread([this, cfg, script](std::stop_token stop) {
+        worker = std::jthread([this, cfg, script](std::stop_token stop) mutable {
             string reason = "stopped";
             try {
                 Vision v(cfg);
+                auto &native = cfg.at("native");
+                const bool cpu = std::ranges::any_of(v.providers, [](const auto &model) {
+                    return model.at("provider") == "cpu";
+                });
+                if (cpu && native.at("max_age_ms") == 180)
+                    native["max_age_ms"] = native.value("cpu_max_age_ms", 320);
                 {
                     lock_guard lock(mx);
                     stat["models"] = v.providers;
+                    stat["effective_max_age_ms"] = native.at("max_age_ms");
                 }
                 Brain brain;
                 Flow flow;
@@ -407,19 +414,19 @@ struct Session {
                         if (gen != prev || paused || stop.stop_requested())
                             return release;
                         if ((now() - f.received) * 1000 > cfg["native"].value("max_age_ms", 180)) {
-                            brain = {};
-                            report({{"warning", "Stale frame, input released"}});
+                            const bool battleStillVisible = flow.inMatch && s.state == "match" &&
+                                                            s.battleHud && s.get("player");
+                            if (battleStillVisible)
+                                release.reason = "stale frame";
+                            if (!battleStillVisible || f.received - brain.lastActive > .35)
+                                brain.suspend(f.received, flow.inMatch);
+                            report({{"warning", battleStillVisible ? "Stale decision discarded"
+                                                                   : "Stale screen, input released"}});
                             return release;
                         }
-                        V shift{};
-                        if (cfg["native"].value("camera_compensation", false) && s.state == "match") {
-                            cv::Mat reduced, gray;
-                            cv::resize(rgb, reduced, {320, 180}, 0, 0, cv::INTER_AREA);
-                            cv::cvtColor(reduced, gray, cv::COLOR_RGB2GRAY);
-                            shift = estimateCamera(background, gray, s);
-                            background = gray;
-                        } else
-                            background.release();
+                        const V shift = native.value("camera_compensation", false)
+                                            ? updateCamera(background, rgb, s)
+                                            : V{};
                         lock_guard lock(mx);
                         bool allowMenu = cfg["native"].value("menu", false);
                         if (data["queue"].empty()) {
@@ -441,6 +448,9 @@ struct Session {
                         stat["received"] = f.received;
                         stat["reason"] = d.reason;
                         stat["screen"] = flow.state;
+                        stat["ammo_empty"] = s.ammoEmpty;
+                        stat["player_health"] = s.playerHealth ? J(*s.playerHealth) : J(nullptr);
+                        stat["healing"] = false;
                         stat["timing"] = s.timing;
                         stat["match"] = data["history"].size() + int(flow.inMatch);
                         if (was && !flow.inMatch && !flow.lastResult.empty() && !data["history"].empty()) {
@@ -465,7 +475,7 @@ struct Session {
                             }
                         }
                         if (flow.state != "match" || !s.get("player")) {
-                            brain = {};
+                            brain.suspend(f.received, flow.inMatch && flow.state == "unknown");
                             stat["decision"] = d.json();
                             if (s.state != "unknown")
                                 missing = now();
@@ -474,10 +484,23 @@ struct Session {
                             return d;
                         }
                         missing = now();
-                        auto choice =
-                            brain.decide(s, f.received, script, name, catalog.at(name), cfg["native"], shift);
+                        auto choice = brain.decide(s, f.received, script, name, catalog.at(name), native, shift,
+                                                   now() - f.received);
                         stat["warning"] = "";
                         stat["camera_shift"] = xy(shift);
+                        stat["projectile_observations"] = s.projectiles.size();
+                        stat["carrying_ball"] = s.carryingBall;
+                        stat["healing"] = choice.healing;
+                        if (choice.healing)
+                            stat["healing_frames"] = stat.value("healing_frames", 0) + 1;
+                        if (choice.waitedForAmmo)
+                            stat["reload_blocked_frames"] = stat.value("reload_blocked_frames", 0) + 1;
+                        if (choice.reason == "dodging incoming fire")
+                            stat["dodge_frames"] = stat.value("dodge_frames", 0) + 1;
+                        if (choice.reason == "clearing the ball away from goal") {
+                            stat["ball_clearances"] = stat.value("ball_clearances", 0) + 1;
+                            stat["last_clearance_aim"] = xy(choice.aim);
+                        }
                         stat["decision"] = choice.json();
                         return choice;
                     },
@@ -531,6 +554,8 @@ void validate(J &cfg) {
         check(n.at(k).is_number() && n.at(k) >= 0 && n.at(k) <= 10000, "Invalid " + k);
     check(n["max_age_ms"] >= 25 && n["max_age_ms"] <= 500 && n["left"] < 4096 && n["top"] < 2048,
           "Invalid age or margins");
+    const auto cpuAge = n.value("cpu_max_age_ms", J(320));
+    check(cpuAge.is_number_integer() && cpuAge >= 25 && cpuAge <= 500, "Invalid CPU frame age");
     auto style = cfg.at("bot").at("current_playstyle").get<string>();
     check(leaf(style), "Unsafe name");
     parseStyle(style, read(fs::path("playstyles") / path8(style)));
