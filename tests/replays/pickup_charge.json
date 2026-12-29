@@ -1,0 +1,10 @@
+{
+  "brawler":"angelo", "style":"default_up.pyla",
+  "frames":[
+    {"t":1.00,"state":"match","walls":[],"units":[["player",960,540],["enemy",960,830]]},
+    {"t":1.05,"state":"match","walls":[],"units":[["player",960,540],["enemy",960,830]]},
+    {"t":1.11,"state":"match","walls":[],"units":[["player",960,540],["enemy",960,830],["ball",960,510]]},
+    {"t":1.18,"state":"match","walls":[],"units":[["player",960,540],["enemy",960,830],["ball",960,510]]},
+    {"t":1.25,"state":"unknown"}
+  ]
+}

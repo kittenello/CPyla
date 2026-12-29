@@ -1,0 +1,11 @@
+{
+  "brawler": "colt", "style": "default_up.pyla",
+  "frames": [
+    {"t":0.00,"state":"match","units":[["player",960,540]]},
+    {"t":0.05,"state":"match","units":[["player",960,540]]},
+    {"t":0.10,"state":"match","units":[]},
+    {"t":0.15,"state":"match","units":[["player",960,540]]},
+    {"t":0.20,"state":"match","units":[["player",960,540]]},
+    {"t":0.25,"state":"unknown"}
+  ]
+}
