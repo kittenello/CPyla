@@ -595,6 +595,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         suspend(t, true);
         return d;
     }
+    if (lastActive < 0 || t - lastActive > .65) {
+        firstActive = t;
+        nextMovementRetry = t + .10;
+    }
     lastActive = t;
     tracks.update(s, t, opts.value("tracking", true), camera);
     auto me = p->p;
@@ -605,10 +609,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         auto it = info.find(key);
         const double value = it != info.end() && it->is_number() ? it->get<double>() : -1;
         return value >= 0 && value <= 10000 ? value : -1.;
-    if (lastActive < 0 || t - lastActive > .65) {
-        firstActive = t;
-        nextMovementRetry = t + .10;
-    }
     };
     const double safe = parameter("safe_range"), range = parameter("attack_range"),
                  sr = parameter("super_range"), charge = parameter("hold_attack");
@@ -619,7 +619,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool longRange = terrainAware && range >= 520 && safe > 0 && !lob;
     const Object *ball = nullptr;
     for (const auto &unit : s.units)
-        if (unit.kind == "ball" && unit.confidence >= .65 && (!ball || unit.confidence > ball->confidence))
+        if (!s.gemGame && unit.kind == "ball" && unit.confidence >= .65 && (!ball || unit.confidence > ball->confidence))
             ball = &unit;
     const double ballDistance = ball ? len(ball->p - me) : INFINITY;
     if (s.ownGoal) {
@@ -659,6 +659,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         retreatDirection = {};
     if (carrying) {
         d = playBall(s, *p, t);
+        scoringGoal = s.carryingBall ? s.enemyGoal : std::nullopt;
+        scoringGoalSeen = t;
         d.cancelKick = unsafeKick;
         const bool protectingGoal = ballGoal && (s.ownGoal || s.ballGame) && len(*ballGoal - me) < 510;
         const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
@@ -728,25 +730,42 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
         const auto offset = unit.p - me;
         const auto distance = len(offset);
-        if (distance < 1 || distance > range || !currentLineClear)
+        if (distance < 1 || !currentLineClear)
             return {};
+        const auto direct = distance <= range ? std::optional<V>(offset) : std::nullopt;
         if (!opts.value("predictive_aim", false) || lob || range <= 256 || distance <= 40 || charge > 0)
-            return offset;
+            return direct;
         const double speed =
             opts.value("speeds", J::object()).value(name, opts.value("pixels_per_second", 1500.));
         const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
         const bool cameraCompensated = opts.value("camera_compensation", false);
         const V atFiring = cameraCompensated ? offset - p->velocity * latency : offset;
         const V velocity = cameraCompensated ? unit.velocity : unit.velocity - p->velocity;
+        if (distance > range && (distance > range + 95 || offset.dot(velocity) >= 0))
+            return {};
         auto aim = intercept(atFiring, velocity, speed, latency, range);
         if (!aim || s.blocked(me, me + *aim, true))
             return {};
         return aim;
     };
-    const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr;
+    const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr, *crate = nullptr;
+    bool hostileNearby = false;
     const bool objectives = opts.value("objectives", false) && script.commands.empty() && !s.terrain.empty();
     const Object *ballAlly = nullptr, *ballEnemy = nullptr;
     double allyToBall = INFINITY, enemyToBall = INFINITY;
+    const bool knockout = s.mode == "knockout";
+    const bool adaptiveCombat = script.commands.empty() && terrainAware && (rush || survive || team);
+    int nearbyFoes = 0, nearbyAllies = 0;
+    if (adaptiveCombat) {
+        for (const auto &unit : s.units) {
+            if (unit.confidence < .65 || len(unit.p - me) > 475)
+                continue;
+            if (unit.kind == "enemy" && !s.blocked(me, unit.p, true))
+                ++nearbyFoes;
+            else if (unit.kind == "teammate" && unit.health.value_or(1) >= .35)
+                ++nearbyAllies;
+        }
+    }
     std::optional<V> shot;
     double score = INFINITY;
     bool targetLineClear = false;
@@ -755,12 +774,15 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             ally = &u;
         if (u.kind == "power_cube" && (!cube || len(u.p - me) < len(cube->p - me)))
             cube = &u;
+        if (u.kind == "box" && u.confidence >= .70 && (!crate || len(u.p - me) < len(crate->p - me)))
+            crate = &u;
         if (ball && u.kind == "teammate" && len(u.p - ball->p) < allyToBall) {
             ballAlly = &u;
             allyToBall = len(u.p - ball->p);
         }
         if (u.kind != "enemy" && u.kind != "enemy_spawnable")
             continue;
+        hostileNearby |= len(u.p - me) <= 560;
         const double toBall = ball && u.kind == "enemy" ? len(u.p - ball->p) : INFINITY;
         if (toBall < enemyToBall) {
             ballEnemy = &u;
@@ -773,6 +795,20 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             cost -= 100 * (1 - toBall / 85);
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
+        if (adaptiveCombat && aim && u.kind == "enemy") {
+            if (s.gemGame && u.gemCarrier)
+                cost -= 75;
+            if (u.health && *u.health <= .38)
+                cost -= 100 * (1 - *u.health / .45);
+            for (const auto &friendUnit : s.units) {
+                if (friendUnit.kind == "teammate" && friendUnit.confidence >= .65 &&
+                    len(friendUnit.p - u.p) < 225 && len(friendUnit.p - me) < 475 &&
+                    !s.blocked(u.p, friendUnit.p, true)) {
+                    cost -= friendUnit.health.value_or(.65) < .42 ? 65 : 42;
+                    break;
+                }
+            }
+        }
         if (opts.value("target_lock", true))
             cost += 35 * (1 - u.confidence) - (u.id == target ? 36 : 0);
         if (cost < score) {
@@ -844,7 +880,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             (superAt >= 0 && t - superAt < opts.value("super_interval", 0.)))
             return false;
         if (mobile)
-            return melee && terrainAware && clearApproach(s, me, *enemy, range, sr);
+            return melee && terrainAware && nearbyFoes <= nearbyAllies + 1 &&
+                   clearApproach(s, me, *enemy, range, sr);
         if (!ignoresWalls && s.blocked(me, enemy->p, true))
             return false;
         return type == "spawnable" || type == "other" ||
@@ -878,7 +915,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 useSuper();
             }
             if (shot) {
-                if (!d.protectAttack && real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
+                const bool pressure = nearbyFoes > nearbyAllies + 1 ||
+                                      (s.playerHealth && *s.playerHealth < .62) ||
+                                      (enemy->health && *enemy->health <= .30);
+                const bool goodGadgetWindow = !adaptiveCombat || pressure || distance <= .58 * range;
+                if (!d.protectAttack && real && s.gadget && !s.ammoEmpty && hold < 0 && goodGadgetWindow &&
+                    (!(adaptiveCombat || rush) || t - gadgetAt > 3)) {
                     emit("gadget");
                     gadgetAt = t;
                 }
@@ -986,6 +1028,18 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
             d.reason = "collecting a nearby power cube";
+        } else if (objectives && crate && !s.ballGame && !hostileNearby && !shot &&
+                   len(crate->p - me) < 510 && !s.nearTile(crate->p, Tile::gas, 50)) {
+            const auto offset = crate->p - me;
+            if (len(offset) <= range && (lob || !s.blocked(me, crate->p, true))) {
+                shot = offset;
+                d.move = {};
+                attack();
+                d.reason = "opening an isolated power cube box";
+            } else if (!s.blocked(me, crate->p)) {
+                d.move = offset;
+                d.reason = "approaching an isolated power cube box";
+            }
         }
         if (objectives && ball) {
             const bool allyHasBall = ballAlly && allyToBall < 60 && allyToBall + 18 < ballDistance &&
@@ -1013,10 +1067,42 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "moving to the loose ball";
             }
         }
-        if (terrainAware && (rush || survive || team)) {
-            if (const auto cover = findCover(s, me, d.move, range); len(cover) > 1) {
+        if (adaptiveCombat && nearbyFoes > nearbyAllies + 1) {
+            auto cover = findCover(s, me, d.move, std::max(range, 450.));
+            if (len(cover) < 1 && enemy && d.move.dot(enemy->p - me) > 0) {
+                const V away = norm(me - enemy->p);
+                if (clearEscape(s, me, away))
+                    cover = away;
+            }
+            if (len(cover) > 1) {
                 d.move = cover;
                 d.reason = "taking cover from multiple enemies";
+            }
+        }
+        if (objectives && knockout && ally && enemy && nearbyAllies == 0 &&
+            len(ally->p - me) < 730 && d.move.dot(enemy->p - me) > 0) {
+            const auto regroup = ally->p - me;
+            if (regroup.dot(enemy->p - me) <= 0) {
+                d.move = regroup;
+                d.reason = "regrouping in knockout";
+            }
+        }
+        if (objectives && s.gemGame && s.gemLead) {
+            auto carrier = std::ranges::find_if(s.units, [](const auto &u) {
+                return (u.kind == "player" || u.kind == "teammate") && u.gemCarrier;
+            });
+            if (carrier != s.units.end() && carrier->kind == "player") {
+                const V home(0, 130);
+                if (const auto step = route(s, me, home); step.y > 25) {
+                    d.move = step;
+                    d.reason = "falling back with the gem lead";
+                }
+            } else if (carrier != s.units.end() && len(carrier->p - me) < 510 && nearbyFoes <= nearbyAllies + 1) {
+                const V escort = carrier->p + V(me.x < carrier->p.x ? -138 : 138, -80) - me;
+                if (len(escort) > 50) {
+                    d.move = escort;
+                    d.reason = "covering the gem carrier";
+                }
             }
         }
         if (len(s.gas) > 0 && (team || survive || rush) && norm(d.move, 1).dot(norm(s.gas, 1)) < -.1 &&
@@ -1031,7 +1117,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             watchOrigin = me;
             travel = {};
         }
-        if (t >= escapeUntil && t - watchSince >= opts.value("stuck_delay", 2.4)) {
+        const auto forward = norm(d.move, 92);
+        const double configuredDelay = opts.value("stuck_delay", 2.4);
+        const double stuckDelay = s.blocked(me, me + forward) ? std::min(configuredDelay, .85) : configuredDelay;
+        if (t >= escapeUntil && t - watchSince >= stuckDelay) {
             auto side = norm(V(-d.move.y, d.move.x), 88);
             escape = {};
             for (V attempt : {side, -side, -norm(d.move, 80)})

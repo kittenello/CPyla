@@ -75,6 +75,7 @@ Scene observations(const J &f) {
     Scene s;
     check(!f.contains("state") || f.at("state").is_string(), "state must be a string");
     s.state = f.value("state", "unknown");
+    s.mode = f.value("mode", "");
     static const std::set<string> states{"unknown",
                                          "match",
                                          "lobby_menu",
@@ -121,7 +122,7 @@ Scene observations(const J &f) {
                                         "enemy_spawnable", "ignored_spawnable", "ball",  "box",
                                         "power_cube",      "teammate_indicator"};
     for (auto &u : arrayField(f, "units", 128)) {
-        check(u.is_array() && (u.size() == 3 || u.size() == 4), "units must contain [kind,x,y,confidence?]");
+        check(u.is_array() && u.size() >= 3 && u.size() <= 5, "units must contain [kind,x,y,confidence?,health?]");
         check(u.at(0).is_string(), "unit kind must be a string");
         string kind = u.at(0);
         check(kinds.contains(kind), "unknown unit '" + kind + "'");
@@ -130,7 +131,9 @@ Scene observations(const J &f) {
         s.units.push_back({kind,
                            point(J::array({u[1], u[2]}), "units"),
                            {},
-                           u.size() == 4 ? number(u[3], 0, 1, "confidence") : 1});
+                           u.size() >= 4 ? number(u[3], 0, 1, "confidence") : 1});
+        if (u.size() == 5 && !u[4].is_null())
+            s.units.back().health = number(u[4], 0, 1, "unit health");
     }
     if (f.contains("ball")) {
         check(!s.get("ball"), "use either ball or units for the ball");
@@ -138,10 +141,12 @@ Scene observations(const J &f) {
     }
     if (f.contains("own_goal"))
         s.ownGoal = point(f.at("own_goal"), "own_goal");
+    if (f.contains("enemy_goal"))
+        s.enemyGoal = point(f.at("enemy_goal"), "enemy_goal");
     s.carryingBall = flag(f, "carrying_ball");
-    s.ballGame = flag(f, "ball_game", s.carryingBall || s.get("ball") || bool(s.ownGoal));
-    check(s.ballGame || (!s.carryingBall && !s.get("ball") && !s.ownGoal),
-          "ball, own_goal and carrying_ball require ball_game");
+    s.ballGame = flag(f, "ball_game", s.carryingBall || s.get("ball") || s.ownGoal || s.enemyGoal);
+    check(s.ballGame || (!s.carryingBall && !s.get("ball") && !s.ownGoal && !s.enemyGoal),
+          "ball, goal and carrying_ball data require ball_game");
     if (f.contains("gas"))
         s.gas = point(f.at("gas"), "gas", true);
     for (auto &shot : arrayField(f, "projectiles", 64)) {
@@ -211,7 +216,7 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "generation",
                    "delay_ms",
                    "send_delay_ms",
-                   "state",
+                   "state", "mode",
                    "battle_hud",
                    "player_health",
                    "ammo_empty",
@@ -222,7 +227,7 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "ball",
                    "ball_game",
                    "carrying_ball",
-                   "own_goal",
+                   "own_goal", "enemy_goal",
                    "projectiles",
                    "gas",
                    "tiles",
@@ -284,6 +289,9 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
     for (auto &u : s.units) {
         J unit = {{"kind", u.kind}, {"point", xy(u.p)},           {"confidence", u.confidence},
                   {"track", u.id},  {"velocity", xy(u.velocity)}, {"near_bush", s.nearTile(u.p, Tile::bush)}};
+        unit["health"] = u.health ? J(*u.health) : J(nullptr);
+        if (s.gemGame)
+            unit["gem_carrier"] = u.gemCarrier;
         if (player && u.kind.starts_with("enemy")) {
             unit["distance_px"] = len(u.p - player->p);
             unit["shot_clear"] = !s.blocked(player->p, u.p, true);
@@ -301,6 +309,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                   : shot.side == ProjectileSide::enemy ? "enemy"
                                                                        : "unknown"}});
     detail["perception"] = {{"screen", s.state},
+                            {"mode", s.mode},
                             {"controls_observed", s.battleHud},
                             {"hud_confirmed", s.state == "match" && s.battleHud},
                             {"units", std::move(units)},
@@ -309,6 +318,9 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"carrying_ball", s.carryingBall},
                             {"ammo_empty", s.ammoEmpty},
                             {"player_health", s.playerHealth ? J(*s.playerHealth) : J(nullptr)},
+                            {"gem_game", s.gemGame},
+                            {"gem_lead", s.gemLead},
+                            {"enemy_goal", s.enemyGoal ? xy(*s.enemyGoal) : J(nullptr)},
                             {"waited_for_ammo", d.waitedForAmmo},
                             {"own_goal", s.ownGoal ? xy(*s.ownGoal) : J(nullptr)},
                             {"terrain_size", {s.terrain.cols, s.terrain.rows}},
@@ -464,6 +476,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 }
                 if (flow.state == "match" && s.get("player")) {
                     d = brain.decide(s, received, script, name, info, opts, sample.shift, sample.delay);
+                    brain.recoverMovement(s, d, received);
                     stats.add(d, s, sample, dt);
                 } else {
                     flow.interrupt(brain, s, received, d);
@@ -476,11 +489,11 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             auto detail = d.json();
             detail["t"] = t;
             detail["state"] = flow.state;
-                    brain.recoverMovement(s, d, received);
             detail["hits"] = s.units.size();
             detail["holding"] = brain.hold >= 0;
             detail["attack_guard"] = d.protectAttack;
             detail["cancel_kick"] = d.cancelKick;
+            detail["regrab_movement"] = d.regrabMovement;
             detail["healing"] = d.healing;
             detail["generation"] = generation;
             detail["age_ms"] = age * 1000;
@@ -493,7 +506,6 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             }
             result.push_back(std::move(detail));
         } catch (const std::exception &e) {
-            detail["regrab_movement"] = d.regrabMovement;
             throw runtime_error("frames[" + std::to_string(index) + "]: " + e.what());
         }
     advance(time + .1);

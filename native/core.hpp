@@ -32,6 +32,8 @@ struct Object {
     int id = 0;
     V velocity{};
     double seen = 0;
+    std::optional<double> health;
+    bool gemCarrier = false;
 };
 enum class Tile : uint8_t {
     ground = 0,
@@ -62,14 +64,16 @@ struct Scene {
     cv::Mat preview;
     bool gadget = false, super = false, hyper = false;
     bool battleHud = true;
-    bool ammoEmpty = false;
-    std::optional<double> playerHealth;
     bool centeredMovement = false;
     bool movementHud = false;
+    bool ammoEmpty = false;
+    std::optional<double> playerHealth;
     bool ballGame = false, carryingBall = false;
+    bool gemGame = false, gemLead = false;
     V gas{};
     string state = "unknown";
-    std::optional<V> menuPoint, ownGoal;
+    string mode;
+    std::optional<V> menuPoint, ownGoal, enemyGoal;
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
     bool headsToGoal(V from, V step) const;
@@ -117,11 +121,11 @@ struct Decision {
     bool healing = false;
     bool protectAttack = false;
     bool cancelKick = false;
+    bool regrabMovement = false;
     double chargeLimit = 0;
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
     J json() const {
-    bool regrabMovement = false;
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"super_aim", xy(superAim)},
@@ -150,31 +154,33 @@ struct Brain {
     double ballHeldUntil = -1, kickAt = -1, superAt = -1;
     double goalSeen = -1, ballModeUntil = -1, pickupUntil = -1;
     std::optional<V> ballGoal;
+    std::optional<V> scoringGoal;
+    double scoringGoalSeen = -1;
     V kickAim{};
     double hold = -1, attackAt = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
     V exploration{};
     double exploreUntil = 0, lastActive = -1;
+    double firstActive = -1, nextMovementRetry = -1;
     V heading{};
     double headingAt = -1;
     CombatMotion combatMotion = CombatMotion::strafe;
     int strafeSide = 1;
     int target = 0;
     std::mt19937 rng{41};
-    double firstActive = -1, nextMovementRetry = -1;
     void syncCharge(double interrupted) {
         if (hold >= 0 && hold == interrupted)
             hold = -1;
     }
     void suspend(double t, bool inMatch);
+    void recoverMovement(const Scene &, Decision &, double t);
     V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
     Decision playBall(const Scene &, const Object &player, double t);
     bool crossesOwnGoal(V from, V direction) const;
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
                     V camera = {}, double frameAge = 0);
 };
-    void recoverMovement(const Scene &, Decision &, double t);
 struct Frame {
     uint64_t id = 0, generation = 0;
     double received = 0, decoded = 0;

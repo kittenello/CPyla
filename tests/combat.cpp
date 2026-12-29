@@ -126,4 +126,32 @@ void combatContracts() {
     check(has(expired.decide(c, 7, smart, "angelo", catalog.at("angelo"), cfg), "cancel_attack") &&
               expired.hold < 0,
           "do not release untargeted expired charge");
+    auto pair = duel(315);
+    pair.units.push_back({"enemy", me + V(0, 360)});
+    pair.units.back().health = .13;
+    auto finish = Brain{}.decide(pair, 1, smart, "colt", catalog.at("colt"), cfg);
+    check(finish.aim.y > 85, "Prioritize a reachable weakened opponent");
+    cv::rectangle(pair.terrain, {308, 225}, {333, 245}, int(Tile::wall), cv::FILLED);
+    finish = Brain{}.decide(pair, 1, smart, "colt", catalog.at("colt"), cfg);
+    check(finish.aim.x > 85, "A weakened opponent behind cover is not a clean shot");
+    auto outnumbered = duel(280);
+    outnumbered.units.push_back({"enemy", me + V(240, -100)});
+    const auto retreat = Brain{}.decide(outnumbered, 1, smart, "elprimo", catalog.at("elprimo"), cfg);
+    check(retreat.move.x < -35 && retreat.reason == "taking cover from multiple enemies",
+          "A short-range fighter avoids pushing into two visible foes alone");
+    outnumbered.units.push_back({"teammate", me + V(145, 30)});
+    const auto backed = Brain{}.decide(outnumbered, 1, smart, "elprimo", catalog.at("elprimo"), cfg);
+    check(backed.move.x > 30, "Nearby healthy support lets a short-range fighter approach");
+    auto knockout = duel(420);
+    knockout.mode = "knockout";
+    knockout.units.push_back({"teammate", me + V(-570, 0)});
+    const auto regroup = Brain{}.decide(knockout, 1, smart, "elprimo", catalog.at("elprimo"), cfg);
+    check(regroup.reason == "regrouping in knockout" && regroup.move.x < 0,
+          "Pull back toward the team instead of making an isolated approach in knockout");
+    auto gems = duel(230);
+    gems.gemGame = gems.gemLead = true;
+    gems.units.front().gemCarrier = true;
+    const auto escapeWithGems = Brain{}.decide(gems, 1, smart, "colt", catalog.at("colt"), cfg);
+    check(escapeWithGems.reason == "falling back with the gem lead" && escapeWithGems.move.y > 60,
+          "Protect a winning gem count");
 }

@@ -57,7 +57,9 @@ struct Net {
         static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "CPyla");
         auto create = [&](string p) {
             Ort::SessionOptions opt;
-            opt.SetIntraOpNumThreads(p == "cpu" ? 4 : 1);
+            const auto cores = std::thread::hardware_concurrency();
+            const int cpuThreads = cores > 0 ? std::clamp(int(cores) / 3, 1, 4) : 2;
+            opt.SetIntraOpNumThreads(p == "cpu" ? cpuThreads : 1);
             opt.SetInterOpNumThreads(1);
             opt.AddConfigEntry("session.intra_op.allow_spinning", "0");
             opt.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
@@ -314,8 +316,6 @@ bool superControl(const cv::Mat &rgb, V center) {
     }
     return (blueRim >= 16 && blueSkull >= 18) || (goldRim >= 17 && whiteSkull >= 12);
 }
-bool showdownResult(const cv::Mat &rgb) {
-    cv::Mat scaled, title, button, mask, redWrap;
 bool centeredMovementKnob(const cv::Mat &rgb, V center) {
     int ink = 0;
     for (int y : {-13, 0, 13})
@@ -326,6 +326,8 @@ bool centeredMovementKnob(const cv::Mat &rgb, V center) {
         }
     return ink >= 8;
 }
+bool showdownResult(const cv::Mat &rgb) {
+    cv::Mat scaled, title, button, mask, redWrap;
     cv::resize(rgb, scaled, {960, 540}, 0, 0, cv::INTER_AREA);
     cv::cvtColor(scaled(cv::Rect(5, 6, 235, 66)), title, cv::COLOR_RGB2HSV);
     const auto banner = title(cv::Rect(0, 0, 220, 8));
@@ -422,7 +424,10 @@ void readBallHud(const cv::Mat &rgb, Scene &scene) {
     scene.carryingBall = false;
     scene.ownGoal.reset();
     auto &scaled = scene.preview;
-    cv::resize(rgb, scaled, {320, 180}, 0, 0, cv::INTER_AREA);
+    if (scaled.empty())
+        cv::resize(rgb, scaled, {320, 180}, 0, 0, cv::INTER_AREA);
+    if (scene.gemGame || (!scene.mode.empty() && scene.mode != "brawlball"))
+        return;
     const auto flag = [&](cv::Rect area, bool blue) {
         int solid = 0;
         for (int y = area.y; y < area.br().y; ++y) {
@@ -452,6 +457,29 @@ void readBallHud(const cv::Mat &rgb, Scene &scene) {
     const double left = bright(0, 5), right = bright(315, 5);
     scene.carryingBall = std::min(left, right) > .40 && left - bright(14, 10) > .15 &&
                          right - bright(296, 10) > .15;
+    if (scene.carryingBall) {
+        const cv::Rect upper(60, 16, 200, 101);
+        cv::Mat color, red, redHigh, beam, ids, props, centers;
+        cv::cvtColor(scaled(upper), color, cv::COLOR_RGB2HSV);
+        cv::inRange(color, cv::Scalar(0, 130, 105), cv::Scalar(16, 255, 255), red);
+        cv::inRange(color, cv::Scalar(171, 130, 105), cv::Scalar(179, 255, 255), redHigh);
+        cv::bitwise_or(red, redHigh, red);
+        cv::morphologyEx(red, beam, cv::MORPH_OPEN, cv::Mat1b::ones(1, 74));
+        cv::connectedComponentsWithStats(beam, ids, props, centers);
+        for (int i = 1; i < props.rows; ++i) {
+            const auto *p = props.ptr<int>(i);
+            const int x = p[cv::CC_STAT_LEFT], y = p[cv::CC_STAT_TOP], w = p[cv::CC_STAT_WIDTH],
+                      h = p[cv::CC_STAT_HEIGHT];
+            if (w > 136 || h < 2 || h > 10 || std::abs(x + w / 2 + upper.x - 160) > 27 ||
+                x < 5 || x + w + 5 >= red.cols || y + h + 18 >= red.rows)
+                continue;
+            const cv::Rect leftPost(x - 5, y + h, 14, 17), rightPost(x + w - 9, y + h, 14, 17);
+            if (cv::countNonZero(red(leftPost)) >= 29 && cv::countNonZero(red(rightPost)) >= 29) {
+                scene.enemyGoal = V((upper.x + x + w * .5) * 6, (upper.y + y + h + 10) * 6);
+                break;
+            }
+        }
+    }
     const cv::Rect arena(32, 52, 256, 118);
     cv::Mat hsv, bars, labels, stats, centers;
     cv::cvtColor(scaled(arena), hsv, cv::COLOR_RGB2HSV);
@@ -557,7 +585,7 @@ BarPixel barPixel(cv::Vec3b color) {
     return BarPixel::other;
 }
 
-bool playerLabel(const cv::Mat &hud, int x, int end, int y) {
+bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view side) {
     const int mid = (x + end) / 2;
     int digits = 0, lines = 0;
     for (int j = y - 21; j < y; ++j) {
@@ -576,33 +604,55 @@ bool playerLabel(const cv::Mat &hud, int x, int end, int y) {
         digits += white;
         lines += gaps >= 2;
     }
-    if (digits < 38 || lines < 3)
+    if (digits < 29 || lines < 3)
         return false;
-    int green = 0, cyan = 0;
+    int green = 0, cyan = 0, red = 0;
     for (int j = y - 47; j < y - 20; ++j) {
         const auto *pixels = hud.ptr<cv::Vec3b>(j);
         for (int i = x; i < end; ++i) {
             const auto c = pixels[i];
             green += c[0] <= 109 && c[1] >= 155 && c[2] <= 123 && c[1] > c[2] + 65;
             cyan += c[2] >= 150 && c[1] >= 135 && c[2] > c[0] + 75 && c[2] + 15 > c[1];
+            red += c[0] >= 145 && c[0] >= c[1] + 38 && c[0] >= c[2] + 30 &&
+                   c[1] >= 63 && c[2] >= 56 && std::abs(int(c[1]) - int(c[2])) < 38;
         }
     }
+    if (side == "teammate")
+        return cyan >= 55 && cyan > green && cyan > red;
+    if (side == "enemy")
+        return red >= 39 && red > green && red > cyan;
     return green >= 70 && green > cyan;
 }
 
-std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
-    // The label, digits and bar occupy different bands in the normalized 1600x900 crop.
+std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_view side) {
+    const auto classify = [side](cv::Vec3b color) {
+        const auto c = barPixel(color);
+        if (side == "teammate") {
+            if (color[2] >= 157 && color[1] >= 102 && color[2] >= color[0] + 75 &&
+                color[1] >= color[0] + 64)
+                return BarPixel::health;
+            if (c == BarPixel::health)
+                return BarPixel::other;
+        } else if (side == "enemy") {
+            if (color[0] >= 160 && color[1] >= 15 && color[1] <= 130 && color[2] >= 25 &&
+                color[0] >= color[1] + 72 && color[0] >= color[2] + 57)
+                return BarPixel::health;
+            if (c == BarPixel::health)
+                return BarPixel::other;
+        }
+        return c;
+    };
     vector<double> samples;
     int last = -2;
     for (int y = 47; y + 3 < hud.rows; ++y) {
         const auto *row = hud.ptr<cv::Vec3b>(y);
         for (int x = 0; x + 76 < hud.cols; ++x) {
-            if (barPixel(row[x]) != BarPixel::health)
+            if (classify(row[x]) != BarPixel::health)
                 continue;
             const int start = x;
             int edge = x, end = x, bright = 0, dark = 0, trail = 0, shield = 0, firstEmpty = -1;
             for (; x < hud.cols && x - start < 116 && x - end <= 22; ++x) {
-                auto c = barPixel(row[x]);
+                auto c = classify(row[x]);
                 if (c == BarPixel::other)
                     continue;
                 if (c == BarPixel::health) {
@@ -624,7 +674,7 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
             if (width < 77 || width > 114 || std::abs((start + end) / 2 - cx) > 20 || bright < 4 ||
                 bright + dark < .43 * width || bright + dark + trail + shield < .68 * width ||
                 (firstEmpty >= 0 && firstEmpty - edge > 10 && trail + shield < firstEmpty - edge - 4) ||
-                !playerLabel(hud, start, end, y))
+                !healthLabel(hud, start, end, y, side))
                 continue;
             double fill = double(edge - start) / width;
             if (last + 1 != y || (!samples.empty() && std::abs(fill - samples.back()) > .09)) {
@@ -642,33 +692,151 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
     if (samples.size() < 3)
         return {};
     std::ranges::sort(samples);
-    const auto median=samples[samples.size()/2];
-    if(std::ranges::count_if(samples,[&](double v){return std::abs(v-median)<.07;})<3)return {};
+    const auto median = samples[samples.size() / 2];
+    if (std::ranges::count_if(samples, [&](double v) { return std::abs(v - median) < .07; }) < 3)
+        return {};
     return median;
 }
-} // namespace
-void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
-    scene.ammoEmpty = false;
-    scene.playerHealth.reset();
+std::optional<double> fullHealthBar(const cv::Mat &hud, int cx) {
+    const auto green = [](cv::Vec3b c) {
+        return c[1] >= 205 && c[1] >= c[0] + 85 && c[1] >= c[2] + 100 && c[2] <= 110;
+    };
+    const auto edge = [](cv::Vec3b c) {
+        return c[0] >= 31 && c[0] <= 90 && c[1] <= 83 && c[2] >= 79 && c[2] >= c[1] + 27;
+    };
+    for (int y = 47; y + 6 < hud.rows; ++y) {
+        for (int x = std::max(5, cx - 62); x <= cx - 26 && x + 89 < hud.cols; ++x) {
+            if (!green(hud.at<cv::Vec3b>(y, x + 5)) || !green(hud.at<cv::Vec3b>(y, x + 40)) ||
+                !green(hud.at<cv::Vec3b>(y, x + 75)))
+                continue;
+            int strongRows = 0, border = 0;
+            for (int dy = 0; dy < 4; ++dy) {
+                int hits = 0;
+                for (int dx = 0; dx < 81; ++dx)
+                    hits += green(hud.at<cv::Vec3b>(y + dy, x + dx));
+                strongRows += hits >= 75;
+            }
+            if (strongRows < 3)
+                continue;
+            for (int dx = 0; dx < 81; ++dx)
+                border += edge(hud.at<cv::Vec3b>(y + 4, x + dx)) ||
+                          edge(hud.at<cv::Vec3b>(y + 5, x + dx)) ||
+                          edge(hud.at<cv::Vec3b>(y + 6, x + dx));
+            if (border >= 69 && healthLabel(hud, x - 5, x + 86, y, "player"))
+                return .9;
+        }
+    }
+    return {};
+}
+
+cv::Mat healthCrop(const cv::Mat &rgb, V player, int &center) {
     const double sx = rgb.cols / 1600., sy = rgb.rows / 900.;
     const int cx = cvRound(player.x / 1.2), cy = cvRound(player.y / 1.2);
     const cv::Rect area = cv::Rect(cx - 86, cy - 215, 173, 180) & cv::Rect(0, 0, 1600, 900);
     if (area.width < 84 || area.height < 50)
-        return;
+        return {};
     const cv::Rect src(cv::Point(cvRound(area.x * sx), cvRound(area.y * sy)),
                        cv::Point(cvRound(area.br().x * sx), cvRound(area.br().y * sy)));
     if (src.empty())
-        return;
+        return {};
     cv::Mat hud;
     cv::resize(rgb(src), hud, area.size());
-    scene.ammoEmpty = emptyAmmoBar(hud, cx - area.x);
-    scene.playerHealth = healthFraction(hud, cx - area.x);
+    center = cx - area.x;
+    return hud;
+}
+} // namespace
+void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
+    int center = 0;
+    const auto hud = healthCrop(rgb, player, center);
+    scene.ammoEmpty = !hud.empty() && emptyAmmoBar(hud, center);
+    scene.playerHealth = hud.empty() ? std::nullopt : healthFraction(hud, center, "player");
+    if (!hud.empty() && !scene.playerHealth)
+        scene.playerHealth = fullHealthBar(hud, center);
+}
+
+void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
+    for (auto &unit : scene.units) {
+        if ((unit.kind != "enemy" && unit.kind != "teammate") || unit.confidence < .65 ||
+            len(unit.p - player) > 770)
+            continue;
+        const bool overlapping = std::ranges::any_of(scene.units, [&](const Object &other) {
+            return &unit != &other && (other.kind == "enemy" || other.kind == "teammate" || other.kind == "player") &&
+                   std::abs(unit.p.x - other.p.x) < 85 && std::abs(unit.p.y - other.p.y) < 90;
+        });
+        if (overlapping)
+            continue;
+        int center = 0;
+        const auto hud = healthCrop(rgb, unit.p, center);
+        if (!hud.empty())
+            unit.health = healthFraction(hud, center, unit.kind);
+    }
+}
+
+void readGemHud(const cv::Mat &rgb, Scene &scene, V player) {
+    cv::resize(rgb, scene.preview, {320, 180}, 0, 0, cv::INTER_AREA);
+    const auto purple = [](cv::Vec3b c) {
+        return c[2] >= 146 && c[0] >= 93 && c[0] >= c[1] + 30 && c[2] >= c[1] + 64;
+    };
+    const auto mark = [&](const cv::Rect &area) {
+        int votes = 0;
+        for (int y = area.y; y < area.br().y; ++y)
+            for (int x = area.x; x < area.br().x; ++x)
+                votes += purple(scene.preview.at<cv::Vec3b>(y, x));
+        return votes >= .30 * area.area();
+    };
+    scene.gemGame = scene.mode == "gem_grab" || (mark({6, 4, 12, 12}) && mark({300, 5, 12, 12}));
+    if (!scene.gemGame)
+        return;
+    int blue = 0, red = 0;
+    for (int x = 20; x < 77; ++x) {
+        const auto a = scene.preview.at<cv::Vec3b>(10, x);
+        const auto b = scene.preview.at<cv::Vec3b>(10, 318 - x);
+        blue += a[2] > 170 && a[1] > 112 && a[0] < 95;
+        red += b[0] > 185 && b[1] < 155 && b[0] >= b[2] + 65;
+    }
+    scene.gemLead = blue >= 52 && blue >= red + 6;
+    for (auto &u : scene.units) {
+        if ((u.kind != "player" && u.kind != "teammate" && u.kind != "enemy") || len(u.p - player) > 720)
+            continue;
+        const V p(u.p.x * rgb.cols / 1920., u.p.y * rgb.rows / 1080.);
+        const double scale = rgb.rows / 900.;
+        const cv::Rect crop(cvRound(p.x - 26 * scale), cvRound(p.y - 190 * scale),
+                            std::max(1, cvRound(52 * scale)), std::max(1, cvRound(92 * scale)));
+        if ((crop & cv::Rect(0, 0, rgb.cols, rgb.rows)) != crop)
+            continue;
+        cv::Mat hsv, mask, labels, stats, centers;
+        cv::cvtColor(rgb(crop), hsv, cv::COLOR_RGB2HSV);
+        cv::inRange(hsv, cv::Scalar(127, 97, 142), cv::Scalar(157, 255, 255), mask);
+        cv::connectedComponentsWithStats(mask, labels, stats, centers);
+        for (int i = 1; i < stats.rows; ++i) {
+            const auto *c = stats.ptr<int>(i);
+            const int w = c[cv::CC_STAT_WIDTH], h = c[cv::CC_STAT_HEIGHT];
+            if (w < 20 * scale || w > 45 * scale || h < 21 * scale || h > 45 * scale ||
+                double(w) / h < .69 || double(w) / h > 1.33 ||
+                std::abs(centers.at<double>(i, 0) - crop.width * .5) > 12 * scale)
+                continue;
+            const cv::Rect box(crop.x + c[cv::CC_STAT_LEFT], crop.y + c[cv::CC_STAT_TOP], w, h);
+            cv::Mat white;
+            cv::inRange(rgb(box), cv::Scalar(225, 225, 225), cv::Scalar(255, 255, 255), white);
+            const int count = cv::countNonZero(white);
+            if (count >= .025 * box.area() && count <= .30 * box.area()) {
+                u.gemCarrier = true;
+                break;
+            }
+        }
+    }
 }
 
 struct Vision::Impl {
+    struct ModeIcon {
+        string name;
+        cv::Mat color, alpha;
+    };
     vector<std::shared_ptr<Net>> nets;
     Input small, large;
     vector<Pattern> patterns;
+    vector<ModeIcon> modeIcons;
+    string lobbyMode;
     J cfg;
     std::array<bool, 3> previousAbilities{};
     double previousBattleFrame = -1;
@@ -734,6 +902,24 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
             n);
     for (string n : {"angelic_star_drop", "demonic_star_drop", "star_drop", "starr_nova_star_drop"})
         add("star_drop", "star_drop_types/" + n, "star_drop");
+    for (string name : {"brawlball", "gem_grab", "solo_showdown", "duo_showdown", "trio_showdown", "knockout",
+                        "heist", "hot_zone", "bounty", "wipeout"}) {
+        const auto path = fs::path("images/gamemodes_logos") / (name + ".webp");
+        if (!fs::exists(path))
+            continue;
+        auto bytes = read(path, 1 << 20);
+        const auto icon = cv::imdecode(cv::Mat(1, int(bytes.size()), CV_8U, bytes.data()), cv::IMREAD_UNCHANGED);
+        if (icon.channels() != 4)
+            continue;
+        for (double size : {42., 46., 49.}) {
+            const auto scale = size / std::max(icon.cols, icon.rows);
+            cv::Mat resized, color, alpha;
+            cv::resize(icon, resized, {}, scale, scale, cv::INTER_AREA);
+            cv::cvtColor(resized, color, cv::COLOR_BGRA2RGB);
+            cv::extractChannel(resized, alpha, 3);
+            impl->modeIcons.push_back({name, std::move(color), std::move(alpha)});
+        }
+    }
 }
 Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     auto &v = *impl;
@@ -856,6 +1042,25 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         s.timing["screen_ms"] = (now() - before) * 1000;
         if (!menu.empty()) {
             s.state = menu;
+            if (menu == "lobby_menu") {
+                const double sx = rgb.cols / 800., sy = rgb.rows / 450.;
+                const cv::Rect crop(cv::Point(cvRound(305 * sx), cvRound(375 * sy)),
+                                    cv::Point(cvRound(371 * sx), cvRound(443 * sy)));
+                cv::Mat roi, scores;
+                cv::resize(rgb(crop), roi, {66, 68}, 0, 0, cv::INTER_AREA);
+                double best = .18;
+                v.lobbyMode.clear();
+                for (const auto &icon : v.modeIcons) {
+                    cv::matchTemplate(roi, icon.color, scores, cv::TM_SQDIFF_NORMED, icon.alpha);
+                    double error = 0;
+                    cv::minMaxLoc(scores, &error);
+                    if (std::isfinite(error) && error < best) {
+                        best = error;
+                        v.lobbyMode = icon.name;
+                    }
+                }
+                s.mode = v.lobbyMode;
+            }
             clearAbilities();
             s.timing["total_ms"] = (now() - start) * 1000;
             return s;
@@ -913,6 +1118,10 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
                         s.state = menu;
                     else
                         s.menuPoint.reset();
+                    if (s.state == "unknown" && s.movementHud) {
+                        if (const auto *player = s.get("player"); player && player->confidence >= .7)
+                            readPlayerHud(rgb, player->p, s);
+                    }
                     clearAbilities();
                     s.timing["post_ms"] = (now() - after) * 1000;
                     s.timing["total_ms"] = (now() - start) * 1000;
@@ -940,6 +1149,7 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     if (auto p = s.get("player")) {
         const double abilityStart = now();
         s.state = "match";
+        s.mode = v.lobbyMode;
         auto ready = [&](string key, cv::Scalar lo, cv::Scalar hi) {
             const auto &c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);
             const V center = vec(v.cfg["buttons"].at(key));
@@ -975,11 +1185,15 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         s.timing["abilities_ms"] = (now() - abilityStart) * 1000;
         if (ui) {
             const double before = now();
+            readGemHud(rgb, s, p->p);
             readBallHud(rgb, s);
             const double ball = now();
             readPlayerHud(rgb, p->p, s);
             s.timing["player_hud_ms"] = (now() - ball) * 1000;
             s.timing["ball_hud_ms"] = (ball - before) * 1000;
+            const double team = now();
+            readTeamHealth(rgb, s, p->p);
+            s.timing["team_hud_ms"] = (now() - team) * 1000;
         }
         if (ui && v.cfg.at("native").value("pathfinding", false) && !s.terrain.empty()) {
             const double before = now();
@@ -1098,7 +1312,3 @@ J chooseModel(string id, fs::path candidate, bool rollback) {
         }
     throw runtime_error("Use an active id from models/registry.json");
 }
-                    if (s.state == "unknown" && s.movementHud) {
-                        if (const auto *player = s.get("player"); player && player->confidence >= .7)
-                            readPlayerHud(rgb, player->p, s);
-                    }

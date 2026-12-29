@@ -53,6 +53,20 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
         return u.kind == "enemy" && len(u.p - from) <= 235 && !scene.blocked(u.p, from, true);
     });
     if (scene.carryingBall && (kickAt < 0 || t - kickAt >= .42)) {
+        if (!nearGoal && scene.enemyGoal && scoringGoal && t > scoringGoalSeen && t - scoringGoalSeen < .26 &&
+            len(*scene.enemyGoal - *scoringGoal) < 70) {
+            const auto shot = *scene.enemyGoal - from;
+            const auto distance = len(shot);
+            const auto dir = norm(shot, 1);
+            if (distance >= 80 && distance <= 410 && dir.y < -.35 &&
+                !crossesOwnGoal(from, dir) && openLane(scene, from, dir, distance - 25)) {
+                kickAim = d.aim = norm(shot, 95);
+                d.actions = {"kick_ball"};
+                d.reason = "shooting at the visible enemy goal";
+                kickAt = t;
+                return d;
+            }
+        }
         V best;
         bool pass = false;
         double quality = 0;

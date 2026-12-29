@@ -489,6 +489,10 @@ struct Session {
                         stat["projectile_observations"] = s.projectiles.size();
                         stat["carrying_ball"] = s.carryingBall;
                         stat["healing"] = choice.healing;
+                        stat["gem_game"] = s.gemGame;
+                        stat["mode"] = s.mode;
+                        stat["gem_lead"] = s.gemLead;
+                        stat["enemy_goal"] = s.enemyGoal ? xy(*s.enemyGoal) : J(nullptr);
                         if (choice.healing)
                             stat["healing_frames"] = stat.value("healing_frames", 0) + 1;
                         if (choice.waitedForAmmo)

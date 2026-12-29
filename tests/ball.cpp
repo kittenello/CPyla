@@ -124,5 +124,17 @@ void ballContracts() {
     s.ballGame = false;
     check(step(pickup, 1.12).actions.empty(), "pickup guard during transient loss of all indicators");
     check(!step(pickup, 1.75).actions.empty(), "release the guard after losing possession");
+    s.units = {{"player", me}};
+    s.carryingBall = s.ballGame = true;
+    s.enemyGoal = V(1025, 245);
+    Brain scorer;
+    check(step(scorer, 3).actions.empty(), "Wait for a second opposing goal observation");
+    auto score = step(scorer, 3.05);
+    check(score.reason == "shooting at the visible enemy goal" && score.aim.y < -75 && score.aim.x > 0,
+          "Aim at a verified opposing goal with a clear lane");
+    s.terrain.rowRange(115, 122).setTo(int(Tile::wall));
+    Brain defender;
+    step(defender, 4);
+    check(step(defender, 4.1).actions.empty(), "Do not shoot at a goal through a wall");
     std::cout << "Ball: " << kicks << " completed kicks, " << cancelled << " neutral cancellation\n";
 }
