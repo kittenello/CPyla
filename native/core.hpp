@@ -241,6 +241,7 @@ struct Flow {
     bool inMatch = false;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
+    Decision expire(Brain &brain, const Scene &scene, double t) const;
     void interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const;
 };
 struct Service {

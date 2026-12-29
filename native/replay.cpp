@@ -244,6 +244,16 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
         tap("exit_showdown");
     return d;
 }
+Decision Flow::expire(Brain &brain, const Scene &scene, double t) const {
+    const bool visible = inMatch && scene.state == "match" && scene.battleHud && scene.get("player");
+    if (!visible || t - brain.lastActive > .35)
+        brain.suspend(t, inMatch);
+    Decision d;
+    d.input = visible ? InputIntent::discard : InputIntent::release;
+    d.reason = visible ? "stale frame" : "stale screen";
+    return d;
+}
+
 void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const {
     const bool lostPlayer = inMatch && scene.battleHud && !scene.get("player") &&
                             (scene.state == "match" || scene.state == "unknown");

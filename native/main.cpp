@@ -187,6 +187,9 @@ Start the engine once, then use --command or --request from another console.
         out = decodeTest(packetFile, gpu);
     else if (test || bench || !trace.empty()) {
         auto config = settings(cfg);
+        if (const auto *offlineProvider = _wgetenv(L"CPYLA_OFFLINE_PROVIDER");
+            provider.empty() && offlineProvider && *offlineProvider)
+            provider = utf(offlineProvider);
         if (provider != "")
             config["general"]["cpu_or_gpu"] = provider;
         out = test ? selfTest(config) : bench ? benchmark(config, loops ? loops : 100) : replay(trace, config, step);

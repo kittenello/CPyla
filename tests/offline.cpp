@@ -114,9 +114,9 @@ void attackLifetime(const J &cfg) {
     auto recovery = replay("tests/replays/stalled_charge.json", cfg);
     check(!recovery["frames"][3]["holding"].get<bool>() &&
               recovery["frames"][4]["actions"] == J::array({"down"}) &&
-              std::ranges::count_if(recovery["touches"], [](const J &e) {
-                  return e.at("id") == 2 && e.at("action") == 0;
-              }) == 2, "resume charging after a video stall");
+              std::ranges::count_if(recovery["touches"],
+                                    [](const J &e) { return e.at("id") == 2 && e.at("action") == 0; }) == 2,
+          "resume charging after a video stall");
 }
 void inputTiming(const J &cfg) {
     for (const double maxAge : {.18, .32}) {
@@ -228,6 +228,29 @@ void replayContracts(const J &cfg) {
     reject({{"t", 0}}, "increase");
     reject({{"extra_scene", true}}, "extra_scene");
     reject({{"frame_id", 3.1}}, "frame_id");
+    reject({{"ball_game", false}}, "ball_game");
+    reject({{"projectiles", J::array({J{{"point", {2, 1}}}})}}, "axis");
+    reject({{"projectiles", J::array({J{{"point", {1, 1}}, {"axis", {1, 2}}, {"side", 4}}})}}, "side");
+    reject({{"state", false}}, "state");
+    reject({{"tiles", J::array({J::array({1, 50, 20, 70, 30})})}}, "tile");
+    auto active = load("tests/replays/short_gap.json");
+    active["max_age_ms"] = 180;
+    auto &sequence = active["frames"];
+    sequence.erase(sequence.begin() + 2, sequence.end());
+    sequence[1]["t"] = .1;
+    J late = sequence[1];
+    late.update(J{{"t", .31}, {"delay_ms", 200}});
+    sequence.push_back(late);
+    sequence.push_back(
+        {{"t", .32}, {"state", "match"}, {"units", J::array({J::array({"player", 960, 540})})}});
+    auto kept = replayTrace(active, cfg);
+    check(kept["frames"][2]["reason"] == "stale frame" && kept["metrics"]["movement_presses"] == 1,
+          "stale visible frame must not interrupt a bounded movement");
+    sequence[2]["battle_hud"] = false;
+    auto cleared = replayTrace(active, cfg);
+    check(cleared["frames"][2]["reason"] == "stale screen" && cleared["metrics"]["movement_presses"] == 2 &&
+              cleared["touches"][2]["time"] == .31 && cleared["touches"][2]["action"] == 1,
+          "release on a stale screen without the HUD");
 }
 } // namespace
 void hudContracts();

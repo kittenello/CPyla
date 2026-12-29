@@ -411,17 +411,11 @@ struct Session {
                         if (gen != prev || paused || stop.stop_requested())
                             return release;
                         if ((now() - f.received) * 1000 > cfg["native"].value("max_age_ms", 180)) {
-                            const bool battleStillVisible = flow.inMatch && s.state == "match" &&
-                                                            s.battleHud && s.get("player");
-                            if (battleStillVisible) {
-                                release.reason = "stale frame";
-                                release.input = InputIntent::discard;
-                            }
-                            if (!battleStillVisible || f.received - brain.lastActive > .35)
-                                brain.suspend(f.received, flow.inMatch);
-                            report({{"warning", battleStillVisible ? "Stale decision discarded"
-                                                                   : "Stale screen, input released"}});
-                            return release;
+                            auto expired = flow.expire(brain, s, f.received);
+                            report({{"warning", expired.input == InputIntent::discard
+                                                    ? "Stale decision discarded"
+                                                    : "Stale screen, input released"}});
+                            return expired;
                         }
                         const V shift = native.value("camera_compensation", false)
                                             ? updateCamera(background, rgb, s)

@@ -59,6 +59,7 @@ void paintTerrain(Scene &s, const J &f) {
         const int offset = field == "tiles" ? 1 : 0;
         for (auto &row : arrayField(f, field, 512)) {
             check(row.is_array() && row.size() == 4 + offset, field + " requires rectangle coordinates");
+            check(!offset || row.at(0).is_string(), "tile type must be a string");
             const auto kind = offset ? row[0].get<string>() : "wall";
             check(kinds.contains(kind), "unknown tile '" + kind + "'");
             auto a = point(J::array({row[offset], row[offset + 1]}), field);
@@ -72,6 +73,7 @@ void paintTerrain(Scene &s, const J &f) {
 }
 Scene observations(const J &f) {
     Scene s;
+    check(!f.contains("state") || f.at("state").is_string(), "state must be a string");
     s.state = f.value("state", "unknown");
     static const std::set<string> states{"unknown",
                                          "match",
@@ -120,9 +122,11 @@ Scene observations(const J &f) {
                                         "power_cube",      "teammate_indicator"};
     for (auto &u : arrayField(f, "units", 128)) {
         check(u.is_array() && (u.size() == 3 || u.size() == 4), "units must contain [kind,x,y,confidence?]");
+        check(u.at(0).is_string(), "unit kind must be a string");
         string kind = u.at(0);
         check(kinds.contains(kind), "unknown unit '" + kind + "'");
         check(kind != "player" || !s.get("player"), "duplicate player");
+        check(kind != "ball" || !s.get("ball"), "duplicate ball");
         s.units.push_back({kind,
                            point(J::array({u[1], u[2]}), "units"),
                            {},
@@ -136,11 +140,14 @@ Scene observations(const J &f) {
         s.ownGoal = point(f.at("own_goal"), "own_goal");
     s.carryingBall = flag(f, "carrying_ball");
     s.ballGame = flag(f, "ball_game", s.carryingBall || s.get("ball") || bool(s.ownGoal));
-    check(s.ballGame || !s.carryingBall, "carrying_ball requires ball_game");
+    check(s.ballGame || (!s.carryingBall && !s.get("ball") && !s.ownGoal),
+          "ball, own_goal and carrying_ball require ball_game");
     if (f.contains("gas"))
         s.gas = point(f.at("gas"), "gas", true);
     for (auto &shot : arrayField(f, "projectiles", 64)) {
         fields(shot, {"point", "axis", "side"});
+        check(shot.contains("point") && shot.contains("axis"), "projectile requires point and axis");
+        check(!shot.contains("side") || shot.at("side").is_string(), "projectile side must be a string");
         auto axis = point(shot.at("axis"), "projectile axis", true);
         check(len(axis) > 1e-6, "projectile axis cannot be zero");
         string side = shot.value("side", "unknown");
@@ -168,10 +175,12 @@ struct Sample {
 Sample parseSample(const J &f, uint64_t generation) {
     Sample sample{};
     check(f.is_object(), "expected frame object");
+    check(f.contains("t"), "missing timestamp t");
     sample.time = number(f.at("t"), 0, 1e9, "t");
     sample.generation = f.contains("generation") ? counter(f.at("generation"), "generation") : generation;
     if (f.contains("event")) {
         fields(f, {"t", "generation", "event"});
+        check(f.at("event").is_string(), "event must be a string");
         sample.event = f.at("event").get<string>();
         static const std::set<string> events{"drop",   "pause", "resume",  "disconnect",
                                              "freeze", "stop",  "respawn", "generation"};
@@ -191,6 +200,7 @@ Sample parseSample(const J &f, uint64_t generation) {
     if (f.contains("image")) {
         fields(f, {"t", "frame_id", "generation", "delay_ms", "send_delay_ms", "image", "destination",
                    "camera_shift"});
+        check(f.at("image").is_string(), "image must be a relative filename");
         sample.image = path8(f.at("image").get<string>());
         check(!sample.image.empty() && sample.image.is_relative() && !sample.image.has_root_name() &&
                   utf(sample.image).find("..") == string::npos && utf(sample.image).find(':') == string::npos,
@@ -318,6 +328,9 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
 
 J replayTrace(const J &content, const J &cfg, bool step) {
     fields(content, {"frames", "diagnostics", "brawler", "style", "max_age_ms"});
+    check(content.contains("frames"), "missing frames array");
+    check(!content.contains("brawler") || content.at("brawler").is_string(), "brawler must be a string");
+    check(!content.contains("style") || content.at("style").is_string(), "style must be a string");
     auto &frames = content.at("frames");
     check(frames.is_array() && !frames.empty() && frames.size() <= 50000,
           "frames must contain 1..50000 samples");
@@ -329,9 +342,13 @@ J replayTrace(const J &content, const J &cfg, bool step) {
         1000.;
     const string name = content.value("brawler", "shelly");
     const string style = content.value("style", cfg.at("bot").at("current_playstyle").get<string>());
-    check(leaf(style), "Invalid playstyle");
+    check(leaf(style) && style.ends_with(".pyla") &&
+              fs::is_regular_file(fs::path("playstyles") / path8(style)),
+          "Invalid playstyle '" + style + "'");
     const auto script = parseStyle(style, read(fs::path("playstyles") / path8(style)));
-    const auto info = load("cfg/brawlers_info.json").at(name);
+    const auto catalog = load("cfg/brawlers_info.json");
+    check(catalog.contains(name), "unknown brawler '" + name + "'");
+    const auto &info = catalog.at(name);
     J data = {{"queue", J::array({J{{"brawler", name}, {"wins", 0}, {"push_until", 3}, {"type", "wins"}}})},
               {"history", J::array()}};
     std::unique_ptr<Vision> vision;
@@ -414,9 +431,15 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 }
             } else if (paused || stopped) {
                 d.reason = stopped ? "stopped" : "paused";
-            } else if (age > maxAge || received <= lastReceived) {
+            } else if (age > maxAge + 1e-9 || received <= lastReceived) {
                 ++stale;
                 d.reason = "stale frame";
+                if (received > lastReceived && sample.delay > maxAge + 1e-9 && sample.image.empty()) {
+                    d = flow.expire(brain, s, received);
+                    timeline.submit(d, received, generation, t, generation, record);
+                    if (d.input == InputIntent::release)
+                        stats.reset();
+                }
             } else {
                 check(received >= 0, "delay exceeds virtual timestamp");
                 if (sample.frame)
