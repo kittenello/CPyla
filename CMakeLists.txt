@@ -19,6 +19,21 @@ target_include_directories(cpyla_core PUBLIC "${CV}/include" "${D}/ort/build/nat
 target_link_directories(cpyla_core PUBLIC "${CV}/x64/vc16/lib" "${D}/ort/runtimes/win-x64/native" "${FF}/lib")
 target_link_libraries(cpyla_core PUBLIC common opencv_world4120 onnxruntime avcodec avutil swscale winhttp)
 target_precompile_headers(cpyla_core PRIVATE native/core.hpp)
+set(CPYLA_RUNTIME
+  "${CV}/x64/vc16/bin/opencv_world4120.dll"
+  "${D}/ort/runtimes/win-x64/native/onnxruntime.dll"
+  "${D}/ort/runtimes/win-x64/native/onnxruntime_providers_shared.dll"
+  "${D}/dml/bin/x64-win/DirectML.dll"
+  "${FF}/bin/avcodec-63.dll"
+  "${FF}/bin/avutil-61.dll"
+  "${FF}/bin/swresample-7.dll"
+  "${FF}/bin/swscale-10.dll")
+add_custom_target(cpyla-runtime
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:cpyla-engine>"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${CPYLA_RUNTIME} "$<TARGET_FILE_DIR:cpyla-engine>"
+  DEPENDS ${CPYLA_RUNTIME}
+  VERBATIM)
+add_dependencies(cpyla_core cpyla-runtime)
 add_executable(cpyla-engine native/main.cpp)
 target_link_libraries(cpyla-engine PRIVATE cpyla_core)
 add_executable(cpyla-tests tests/tests.cpp)
