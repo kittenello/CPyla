@@ -26,24 +26,39 @@ bool Scene::nearTile(V point, Tile tile, double radius) const {
     const auto crop = area & cv::Rect(0, 0, terrain.cols, terrain.rows);
     return !crop.empty() && cv::countNonZero(terrain(crop) == int(tile)) > 0;
 }
+static bool solidTile(Tile c, bool shot, bool avoidGas) {
+    return c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds ||
+           (!shot && (c == Tile::ropeFence || c == Tile::water || c == Tile::damage || (avoidGas && c == Tile::gas)));
+}
 bool Scene::blocked(V from, V to, bool shot, double radius, bool avoidGas) const {
     if (terrain.empty())
         return false;
     double sx = terrain.cols / 1920., sy = terrain.rows / 1080.;
-    int steps = std::max(1, int(std::ceil(len(to - from) * std::max(sx, sy))));
+    const double scale = std::max(sx, sy);
+    const V delta = to - from;
+    const int steps = std::max(1, int(std::ceil(len(delta) * scale)));
+    const int r = shot ? 1 : int(std::ceil(radius * scale));
+    if (r >= terrain.cols || r >= terrain.rows)
+        return true;
+    std::array<int, 33> smallDisk{};
+    vector<int> largeDisk;
+    int *disk = smallDisk.data();
+    if (r >= int(smallDisk.size())) {
+        largeDisk.resize(r + 1);
+        disk = largeDisk.data();
+    }
+    for (int y = 0; y <= r; ++y)
+        disk[y] = int(std::sqrt(double(r) * r - double(y) * y));
     for (int k = 0; k <= steps; k++) {
-        V p = from + (to - from) * (double(k) / steps);
-        int r = shot ? 1 : int(std::ceil(radius * std::max(sx, sy))), cx = int(p.x * sx), cy = int(p.y * sy);
+        V p = from + delta * (double(k) / steps);
+        int cx = cvFloor(p.x * sx), cy = cvFloor(p.y * sy);
         if (cx < r || cy < r || cx + r >= terrain.cols || cy + r >= terrain.rows)
             return true;
         for (int y = -r; y <= r; y++) {
             auto row = terrain.ptr<uchar>(cy + y) + cx;
-            int half = int(std::sqrt(r * r - y * y));
+            const int half = disk[std::abs(y)];
             for (int x = -half; x <= half; x++) {
-                const auto c = Tile(row[x]);
-                if (c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds ||
-                    (!shot && (c == Tile::ropeFence || c == Tile::water || c == Tile::damage ||
-                               (avoidGas && c == Tile::gas))))
+                if (solidTile(Tile(row[x]), shot, avoidGas))
                     return true;
             }
         }
@@ -117,7 +132,7 @@ static V exploreRoute(const Scene &scene, V from, V preferred) {
     return best;
 }
 
-static V findFiringPosition(const Scene &scene, V from, V enemy, double range) {
+static V findFiringPosition(const Scene &scene, V from, V enemy, double range, double keepDistance) {
     const V forward = norm(enemy - from, 1);
     const V side(-forward.y, forward.x);
     V best;
@@ -127,7 +142,8 @@ static V findFiringPosition(const Scene &scene, V from, V enemy, double range) {
         for (const auto distance : {72., 120., 168.}) {
             const auto goal = from + dir * distance;
             const auto remaining = len(enemy - goal);
-            if (remaining > range || !clearEscape(scene, from, goal - from) || scene.blocked(goal, enemy, true))
+            if (remaining > range || remaining < keepDistance || !clearEscape(scene, from, goal - from) ||
+                scene.blocked(goal, enemy, true))
                 continue;
             const auto cost = distance + .35 * std::abs(remaining - .75 * range) -
                               (scene.nearTile(goal, Tile::bush) ? 18 : 0);
@@ -140,17 +156,81 @@ static V findFiringPosition(const Scene &scene, V from, V enemy, double range) {
     return best;
 }
 
+static V findCover(const Scene &scene, V from, V preferred, double range) {
+    vector<V> threats;
+    const double radius = std::clamp(range * .85, 230., 380.);
+    for (const auto &unit : scene.units)
+        if (unit.kind == "enemy" && len(unit.p - from) < radius && !scene.blocked(unit.p, from, true))
+            threats.push_back(unit.p);
+    if (threats.size() < 2)
+        return {};
+    const auto danger = [&](V point) {
+        double score = 0;
+        for (const auto threat : threats)
+            if (!scene.blocked(threat, point, true))
+                score += std::max(0., radius - len(threat - point));
+        return score;
+    };
+    const V forward = len(preferred) > 1 ? norm(preferred, 1) : norm(from - threats.front(), 1);
+    const double initial = danger(from);
+    double bestCost = initial - 32;
+    V best;
+    for (int direction = 0; direction < 12; ++direction) {
+        const double angle = (CV_PI / 6) * direction;
+        const V step(std::cos(angle), std::sin(angle));
+        const auto goal = from + step * 110;
+        if (!clearEscape(scene, from, goal - from))
+            continue;
+        const double cost = danger(goal) - 12 * step.dot(forward) -
+                            (scene.nearTile(goal, Tile::bush) ? 10 : 0);
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = goal - from;
+        }
+    }
+    return best;
+}
+
 V route(const Scene &s, V from, V desired) {
-    if (len(desired) < 1 || s.terrain.empty())
+    const double distance = len(desired);
+    if (distance < 1 || s.terrain.empty())
         return desired;
-    auto forward = norm(desired, 110);
+    const auto forward = norm(desired, std::min(distance + 32, 110.));
     if (!s.blocked(from, from + forward))
         return desired;
     if (s.blocked(from, from))
         return fallbackRoute(s, from, desired);
-    constexpr int side = 15, mid = side / 2, start = mid * side + mid;
-    auto point = [&](int i) { return from + V(i % side - mid, i / side - mid) * 24.; };
-    auto h = [&](int i) { return len(point(i) - from - norm(desired, 145)) / 24; };
+    constexpr int side = 23, mid = side / 2, start = mid * side + mid, stride = 24;
+    const V goal = from + norm(desired, std::clamp(distance, 155., 245.));
+    const double sx = s.terrain.cols / 1920., sy = s.terrain.rows / 1080.;
+    const int radius = cvCeil(22 * std::max(sx, sy));
+    constexpr int reach = mid * stride;
+    const cv::Rect area(
+        cv::Point(cvFloor((from.x - reach) * sx) - radius - 2, cvFloor((from.y - reach) * sy) - radius - 2),
+        cv::Point(cvCeil((from.x + reach) * sx) + radius + 3, cvCeil((from.y + reach) * sy) + radius + 3));
+    const auto crop = area & cv::Rect(0, 0, s.terrain.cols, s.terrain.rows);
+    cv::Mat1b obstacles(crop.size());
+    for (int y = 0; y < crop.height; ++y) {
+        const auto *tile = s.terrain.ptr<uchar>(crop.y + y) + crop.x;
+        auto *row = obstacles.ptr<uchar>(y);
+        for (int x = 0; x < crop.width; ++x)
+            row[x] = solidTile(Tile(tile[x]), false, true) ? 255 : 0;
+    }
+    const auto footprint = cv::getStructuringElement(cv::MORPH_ELLIPSE, {2 * radius + 1, 2 * radius + 1});
+    cv::dilate(obstacles, obstacles, footprint, {-1, -1}, 1, cv::BORDER_CONSTANT, cv::Scalar(255));
+    const auto clear = [&](V a, V b) {
+        const V step = b - a;
+        const int steps = std::max(1, cvCeil(std::max(std::abs(step.x * sx), std::abs(step.y * sy))));
+        for (int i = 0; i <= steps; ++i) {
+            const auto p = a + step * (double(i) / steps);
+            const int x = cvFloor(p.x * sx) - crop.x, y = cvFloor(p.y * sy) - crop.y;
+            if (x < 0 || y < 0 || x >= crop.width || y >= crop.height || obstacles(y, x))
+                return false;
+        }
+        return true;
+    };
+    auto point = [&](int i) { return from + V(i % side - mid, i / side - mid) * stride; };
+    auto h = [&](int i) { return len(point(i) - goal) / stride; };
     using Entry = std::pair<double, int>;
     std::priority_queue<Entry, vector<Entry>, std::greater<Entry>> open;
     std::array<double, side * side> dist;
@@ -175,10 +255,10 @@ V route(const Scene &s, V from, V desired) {
                     continue;
                 int j = v * side + u;
                 double d = dist[i] + std::hypot(dx, dy);
-                if (d >= dist[j] || s.blocked(point(i), point(j)))
+                if (d >= dist[j] || !clear(point(i), point(j)))
                     continue;
                 if (dx && dy &&
-                    (s.blocked(point(i), point(i + dx)) || s.blocked(point(i), point(i + dy * side))))
+                    (!clear(point(i), point(i + dx)) || !clear(point(i), point(i + dy * side))))
                     continue;
                 parent[j] = i;
                 dist[j] = d;
