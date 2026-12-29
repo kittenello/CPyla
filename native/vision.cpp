@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "spawn_health.hpp"
+#include <future>
 #include <onnxruntime_cxx_api.h>
 
 cv::Mat picture(fs::path p) {
@@ -248,6 +249,24 @@ void resolveOpposingSpawnables(Scene &scene, const cv::Mat &rgb) {
         ++allyIndex;
     }
 }
+cv::Vec3b hudPixel(const cv::Mat &rgb, int x, int y) {
+    if (x < 0 || y < 0 || x >= 1920 || y >= 1080)
+        return {};
+    if (rgb.cols == 1920 && rgb.rows == 1080)
+        return rgb.at<cv::Vec3b>(y, x);
+    const double u = std::clamp((x + .5) * rgb.cols / 1920. - .5, 0., rgb.cols - 1.);
+    const double v = std::clamp((y + .5) * rgb.rows / 1080. - .5, 0., rgb.rows - 1.);
+    const int left = int(u), right = std::min(left + 1, rgb.cols - 1);
+    const auto *a = rgb.ptr<cv::Vec3b>(int(v));
+    const auto *b = rgb.ptr<cv::Vec3b>(std::min(int(v) + 1, rgb.rows - 1));
+    cv::Vec3b color;
+    for (int i = 0; i < 3; ++i)
+        color[i] = cv::saturate_cast<uchar>(std::lerp(std::lerp(double(a[left][i]), double(a[right][i]), u - left),
+                                                     std::lerp(double(b[left][i]), double(b[right][i]), u - left),
+                                                     v - int(v)));
+    return color;
+}
+
 bool joystickRing(const cv::Mat &rgb, V center, bool attack) {
     for (int radius = 90; radius <= 122; ++radius) {
         int matches = 0;
@@ -257,9 +276,7 @@ bool joystickRing(const cv::Mat &rgb, V center, bool attack) {
             const auto chroma = [&](int delta) {
                 V p = center + direction * (radius + delta);
                 int x = cvRound(p.x), y = cvRound(p.y);
-                if (x < 0 || y < 0 || x >= rgb.cols || y >= rgb.rows)
-                    return 0.;
-                auto color = rgb.at<cv::Vec3b>(y, x);
+                auto color = hudPixel(rgb, x, y);
                 double red = color[0] - .5 * (color[1] + color[2]);
                 return attack ? red : -red;
             };
@@ -275,7 +292,7 @@ bool superControl(const cv::Mat &rgb, V center) {
     const auto sample = [&](V direction, int radius) {
         const auto point = center + direction * radius;
         const int x = cvRound(point.x), y = cvRound(point.y);
-        return x >= 0 && y >= 0 && x < rgb.cols && y < rgb.rows ? rgb.at<cv::Vec3b>(y, x) : cv::Vec3b{};
+        return hudPixel(rgb, x, y);
     };
     int blueRim = 0, goldRim = 0, blueSkull = 0, whiteSkull = 0;
     for (int i = 0; i < 32; ++i) {
@@ -284,7 +301,10 @@ bool superControl(const cv::Mat &rgb, V center) {
         const auto inner = sample(direction, 30), outer = sample(direction, 51);
         const int r = inner[0], g = inner[1], b = inner[2];
         blueRim += b >= r + 53 && g >= r + 24 && b >= g + 28 && b >= outer[2] + 25;
-        goldRim += r >= 204 && g >= 125 && g >= b + 75;
+        const auto gold = [](const cv::Vec3b &color) {
+            return color[0] >= 204 && color[1] >= 125 && color[1] >= color[2] + 75;
+        };
+        goldRim += gold(inner) || gold(sample(direction, 34));
         for (const int radius : {4, 8, 12}) {
             const auto ink = sample(direction, radius);
             blueSkull += ink[2] >= 167 && ink[1] >= 131 && ink[0] >= 80 && ink[2] >= ink[0] + 40;
@@ -292,6 +312,150 @@ bool superControl(const cv::Mat &rgb, V center) {
         }
     }
     return (blueRim >= 16 && blueSkull >= 18) || (goldRim >= 17 && whiteSkull >= 12);
+}
+bool showdownResult(const cv::Mat &rgb) {
+    cv::Mat scaled, title, button, mask, redWrap;
+    cv::resize(rgb, scaled, {960, 540}, 0, 0, cv::INTER_AREA);
+    cv::cvtColor(scaled(cv::Rect(5, 6, 235, 66)), title, cv::COLOR_RGB2HSV);
+    const auto banner = title(cv::Rect(0, 0, 220, 8));
+    cv::inRange(banner, cv::Scalar(0, 215, 120), cv::Scalar(8, 255, 205), mask);
+    cv::inRange(banner, cv::Scalar(174, 215, 120), cv::Scalar(179, 255, 205), redWrap);
+    cv::bitwise_or(mask, redWrap, mask);
+    const bool red = cv::countNonZero(mask) >= .78 * banner.total();
+    if (!red) {
+        cv::inRange(banner, cv::Scalar(106, 220, 220), cv::Scalar(119, 255, 255), mask);
+        if (cv::countNonZero(mask) < .78 * banner.total())
+            return false;
+    }
+    for (const int x : {12, 47, 81, 115, 145}) {
+        const auto letters = title(cv::Rect(x, 6, 24, 53));
+        if (red)
+            cv::inRange(letters, cv::Scalar(8, 175, 219), cv::Scalar(27, 255, 255), mask);
+        else
+            cv::inRange(letters, cv::Scalar(18, 30, 222), cv::Scalar(40, 155, 255), mask);
+        if (cv::countNonZero(mask) < (x == 145 ? .09 : .12) * letters.total())
+            return false;
+    }
+    cv::cvtColor(scaled(cv::Rect(770, 477, 155, 42)), button, cv::COLOR_RGB2HSV);
+    cv::inRange(button, cv::Scalar(99, 193, 244), cv::Scalar(119, 255, 255), mask);
+    return cv::countNonZero(mask) >= .69 * button.total();
+}
+bool defeatBanner(const cv::Mat &rgb) {
+    cv::Mat resized, hsv, ink, labels, stats, centers;
+    cv::resize(rgb, resized, {960, 540}, 0, 0, cv::INTER_AREA);
+    cv::cvtColor(resized(cv::Rect(370, 105, 220, 48)), hsv, cv::COLOR_RGB2HSV);
+    cv::inRange(hsv, cv::Scalar(0, 0, 144), cv::Scalar(179, 105, 234), ink);
+    cv::connectedComponentsWithStats(ink, labels, stats, centers, 8);
+    constexpr std::array positions{5, 37, 63, 83, 110, 138, 159, 186};
+    constexpr std::array tops{6, 17, 6, 17, 17, 12, 17, 6};
+    std::array<bool, positions.size()> glyphs{};
+    for (int i = 1; i < stats.rows; ++i) {
+        const auto *glyph = stats.ptr<int>(i);
+        if (glyph[cv::CC_STAT_WIDTH] < 6 || glyph[cv::CC_STAT_WIDTH] > 42 || glyph[cv::CC_STAT_HEIGHT] < 19 ||
+            glyph[cv::CC_STAT_TOP] + glyph[cv::CC_STAT_HEIGHT] < 37 || glyph[cv::CC_STAT_AREA] < 110)
+            continue;
+        for (size_t j = 0; j < positions.size(); ++j)
+            glyphs[j] |= std::abs(glyph[cv::CC_STAT_LEFT] - positions[j]) <= 6 &&
+                         std::abs(glyph[cv::CC_STAT_TOP] - tops[j]) <= 5;
+    }
+    return glyphs.front() && glyphs.back() && std::ranges::count(glyphs, true) >= 6;
+}
+vector<ProjectileObservation> readProjectiles(const cv::Mat &rgb, const Scene &scene, V player) {
+    const cv::Rect arena(58, 34, 844, 463);
+    const auto region = cv::Rect(cvRound(player.x * .5) - 205, cvRound(player.y * .5) - 205, 411, 411) & arena;
+    if (region.empty())
+        return {};
+    const double sx = rgb.cols / 960., sy = rgb.rows / 540.;
+    const cv::Point from(cvFloor(region.x * sx), cvFloor(region.y * sy));
+    const cv::Point to(cvCeil((region.x + region.width) * sx), cvCeil((region.y + region.height) * sy));
+    cv::Mat frame, hsv, ink, warm, labels, stats, centers;
+    cv::resize(rgb(cv::Rect(from, to)), frame, region.size(), 0, 0, cv::INTER_AREA);
+    cv::cvtColor(frame, hsv, cv::COLOR_RGB2HSV);
+    cv::inRange(hsv, cv::Scalar(145, 24, 225), cv::Scalar(179, 164, 255), ink);
+    cv::inRange(hsv, cv::Scalar(0, 95, 217), cv::Scalar(10, 255, 255), warm);
+    cv::bitwise_or(ink, warm, ink);
+    cv::inRange(hsv, cv::Scalar(11, 120, 239), cv::Scalar(23, 255, 255), warm);
+    cv::bitwise_or(ink, warm, ink);
+    cv::connectedComponentsWithStats(ink, labels, stats, centers, 8);
+    vector<ProjectileObservation> shots;
+    for (int i = 1; i < stats.rows; ++i) {
+        const auto *c = stats.ptr<int>(i);
+        const cv::Rect part(c[0], c[1], c[2], c[3]);
+        const int area = c[cv::CC_STAT_AREA];
+        if (area < 9 || area > 310 || std::max(part.width, part.height) > 51 || part.x == 0 || part.y == 0 ||
+            part.br().x == region.width || part.br().y == region.height)
+            continue;
+        const V p = V(region.x + centers.at<double>(i, 0), region.y + centers.at<double>(i, 1)) * 2;
+        if (len(p - player) < 38 || scene.blocked(p, p, true) ||
+            std::ranges::any_of(scene.units, [&](const Object &u) {
+                return u.box.contains(p) && len(u.p - p) < 78;
+            }))
+            continue;
+        const auto moments = cv::moments(labels(part) == i, true);
+        const double spread = moments.mu20 + moments.mu02;
+        const double elongation = std::hypot(moments.mu20 - moments.mu02, 2 * moments.mu11);
+        if (spread + elongation < 7 * moments.m00 || elongation < .39 * spread ||
+            spread - elongation > 65 * moments.m00)
+            continue;
+        const double angle = .5 * std::atan2(2 * moments.mu11, moments.mu20 - moments.mu02);
+        shots.push_back({p, V(std::cos(angle), std::sin(angle))});
+    }
+    if (shots.size() > 28) {
+        std::ranges::sort(shots, {}, [&](const auto &shot) { return len(shot.point - player); });
+        shots.resize(28);
+    }
+    return shots;
+}
+void readBallHud(const cv::Mat &rgb, Scene &scene) {
+    auto &scaled = scene.preview;
+    cv::resize(rgb, scaled, {320, 180}, 0, 0, cv::INTER_AREA);
+    const auto flag = [&](cv::Rect area, bool blue) {
+        int solid = 0;
+        for (int y = area.y; y < area.br().y; ++y) {
+            const auto *pixels = scaled.ptr<cv::Vec3b>(y);
+            for (int x = area.x; x < area.br().x; ++x) {
+                const int r = pixels[x][0], g = pixels[x][1], b = pixels[x][2];
+                solid += blue ? b > 75 && b < 183 && b > r + 50 && b > g + 31
+                              : r > 65 && r < 171 && r > g + 49 && r > b + 33;
+            }
+        }
+        return solid > .57 * area.area();
+    };
+    scene.ballGame = scene.get("ball") || (flag({21, 5, 19, 9}, true) && flag({275, 4, 17, 9}, false));
+    if (!scene.ballGame)
+        return;
+    const auto bright = [&](int start, int width) {
+        int hits = 0;
+        for (int y = 18; y < 170; ++y) {
+            const auto *pixels = scaled.ptr<cv::Vec3b>(y);
+            for (int x = start; x < start + width; ++x) {
+                const int r = pixels[x][0], g = pixels[x][1], b = pixels[x][2];
+                hits += b >= 220 && g >= 108 && b >= r + 17 && b >= g - 8;
+            }
+        }
+        return hits / (152. * width);
+    };
+    const double left = bright(0, 5), right = bright(315, 5);
+    scene.carryingBall = std::min(left, right) > .40 && left - bright(14, 10) > .15 &&
+                         right - bright(296, 10) > .15;
+    if (!scene.carryingBall)
+        return;
+    const cv::Rect arena(32, 52, 256, 118);
+    cv::Mat hsv, bars, labels, stats, centers;
+    cv::cvtColor(scaled(arena), hsv, cv::COLOR_RGB2HSV);
+    cv::inRange(hsv, cv::Scalar(99, 124, 111), cv::Scalar(124, 255, 255), bars);
+    cv::morphologyEx(bars, bars, cv::MORPH_OPEN, cv::Mat1b::ones(1, 74));
+    cv::connectedComponentsWithStats(bars, labels, stats, centers, 8);
+    int widest = 0;
+    for (int i = 1; i < stats.rows; ++i) {
+        const auto *part = stats.ptr<int>(i);
+        const auto width = part[cv::CC_STAT_WIDTH], height = part[cv::CC_STAT_HEIGHT];
+        const auto x = centers.at<double>(i, 0) + arena.x;
+        if (width > widest && height >= 2 && height <= 12 && std::abs(x - 160) <= 38) {
+            widest = width;
+            scene.ownGoal = V(x * 6, (centers.at<double>(i, 1) + arena.y) * 6);
+        }
+    }
 }
 std::optional<V> lobbyPlayButton(const cv::Mat &rgb) {
     cv::Mat resized, hsv, mask, labels, stats, centers;
@@ -320,6 +484,127 @@ struct Pattern {
     cv::Mat img;
 };
 } // namespace
+static bool emptyAmmoBar(const cv::Mat &hud, int cx) {
+    const auto empty = [](cv::Vec3b top, cv::Vec3b bottom) {
+        return top[0] >= 76 && top[1] >= 83 && top[1] <= 125 && top[2] >= 98 && top[2] <= 144 &&
+               bottom[1] >= 20 && bottom[1] <= 65 && bottom[2] >= 40 && bottom[2] <= 89 &&
+               top[1] - bottom[1] >= 40 && top[2] - bottom[2] >= 34;
+    };
+    for (int y = 44; y + 6 < hud.rows; ++y) {
+        const auto *top = hud.ptr<cv::Vec3b>(y);
+        const auto *bottom = hud.ptr<cv::Vec3b>(y + 6);
+        int previous = -1, end = -1;
+        for (int x = 0; x < hud.cols;) {
+            if (!empty(top[x], bottom[x])) {
+                ++x;
+                continue;
+            }
+            const int start = x;
+            while (x < hud.cols && empty(top[x], bottom[x]))
+                ++x;
+            const int width = x - start;
+            if (width < 21 || width > 36)
+                continue;
+            const int pitch = start - previous, gap = start - end, middle = previous;
+            previous = start;
+            end = x;
+            if (pitch < 27 || pitch > 38 || gap < 1 || gap > 7 || middle < pitch ||
+                std::abs(middle + pitch / 2 - cx) > 25)
+                continue;
+            int depleted = 0;
+            for (int i = middle - pitch + 3; i < middle - 4; ++i) {
+                const auto a = top[i], b = bottom[i];
+                const bool refilling = a[1] >= 117 && a[2] >= 150 && b[1] >= 109 && b[2] >= 138;
+                depleted += refilling || empty(a, b);
+            }
+            if (depleted < .85 * (pitch - 7))
+                continue;
+            cv::Mat green;
+            cv::inRange(hud(cv::Rect(middle - pitch, y - 44, x - middle + pitch, 41)),
+                        cv::Scalar(0, 165, 0), cv::Scalar(125, 255, 142), green);
+            if (cv::countNonZero(green) >= 55)
+                return true;
+        }
+    }
+    return false;
+}
+
+static std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
+    const auto filled = [](cv::Vec3b c) {
+        return (c[1] >= 157 && c[0] >= 45 && c[2] <= 88 && c[1] > c[2] + 105) ||
+               (c[0] >= 234 && c[1] < 58 && c[2] < 26);
+    };
+    const auto missing = [](cv::Vec3b c) {
+        return c[0] >= 27 && c[0] <= 108 && c[1] >= 24 && c[1] <= 96 &&
+               c[2] >= 71 && c[2] <= 149 && c[2] > c[1] + 25 && c[2] > c[0] + 19;
+    };
+    const auto red = [](cv::Vec3b c) { return c[0] > 170 && c[1] < 67 && c[2] < 95 && c[2] >= 18; };
+    vector<double> samples;
+    for (int y = 47; y + 9 < hud.rows; ++y) {
+        const auto *row = hud.ptr<cv::Vec3b>(y);
+        for (int x = 0; x + 76 < hud.cols; ++x) {
+            if (!filled(row[x]) && !missing(row[x]) && !red(row[x]))
+                continue;
+            const int start = x;
+            int bright = 0, dark = 0, end = x, edge = x;
+            for (; x < hud.cols && x - end <= 5; ++x) {
+                if (filled(row[x])) {
+                    if (dark > 10)
+                        break;
+                    ++bright;
+                    edge = x + 1;
+                } else if (missing(row[x]))
+                    ++dark;
+                else if (dark > 10 && red(row[x]))
+                    break;
+                else if (!red(row[x]))
+                    continue;
+                end = x + 1;
+            }
+            const int width = end - start;
+            if (width < 77 || width > 114 || std::abs((start + end) / 2 - cx) > 20 ||
+                bright + dark < .67 * width || (bright < 5 && dark < 62))
+                continue;
+            cv::Mat green, digits;
+            cv::inRange(hud(cv::Rect((start + end) / 2 - 22, y - 21, 44, 20)),
+                        cv::Scalar(205, 205, 205), cv::Scalar(255, 255, 255), digits);
+            if (cv::countNonZero(digits) < 38)
+                continue;
+            cv::inRange(hud(cv::Rect(start, y - 47, width, 27)), cv::Scalar(0, 155, 0),
+                        cv::Scalar(109, 255, 123), green);
+            if (cv::countNonZero(green) < 70)
+                continue;
+            samples.push_back(bright < 5 ? 0. : double(edge - start) / width);
+            break;
+        }
+    }
+    if (samples.size() < 3)
+        return {};
+    std::ranges::sort(samples);
+    const auto median = samples[samples.size() / 2];
+    if (std::ranges::count_if(samples, [=](double n) { return std::abs(n - median) < .07; }) < 3)
+        return {};
+    return median;
+}
+
+void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
+    scene.ammoEmpty = false;
+    scene.playerHealth.reset();
+    const double sx = rgb.cols / 1600., sy = rgb.rows / 900.;
+    const int cx = cvRound(player.x / 1.2), cy = cvRound(player.y / 1.2);
+    const cv::Rect area = cv::Rect(cx - 86, cy - 215, 173, 180) & cv::Rect(0, 0, 1600, 900);
+    if (area.width < 84 || area.height < 50)
+        return;
+    const cv::Rect src(cv::Point(cvRound(area.x * sx), cvRound(area.y * sy)),
+                       cv::Point(cvRound(area.br().x * sx), cvRound(area.br().y * sy)));
+    if (src.empty())
+        return;
+    cv::Mat hud;
+    cv::resize(rgb(src), hud, area.size());
+    scene.ammoEmpty = emptyAmmoBar(hud, cx - area.x);
+    scene.playerHealth = healthFraction(hud, cx - area.x);
+}
+
 struct Vision::Impl {
     vector<std::shared_ptr<Net>> nets;
     Input small, large;
@@ -362,6 +647,8 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         cv::Rect roi(c[0], c[1], c[2], c[3]);
         if (key == "lobby_menu")
             roi |= cv::Rect(1690, 0, 230, 156);
+        if (key == "powerpoint")
+            roi |= cv::Rect(1300, 0, 120, 94);
         const auto image = picture("images/" + file + ".png");
         cv::Mat scaled;
         cv::resize(image, scaled, {}, .5, .5, cv::INTER_AREA);
@@ -393,29 +680,62 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     auto &b = v.cfg.at("bot");
     Scene s;
     double start = now();
+    if (ui) {
+        const auto &buttons = v.cfg.at("buttons");
+        s.battleHud = superControl(rgb, vec(buttons.at("super"))) ||
+                      (joystickRing(rgb, vec(buttons.at("movement_joystick")), false) &&
+                       joystickRing(rgb, vec(buttons.at("attack")), true));
+        s.timing["hud_ms"] = (now() - start) * 1000;
+    }
     cv::Mat screen;
     const auto detectUi = [&](bool beforeInference) -> string {
-        if (screen.empty()) {
+        const bool battleCheck = beforeInference && s.battleHud;
+        if (!battleCheck && screen.empty()) {
             cv::resize(rgb, screen, {960, 540}, 0, 0, cv::INTER_AREA);
             cv::cvtColor(screen, screen, cv::COLOR_RGB2GRAY);
         }
-        string best;
+        string best, roster;
+        std::optional<V> rosterPoint;
         std::optional<V> playButton;
         bool lookedForPlay = false;
+        bool powerPoints = false;
         double threshold = std::max(beforeInference ? .88 : .82, b.value("state_detection_confidence", .75));
         for (const auto &pat : v.patterns) {
+            if (beforeInference && s.battleHud && pat.name != "brawl_pass_house")
+                continue;
             if (beforeInference && pat.name != "lobby_menu" && pat.name != "brawl_pass_house" &&
                 pat.name != "brawler_menu_search" && pat.name != "brawler_menu_heart" &&
-                pat.name != "loading_logo" && pat.name != "exit_match_making")
+                pat.name != "loading_logo" && pat.name != "exit_match_making" && pat.name != "powerpoint")
                 continue;
-            const auto rect = pat.roi & cv::Rect(0, 0, screen.cols, screen.rows);
+            const auto rect = pat.roi & cv::Rect(0, 0, 960, 540);
             if (rect.width < pat.img.cols || rect.height < pat.img.rows)
                 continue;
-            cv::Mat result;
-            cv::matchTemplate(screen(rect), pat.img, result, cv::TM_CCOEFF_NORMED);
+            cv::Mat result, region;
+            if (battleCheck) {
+                const auto source = [&](cv::Point p) {
+                    return cv::Point(cvRound(p.x * rgb.cols / 960.), cvRound(p.y * rgb.rows / 540.));
+                };
+                const cv::Rect crop(source(rect.tl()), source(rect.br()));
+                if (crop.empty())
+                    continue;
+                cv::resize(rgb(crop), region, rect.size(), 0, 0, cv::INTER_AREA);
+                cv::cvtColor(region, region, cv::COLOR_RGB2GRAY);
+            } else
+                region = screen(rect);
+            cv::matchTemplate(region, pat.img, result, cv::TM_CCOEFF_NORMED);
             double score = 0;
             cv::Point match;
             cv::minMaxLoc(result, nullptr, &score, nullptr, &match);
+            if (pat.name == "powerpoint") {
+                powerPoints = score >= .84;
+                continue;
+            }
+            if (score >= .88 && (pat.name == "brawler_menu_search" || pat.name == "brawler_menu_heart")) {
+                if (roster.empty() || pat.name == "brawler_menu_search")
+                    roster = pat.name;
+                if (pat.name == "brawler_menu_search")
+                    rosterPoint = V(2 * (rect.x + match.x) + pat.img.cols, 2 * (rect.y + match.y) + pat.img.rows);
+            }
             if (score > threshold) {
                 if (pat.name == "lobby_menu") {
                     if (!lookedForPlay) {
@@ -432,44 +752,109 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
                                   : V(2 * (rect.x + match.x) + pat.img.cols, 2 * (rect.y + match.y) + pat.img.rows);
             }
         }
-        return best;
+        if (powerPoints && roster.empty() && (best.empty() || best == "brawl_pass_house" || best == "go_back_arrow")) {
+            const auto select = cv::Rect(73 * rgb.cols / 960, 475 * rgb.rows / 540,
+                                         145 * rgb.cols / 960, 32 * rgb.rows / 540);
+            cv::Mat hsv, yellow;
+            cv::cvtColor(rgb(select), hsv, cv::COLOR_RGB2HSV);
+            cv::inRange(hsv, cv::Scalar(18, 170, 190), cv::Scalar(37, 255, 255), yellow);
+            if (cv::countNonZero(yellow) >= .64 * yellow.total())
+                return "powerpoint";
+        }
+        if (roster.empty() || (best != "brawl_pass_house" && best != "brawler_menu_search" &&
+                               best != "brawler_menu_heart"))
+            return best;
+        cv::Mat color, hsv, white, red, redWrap;
+        cv::resize(rgb, color, {960, 540}, 0, 0, cv::INTER_AREA);
+        cv::inRange(color(cv::Rect(4, 514, 550, 20)), cv::Scalar(237, 237, 237), cv::Scalar(255, 255, 255), white);
+        if (cv::countNonZero(white) >= .9 * white.total())
+            return "brawler_search_input";
+        cv::cvtColor(color(cv::Rect(841, 5, 35, 38)), hsv, cv::COLOR_RGB2HSV);
+        cv::inRange(hsv, cv::Scalar(0, 180, 160), cv::Scalar(12, 255, 255), red);
+        cv::inRange(hsv, cv::Scalar(174, 180, 160), cv::Scalar(179, 255, 255), redWrap);
+        cv::bitwise_or(red, redWrap, red);
+        if (cv::countNonZero(red) >= .26 * red.total()) {
+            s.menuPoint = V(1716, 48);
+            cv::Mat edge;
+            cv::inRange(screen(cv::Rect(174, 89, 150, 6)), cv::Scalar(0), cv::Scalar(43), edge);
+            return cv::countNonZero(edge) >= .25 * edge.total() ? "brawler_search_results" : "brawler_search_empty";
+        }
+        s.menuPoint = rosterPoint;
+        return roster;
     };
     const auto clearAbilities = [&] {
         v.previousAbilities = {};
         v.previousBattleFrame = -1;
     };
     if (ui) {
+        const double before = now();
         const auto menu = detectUi(true);
-        s.timing["screen_ms"] = (now() - start) * 1000;
+        s.timing["screen_ms"] = (now() - before) * 1000;
         if (!menu.empty()) {
             s.state = menu;
             clearAbilities();
-            s.timing["total_ms"] = s.timing["screen_ms"];
+            s.timing["total_ms"] = (now() - start) * 1000;
             return s;
         }
     }
     double prepStart = now();
     v.small.prepare(rgb, 640, 384);
     s.timing["prepare_ms"] = (now() - prepStart) * 1000;
+    struct Inference {
+        vector<Ort::Value> outputs;
+        double prepareMs, runMs;
+    };
+    const auto infer = [&](Net &net, bool terrain) -> Inference {
+        const double before = now();
+        if (terrain)
+            v.large.prepare(rgb, 832, 480);
+        const double prepared = now();
+        auto output = net.run(terrain ? v.large : v.small);
+        return {std::move(output), (prepared - before) * 1000, (now() - prepared) * 1000};
+    };
+    std::future<Inference> terrainInference;
+    if (ui && s.battleHud && std::thread::hardware_concurrency() >= 12) {
+        const auto terrain = std::ranges::find_if(v.nets, [](const auto &net) {
+            return net->provider == "cpu" && net->meta["handler"] == "terrain";
+        });
+        if (terrain != v.nets.end())
+            terrainInference = std::async(std::launch::async, [&infer, net = *terrain] { return infer(*net, true); });
+    }
     double post = 0;
     for (auto &n : v.nets) {
         bool terrain = n->meta["handler"] == "terrain";
         if (ui && n->meta["id"] != "mainInGameModel" && !s.get("player"))
             continue;
-        if (terrain) {
-            double prepare = now();
-            v.large.prepare(rgb, 832, 480);
-            s.timing["prepare_ms"] = s.timing.at("prepare_ms").get<double>() + (now() - prepare) * 1000;
-        }
+        auto [r, prepareMs, runMs] = terrain && terrainInference.valid() ? terrainInference.get() : infer(*n, terrain);
+        if (terrain)
+            s.timing["prepare_ms"] = s.timing.at("prepare_ms").get<double>() + prepareMs;
         auto &i = terrain ? v.large : v.small;
-        double before = now();
-        auto r = n->run(i);
         double after = now();
-        s.timing[n->meta["id"].get<string>()] = (after - before) * 1000;
+        s.timing[n->meta["id"].get<string>()] = runMs;
         if (!terrain) {
             pose(s, n->meta, i, r.at(0), b.value("entity_detection_confidence", .55), t);
-            if (n->meta["id"] == "mainInGameModel")
+            if (n->meta["id"] == "mainInGameModel") {
                 resolveOpposingSpawnables(s, rgb);
+                if (ui && !s.battleHud) {
+                    const auto menu = detectUi(false);
+                    const bool namedResult = menu == "victory" || menu == "defeat" || menu == "draw" ||
+                                             menu == "1st" || menu == "2nd" || menu == "3rd" ||
+                                             menu == "3rd_alt" || menu == "4th";
+                    const bool safeExit = menu != "showdown_exit" || defeatBanner(rgb);
+                    const bool ambiguous = menu == "showdown_exit" || menu.starts_with("brawler_");
+                    if (!namedResult && showdownResult(rgb)) {
+                        s.state = "showdown_result";
+                        s.menuPoint.reset();
+                    } else if (!menu.empty() && safeExit && (!s.get("player") || !ambiguous))
+                        s.state = menu;
+                    else
+                        s.menuPoint.reset();
+                    clearAbilities();
+                    s.timing["post_ms"] = (now() - after) * 1000;
+                    s.timing["total_ms"] = (now() - start) * 1000;
+                    return s;
+                }
+            }
         } else {
             check(r.size() == 2 && r[0].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(i.w * i.h) &&
                       r[1].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(i.w * i.h),
@@ -504,21 +889,6 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     s.timing["post_ms"] = post * 1000;
     if (auto p = s.get("player")) {
         s.state = "match";
-        if (ui) {
-            const auto &buttons = v.cfg.at("buttons");
-            cv::Mat full;
-            cv::resize(rgb, full, {1920, 1080});
-            s.battleHud = joystickRing(full, vec(buttons.at("movement_joystick")), false) &&
-                          (joystickRing(full, vec(buttons.at("attack")), true) ||
-                           superControl(full, vec(buttons.at("super"))));
-            if (!s.battleHud) {
-                const auto menu = detectUi(false);
-                s.state = menu.empty() ? "unknown" : menu;
-                clearAbilities();
-                s.timing["total_ms"] = (now() - start) * 1000;
-                return s;
-            }
-        }
         auto ready = [&](string key, cv::Scalar lo, cv::Scalar hi) {
             const auto &c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);
             const V center = vec(v.cfg["buttons"].at(key));
@@ -551,6 +921,15 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         s.gadget = recent && v.previousAbilities[2] && raw[2];
         v.previousAbilities = raw;
         v.previousBattleFrame = t;
+        if (ui) {
+            readBallHud(rgb, s);
+            readPlayerHud(rgb, p->p, s);
+        }
+        if (ui && v.cfg.at("native").value("pathfinding", false) && !s.terrain.empty()) {
+            const double before = now();
+            s.projectiles = readProjectiles(rgb, s, p->p);
+            s.timing["projectiles_ms"] = (now() - before) * 1000;
+        }
         for (int y = -120; y <= 120; y += 8)
             for (int x = -120; x <= 120; x += 8) {
                 int u = int((p->p.x + x) * s.terrain.cols / 1920),
@@ -561,11 +940,8 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             }
     } else {
         clearAbilities();
-        if (ui) {
-            const auto menu = detectUi(false);
-            if (!menu.empty())
-                s.state = menu;
-        }
+        if (terrainInference.valid())
+            terrainInference.wait();
     }
     s.timing["total_ms"] = (now() - start) * 1000;
     return s;
@@ -616,6 +992,20 @@ V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene
     for (size_t i = 0; i < dx.size(); i++)
         agree += len(V(dx[i], dy[i]) - shift) < 1.6;
     return agree >= .65 * dx.size() ? shift * 6 : V{};
+}
+
+V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene) {
+    if (scene.state != "match") {
+        background.release();
+        return {};
+    }
+    cv::Mat reduced = scene.preview, gray;
+    if (reduced.empty())
+        cv::resize(rgb, reduced, {320, 180}, 0, 0, cv::INTER_AREA);
+    cv::cvtColor(reduced, gray, cv::COLOR_RGB2GRAY);
+    const V shift = estimateCamera(background, gray, scene);
+    background = std::move(gray);
+    return shift;
 }
 
 J chooseModel(string id, fs::path candidate, bool rollback) {

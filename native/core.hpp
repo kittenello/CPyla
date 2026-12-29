@@ -44,14 +44,22 @@ enum class Tile : uint8_t {
     damage = 12,
     gas = 14
 };
+struct ProjectileObservation {
+    V point{}, axis{};
+};
 struct Scene {
     vector<Object> units;
+    vector<ProjectileObservation> projectiles;
     cv::Mat1b terrain;
+    cv::Mat preview;
     bool gadget = false, super = false, hyper = false;
     bool battleHud = true;
+    bool ammoEmpty = false;
+    std::optional<double> playerHealth;
+    bool ballGame = false, carryingBall = false;
     V gas{};
     string state = "unknown";
-    std::optional<V> menuPoint;
+    std::optional<V> menuPoint, ownGoal;
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
     bool blocked(V a, V b, bool shot = false, double radius = 22, bool avoidGas = true) const;
@@ -70,7 +78,9 @@ struct Vision {
     Scene run(const cv::Mat &rgb, double t, bool ui = true);
 };
 cv::Mat picture(fs::path path);
+void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
 V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene);
+V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene);
 struct Tracker {
     vector<Object> last;
     int next = 1;
