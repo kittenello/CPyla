@@ -70,7 +70,8 @@ void volleys(const J &cfg, const J &fighter) {
               "evade a volley on the side away from the second shot");
         auto safe = arena();
         safe.projectiles = {{{960, 450}, {0, 1}, ally}};
-        check(brain.decide(safe, 1.31, plain, "shelly", fighter, cfg).reason != evading,
+        check(brain.decide(safe, 1.248, plain, "shelly", fighter, cfg).reason != evading &&
+                  brain.decide(safe, 1.31, plain, "shelly", fighter, cfg).reason != evading,
               "do not extend a dodge on an allied shot");
         return result.move;
     };

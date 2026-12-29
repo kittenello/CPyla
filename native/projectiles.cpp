@@ -85,7 +85,10 @@ struct Threat {
 V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred, double t, V camera,
                           double frameAge) {
     const double dt = t - projectileAt;
-    if (projectileAt >= 0 && dt > 0 && dt < .015 && !scene.projectiles.empty() && !projectileTracks.empty()) {
+    const bool possibleThreat = std::ranges::any_of(scene.projectiles, [](const auto &shot) {
+        return shot.side != ProjectileSide::ally;
+    });
+    if (projectileAt >= 0 && dt > 0 && dt < .015 && possibleThreat && !projectileTracks.empty()) {
         // Accumulate displacement until it exceeds frame-to-frame detection jitter.
         for (auto &track : projectileTracks)
             track.sample.point += camera;
@@ -133,7 +136,8 @@ V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred,
         return worst + .3 * (sum - worst);
     };
     const auto safe = [&](V step) {
-        if ((scene.carryingBall || t < ballHeldUntil) && scene.headsToGoal(player.p, step))
+        if ((scene.carryingBall || t < ballHeldUntil) &&
+            (scene.headsToGoal(player.p, step) || crossesOwnGoal(player.p, step)))
             return false;
         if (healing)
             for (const auto &enemy : tracks.last) {

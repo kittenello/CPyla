@@ -93,6 +93,16 @@ void ballContracts() {
     s.terrain.col(260).setTo(int(Tile::wall));
     auto blocked = step(pass, 3.2);
     check(blocked.actions.empty() && len(blocked.move) < 1, "do not dribble through our own net");
+    s.ownGoal = V(960, 530);
+    check(s.headsToGoal(me, {0, -96}) && !s.headsToGoal(me, {96, 0}),
+          "crossing the line is unsafe even if the endpoint is farther away");
+    s.playerHealth = .3;
+    step(pass, 3.3);
+    s.ownGoal.reset();
+    s.units[1] = {"enemy", {960, 770}};
+    auto lostGoal = step(pass, 3.4);
+    check(lostGoal.actions.empty() && len(lostGoal.move) < 1, "keep protecting the line through HUD loss");
+    s.playerHealth.reset();
     s.terrain.setTo(0);
     s.ownGoal = V(1310, 940);
     s.units = {{"player", me}, {"ball", {940, 250}}, {"enemy", {945, 250}}};

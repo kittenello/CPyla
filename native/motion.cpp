@@ -236,10 +236,15 @@ static V findCover(const Scene &scene, V from, V preferred, double range) {
 bool Scene::headsToGoal(V from, V step) const {
     if (ownGoal) {
         const auto toGoal = *ownGoal - from;
+        if (std::abs(step.y) > 1e-6) {
+            const double crossing = toGoal.y / step.y;
+            if (crossing >= 0 && crossing <= 1 && std::abs(step.x * crossing - toGoal.x) < 365)
+                return true;
+        }
         if (toGoal.dot(step) > 0 && len(step - toGoal) + 1 < len(toGoal))
             return true;
     }
-    return ballGame && from.y >= 660 && step.y > 1;
+    return ballGame && step.y > 1;
 }
 
 static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t,
@@ -641,7 +646,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (carrying) {
         d = playBall(s, *p, t);
         d.cancelKick = unsafeKick;
-        const bool protectingGoal = s.ownGoal && len(*s.ownGoal - me) < 510;
+        const bool protectingGoal = ballGoal && (s.ownGoal || s.ballGame) && len(*ballGoal - me) < 510;
         const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
         if (!healing || !script.commands.empty() || kicking || protectingGoal) {
             if (!kicking && s.nearTile(me, Tile::gas, 24) && s.blocked(me, me)) {
