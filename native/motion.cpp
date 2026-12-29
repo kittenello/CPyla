@@ -156,6 +156,31 @@ static V findFiringPosition(const Scene &scene, V from, V enemy, double range, d
     return best;
 }
 
+static std::optional<V> indirectCover(const Scene &s, V from, V enemy, double range, double safe) {
+    if (s.blocked(from, enemy, true) && !s.blocked(from, from))
+        return V{};
+    const V ahead = norm(enemy - from, 1), side(-ahead.y, ahead.x);
+    std::optional<V> best;
+    double bestCost = INFINITY;
+    for (V direction : {side, -side, norm(side - ahead, 1), norm(-side - ahead, 1),
+                        norm(side + ahead, 1), norm(ahead - side, 1), -ahead}) {
+        for (double distance : {72., 120., 168.}) {
+            const auto step = direction * distance;
+            const auto to = from + step;
+            const double remaining = len(to - enemy);
+            if (remaining > range || remaining < std::min(safe, len(from - enemy)) ||
+                !s.blocked(to, enemy, true) || !clearEscape(s, from, step))
+                continue;
+            const auto cost = distance + .35 * std::abs(remaining - .8 * range);
+            if (cost < bestCost) {
+                bestCost = cost;
+                best = step;
+            }
+        }
+    }
+    return best;
+}
+
 static V findCover(const Scene &scene, V from, V preferred, double range) {
     vector<V> threats;
     const double radius = std::clamp(range * .85, 230., 380.);
@@ -689,6 +714,21 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
     return d;
 }
 
+static bool clearApproach(const Scene &s, V from, const Object &target, double range, double reach) {
+    const V offset = target.p - from;
+    if (!s.playerHealth || *s.playerHealth < .72 || *s.playerHealth > 1 || s.terrain.empty() ||
+        len(offset) <= range || len(offset) > reach || reach - len(offset) > range || target.confidence < .65)
+        return false;
+    const V end = from + norm(offset, reach);
+    if (s.blocked(from, end))
+        return false;
+    for (auto &u : s.units)
+        if (&u != &target && (u.kind == "enemy" || u.kind == "enemy_spawnable") &&
+            (len(u.p - end) < 280 || len(u.p - target.p) < 280))
+            return false;
+    return true;
+}
+
 Decision Brain::decide(Scene &s, double t, const Script &script, const string &name, const J &info,
                        const J &opts, V camera, double frameAge) {
     Decision d;
@@ -704,10 +744,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     auto &style = script.name;
     bool rush = style.starts_with("universal_smart"), survive = style.starts_with("showdown_survivor"),
          team = style.starts_with("team_showdown"), follower = style.starts_with("follower");
-    double safe = info.at("safe_range"), range = info.at("attack_range"), sr = info.at("super_range"),
-           charge = info.at("hold_attack");
-    bool lob = info.value("ignore_walls_for_attacks", false);
+    const auto parameter = [&](const char *key) {
+        auto it = info.find(key);
+        const double value = it != info.end() && it->is_number() ? it->get<double>() : -1;
+        return value >= 0 && value <= 10000 ? value : -1.;
+    };
+    const double safe = parameter("safe_range"), range = parameter("attack_range"),
+                 sr = parameter("super_range"), charge = parameter("hold_attack");
+    const bool lob = info.contains("ignore_walls_for_attacks") && info["ignore_walls_for_attacks"] == true;
     const bool terrainAware = opts.value("pathfinding", false) && !s.terrain.empty();
+    const bool melee = range <= 256 && safe == 0 && charge == 0;
+    const bool indirect = lob && safe > 0 && charge == 0;
     const bool longRange = terrainAware && range >= 520 && safe > 0 && !lob;
     const Object *ball = nullptr;
     for (const auto &unit : s.units)
@@ -793,10 +840,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         emit("cancel_attack");
         hold = -1;
     }
+    if (range <= 0 || safe < 0 || safe > range || charge < 0) {
+        d.protectAttack = true;
+        hold = -1;
+        d.reason = "incomplete combat data";
+        if (s.nearTile(me, Tile::gas, 24) && s.blocked(me, me))
+            d.move = escapeGas(s, me);
+        return d;
+    }
     const bool releaseExpiredHold = hold >= 0 &&
                                     t - hold >= charge + opts.value("hold_extra", 1.5);
     if (releaseExpiredHold) {
-        emit("up");
+        emit("cancel_attack");
+        d.protectAttack = true;
         hold = -1;
     }
     const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
@@ -875,6 +931,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             return;
         if (charge > 0) {
             if (hold < 0) {
+                if (s.ammoEmpty) {
+                    d.waitedForAmmo = true;
+                    return;
+                }
                 d.aim = norm(*shot, 95);
                 hold = t;
                 d.chargeLimit = charge + opts.value("hold_extra", 1.5);
@@ -896,6 +956,28 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         attackAt = t;
         emit("attack");
     };
+    const auto type = info.contains("super_type") && info["super_type"].is_string()
+                          ? info["super_type"].get<string>()
+                          : "";
+    const bool mobile = type == "charge" || type == "dash";
+    const bool ignoresWalls = info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
+    const auto canSuper = [&] {
+        if (d.protectAttack || !s.super || hold >= 0 || !real || sr < 0 ||
+            (superAt >= 0 && t - superAt < opts.value("super_interval", 0.)))
+            return false;
+        if (mobile)
+            return melee && terrainAware && clearApproach(s, me, *enemy, range, sr);
+        if (!ignoresWalls && s.blocked(me, enemy->p, true))
+            return false;
+        return type == "spawnable" || type == "other" ||
+               ((type == "damage" || type == "other_target") && distance <= sr);
+    };
+    const auto useSuper = [&] {
+        if (mobile || (type == "damage" && !ignoresWalls && sr >= 300))
+            d.superAim = norm(delta, 95);
+        emit("super");
+        superAt = t;
+    };
     if (!script.commands.empty()) {
         for (auto &line : script.commands) {
             if (line.starts_with("movement")) {
@@ -903,8 +985,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = V(std::stoi(line.substr(pos + 1)), std::stoi(line.substr(comma + 1)));
             } else if (line == "attack()")
                 attack();
-            else if (!d.protectAttack && real && s.super && line == "use_super()")
-                emit("super");
+            else if (line == "use_super()" && canSuper())
+                useSuper();
             else if (!d.protectAttack && real && s.hyper && line == "use_hypercharge()")
                 emit("hypercharge");
             else if (!d.protectAttack && real && s.gadget && line == "use_gadget()")
@@ -912,19 +994,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         }
     } else {
         if (enemy) {
-            string type = info.value("super_type", "damage");
-            const bool superIgnoresWalls = info.value("ignore_walls_for_supers", false);
-            if (!d.protectAttack && s.super && hold < 0 && real &&
-                (superAt < 0 || t - superAt >= opts.value("super_interval", 0.)) &&
-                (superIgnoresWalls || !s.blocked(me, enemy->p, true)) &&
-                (distance <= sr || type == "spawnable" || type == "other" ||
-                 ((name == "stu" || name == "surge") && type == "charge" && distance <= sr + range))) {
+            if (canSuper()) {
                 if (s.hyper)
                     emit("hypercharge");
-                if (type == "damage" && !superIgnoresWalls && sr >= 300)
-                    d.superAim = norm(delta, 95);
-                emit("super");
-                superAt = t;
+                useSuper();
             }
             if (shot) {
                 if (!d.protectAttack && real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
@@ -936,12 +1009,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             d.move = distance > safe ? delta : -delta;
             if (rush) {
                 double inner = longRange                   ? std::max(.87 * safe, .54 * range)
+                               : melee                     ? 0
                                : lob                       ? .45 * range
                                : range <= 256              ? 0
                                : safe == 0 && range <= 350 ? 0
                                : range >= 600              ? .35 * range
                                                            : std::max(.5 * safe, .30 * range);
                 double outer = longRange                   ? .88 * range
+                               : melee                     ? .40 * range
                                : lob                       ? .55 * range
                                : range <= 256              ? .40 * range
                                : safe == 0 && range <= 350 ? .25 * range
@@ -973,7 +1048,24 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
                 }
             }
-            if (terrainAware && !targetLineClear && distance <= range) {
+            if (d.protectAttack)
+                d.reason = releaseExpiredHold ? "charge timed out" : "protecting ball pickup";
+            else if (d.waitedForAmmo)
+                d.reason = "waiting for ammo";
+            else if (hold >= 0)
+                d.reason = "charging attack";
+            else if (mobile && len(d.superAim) > 1)
+                d.reason = "closing with a directed super";
+            else if (shot)
+                d.reason = "target in range";
+            else
+                d.reason = targetLineClear ? "closing on target" : "blocked firing line";
+            if (terrainAware && indirect && shot) {
+                if (auto cover = indirectCover(s, me, enemy->p, range, safe)) {
+                    d.move = *cover;
+                    d.reason = len(*cover) > 1 ? "seeking cover for indirect fire" : "firing from cover";
+                }
+            } else if (terrainAware && !targetLineClear && distance <= range) {
                 const double keepDistance = longRange ? std::min(distance, .52 * range) : 0;
                 if (const auto flank = findFiringPosition(s, me, enemy->p, range, keepDistance); len(flank) > 1) {
                     d.move = flank;
@@ -1146,6 +1238,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
         if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && d.reason != "taking cover from multiple enemies" &&
+            d.reason != "seeking cover for indirect fire" &&
             d.reason != "recovering from no movement") {
             const double angle = std::atan2(heading.cross(desired), heading.dot(desired));
             const double turn = (15. + 500. * elapsed) * (CV_PI / 180.);

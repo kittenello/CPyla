@@ -209,6 +209,7 @@ void replayContracts(const J &cfg) {
 }
 } // namespace
 void hudContracts();
+void combatContracts();
 void offlineTests() {
     const auto cfg = settings("cfg");
     replayContracts(cfg);
@@ -216,5 +217,6 @@ void offlineTests() {
     inputTiming(cfg);
     attackLifetime(cfg);
     hudContracts();
+    combatContracts();
     std::cout << "Replay contracts OK\n";
 }
