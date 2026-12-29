@@ -95,6 +95,28 @@ void attackLifetime(const J &cfg) {
     input.clear(4.11, record);
     check(input.controls.active.empty() && sent.back().action == 1 && sent.back().point == center,
           "retry missing up");
+    InputTimeline stationary(cfg.at("buttons"), .32);
+    stationary.submit(held, 4.7, 0, 5, 0, record);
+    stationary.tick(5.15, 0, record);
+    check(stationary.controls.active.contains(2), "slow stationary frame cancelled a valid charge early");
+    stationary.tick(5.35, 0, record);
+    check(stationary.controls.active.empty() && stationary.interruptedCharge == 4.7,
+          "the timeout must report which charge was interrupted");
+    Brain newer;
+    newer.hold = 5.4;
+    newer.syncCharge(stationary.interruptedCharge);
+    check(newer.hold == 5.4, "a delayed timeout must not cancel a newer charge");
+    Decision bridge;
+    bridge.input = InputIntent::bridge;
+    input.submit(tap, 6, 0, 6, 0, record);
+    input.submit(bridge, 6.028, 0, 6.028, 0, record);
+    check(sent.back().point == center && sent.back().action == 1, "cancel before flushing a coincident shot");
+    auto recovery = replay("tests/replays/stalled_charge.json", cfg);
+    check(!recovery["frames"][3]["holding"].get<bool>() &&
+              recovery["frames"][4]["actions"] == J::array({"down"}) &&
+              std::ranges::count_if(recovery["touches"], [](const J &e) {
+                  return e.at("id") == 2 && e.at("action") == 0;
+              }) == 2, "resume charging after a video stall");
 }
 void inputTiming(const J &cfg) {
     for (const double maxAge : {.18, .32}) {
@@ -108,7 +130,7 @@ void inputTiming(const J &cfg) {
         Decision run;
         double t = 10;
         for (int i = 0; i < 120; ++i) {
-            t += std::array{.033, .067, .100, .125, .150, .193, .214, .12}[i % 8];
+            t += std::array{.033, .214, .067, .100, .125, .150, .193, .12}[i % 8];
             advance(t);
             run.move = i % 2 ? V(80, 60) : V(60, 80);
             input.submit(run, t - .045, 5, t, 5, record);

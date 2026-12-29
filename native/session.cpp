@@ -484,6 +484,7 @@ struct Session {
                             return d;
                         }
                         missing = now();
+                        brain.syncCharge(f.interruptedCharge);
                         auto choice = brain.decide(s, f.received, script, name, catalog.at(name), native, shift,
                                                    now() - f.received);
                         stat["warning"] = "";
@@ -546,6 +547,7 @@ J styles(const J &config) {
 void validate(J &cfg) {
     auto &n = cfg.at("native");
     check(n.value("estimate_trophies", J(false)).is_boolean(), "Expected estimate_trophies checkbox");
+    check(n.value("confirm_recovery", J(true)).is_boolean(), "Expected confirm_recovery checkbox");
     for (string k : {"confirmed", "menu", "nvdec", "tracking", "predictive_aim", "pathfinding",
                      "game_objects", "objectives", "target_lock"})
         check(n.at(k).is_boolean(), "Expected checkbox " + k);

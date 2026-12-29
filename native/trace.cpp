@@ -388,6 +388,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             Decision d;
             auto &s = sample.scene;
             advance(t);
+            brain.syncCharge(timeline.interruptedCharge);
             if (sample.generation > generation) {
                 generation = sample.generation;
                 reset(t);
@@ -448,6 +449,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 timeline.submit(d, received, generation, t, generation, record);
             }
             timeline.tick(t, generation, record);
+            brain.syncCharge(timeline.interruptedCharge);
             auto detail = d.json();
             detail["t"] = t;
             detail["state"] = flow.state;

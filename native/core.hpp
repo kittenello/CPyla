@@ -159,6 +159,10 @@ struct Brain {
     int strafeSide = 1;
     int target = 0;
     std::mt19937 rng{41};
+    void syncCharge(double interrupted) {
+        if (hold >= 0 && hold == interrupted)
+            hold = -1;
+    }
     void suspend(double t, bool inMatch);
     V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
     Decision playBall(const Scene &, const Object &player, double t);
@@ -172,6 +176,7 @@ struct Frame {
     int64_t pts = 0;
     cv::Mat rgb;
     string serial;
+    double interruptedCharge = -1;
 };
 struct Event {
     int pointer, action;
@@ -203,6 +208,7 @@ struct InputTimeline {
     uint64_t generation;
     double deadline = -1;
     double lastMove = -1, cadence = 0;
+    double chargeSource = -1, interruptedCharge = -1;
     int timeouts = 0, rejected = 0;
     explicit InputTimeline(const J &buttons, double maxAge, uint64_t generation = 0);
     void clear(double t, const EventSink &send);

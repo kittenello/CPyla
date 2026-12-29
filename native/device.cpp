@@ -311,6 +311,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
             std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0, clearances = 0;
             std::atomic<double> inputAge = 0;
+            std::atomic<double> interruptedCharge = -1;
             std::deque<double> decisions, deliveries;
             std::mutex statsLock;
             int processed = 0;
@@ -420,6 +421,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         } else
                             timeline.tick(t, current, send);
                         stale = timeline.rejected;
+                        interruptedCharge = timeline.interruptedCharge;
                         moveTimeouts = timeline.timeouts;
                     }
                     timeline.clear(now(), send);
@@ -449,6 +451,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                 lock.unlock();
                 if (f.generation != generation)
                     continue;
+                f.interruptedCharge = interruptedCharge.load();
                 auto d = decide(f, gen);
                 double age = (now() - f.received) * 1000;
                 processed++;

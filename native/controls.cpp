@@ -19,8 +19,9 @@ void Controls::guard(const Decision &d, double t) {
     const auto has = [&](const string &action) {
         return std::ranges::find(d.actions, action) != d.actions.end();
     };
-    if (d.cancelKick && attack == Attack::kick) {
-        cancelAttack(t, false);
+    if (d.cancelKick) {
+        if (attack == Attack::kick || d.protectAttack)
+            cancelAttack(t, false);
     } else if (has("kick_ball") && d.aim.y <= -20 && attack != Attack::kick) {
         std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
         chargeDeadline = -1;
@@ -164,6 +165,9 @@ InputTimeline::InputTimeline(const J &buttons, double age, uint64_t initial)
 }
 
 void InputTimeline::clear(double t, const EventSink &send) {
+    if (chargeSource >= 0)
+        interruptedCharge = chargeSource;
+    chargeSource = -1;
     controls.release(t);
     controls.flush(t, send);
     deadline = lastMove = -1;
@@ -188,6 +192,10 @@ void InputTimeline::tick(double t, uint64_t current, const EventSink &send) {
         clear(t, send);
     } else {
         controls.flush(t, send);
+        if (chargeSource >= 0 && controls.attack != Controls::Attack::charging) {
+            interruptedCharge = chargeSource;
+            chargeSource = -1;
+        }
     }
 }
 
@@ -199,20 +207,24 @@ bool InputTimeline::submit(const Decision &d, double received, uint64_t source, 
         return false;
     }
     const double age = t - received;
+    const bool startCharge = std::ranges::find(d.actions, "down") != d.actions.end();
     if (source != current || !std::isfinite(age) || age < 0 || age > maxAge + 1e-9 ||
         d.input == InputIntent::discard) {
         tick(t, current, send);
+        if (source == current && startCharge && std::isfinite(received) && age >= 0)
+            interruptedCharge = received;
         ++rejected;
         return false;
     }
-    if (current == generation && t < deadline && d.input == InputIntent::apply)
-        controls.guard(d, t);
-    tick(t, current, send);
     if (d.input == InputIntent::bridge) {
-        controls.release(t, true);
-        controls.flush(t, send);
+        if (current == generation && t < deadline)
+            controls.release(t, true);
+        tick(t, current, send);
         return false;
     }
+    if (current == generation && t < deadline)
+        controls.guard(d, t);
+    tick(t, current, send);
     const bool moving = len(d.move) > 1;
     if (moving) {
         if (lastMove >= 0) {
@@ -225,9 +237,18 @@ bool InputTimeline::submit(const Decision &d, double received, uint64_t source, 
         cadence = 0;
     }
     // A late sample cannot extend the lease. Only a new accepted command can do so.
-    const double hold = std::clamp(std::max({.9 * maxAge, 2 * age, 1.4 * cadence + .02}), .145, .285);
-    deadline = std::max(received + maxAge, t + (moving ? hold : .035));
+    const double hold = std::clamp(std::max({1.25 * maxAge, 2 * age, 1.4 * cadence + .02}), .145, .285);
     controls.apply(d, t);
+    const bool charging = controls.attack == Controls::Attack::charging;
+    deadline = std::max(received + maxAge, t + (moving || charging ? hold : .035));
+    if (startCharge) {
+        if (charging)
+            chargeSource = received;
+        else
+            interruptedCharge = received;
+    }
+    if (!charging)
+        chargeSource = -1;
     bool issued = false;
     for (const auto &event : controls.pending) {
         if (event.kick)
