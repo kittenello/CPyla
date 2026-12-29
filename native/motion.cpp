@@ -875,6 +875,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr, *crate = nullptr;
     bool hostileNearby = false;
     const bool objectives = opts.value("objectives", false) && script.commands.empty() && !s.terrain.empty();
+    const auto plan = objectives ? planObjective(s,me,range,lob) : ObjectivePlan{};
     const Object *ballAlly = nullptr, *ballEnemy = nullptr;
     double allyToBall = INFINITY, enemyToBall = INFINITY;
     const bool knockout = s.mode == "knockout";
@@ -935,6 +936,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         }
         if (opts.value("target_lock", true))
             cost += 35 * (1 - u.confidence) - (u.id == target ? 36 : 0);
+        if (plan.defendAgainst == &u)
+            cost -= 6000;
         if (cost < score) {
             score = cost;
             enemy = &u;
@@ -1158,7 +1161,21 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
-        if (objectives && cube && cube->confidence >= .65 &&
+        if (!plan.reason.empty()) {
+            if (plan.defendAgainst) {
+                if (!shot)
+                    d.move = plan.move;
+                d.reason = plan.reason;
+            } else if (!shot || s.mode == "hot_zone") {
+                d.move = plan.move;
+                d.reason = plan.reason;
+                if (plan.aim) {
+                    shot = plan.aim;
+                    d.target = target = 0;
+                    attack();
+                }
+            }
+        } else if (objectives && cube && cube->confidence >= .65 &&
             len(cube->p - me) <= 390 && (!enemy || distance > len(cube->p - me) + 180) &&
             !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
@@ -1308,8 +1325,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
         } else
             exploreUntil = 0;
-        const bool pursuing = enemy && distance > len(d.move) &&
-                              norm(delta, 1).dot(norm(d.move, 1)) > .999 && script.commands.empty();
+        const bool pursuing = enemy && distance > len(d.move) && norm(delta, 1).dot(norm(d.move, 1)) > .999 &&
+                              script.commands.empty();
         const auto requested = pursuing ? delta : d.move;
         detour += camera;
         if (len(requested) < 1 || !s.blocked(me, me + requested)) {
@@ -1346,7 +1363,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (script.commands.empty() && terrainAware && len(d.move) > 1) {
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
-        if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && d.reason != "taking cover from multiple enemies" &&
+        if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() && d.reason != "taking cover from multiple enemies" &&
             d.reason != "seeking cover for indirect fire" &&
             d.reason != "going around obstacle" && d.reason != "recovering from no movement") {
             const double angle = std::atan2(heading.cross(desired), heading.dot(desired));

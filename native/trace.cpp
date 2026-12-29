@@ -78,6 +78,27 @@ Scene observations(const J &f) {
     check(!f.contains("state") || f.at("state").is_string(), "state must be a string");
     s.state = f.value("state", "unknown");
     s.mode = f.value("mode", "");
+    for (const string field : {"safes", "zones"}) {
+        const bool heist = field == "safes";
+        auto &objects = heist ? s.safes : s.zones;
+        for (auto &obj : arrayField(f, field, heist ? 2 : 4)) {
+            check(s.mode == (heist ? "heist" : "hot_zone"), field + " require the corresponding mode");
+            if (heist)
+                fields(obj, {"point", "team", "confidence", "confirmed"});
+            else
+                fields(obj, {"point", "owner", "radius", "confidence", "confirmed"});
+            const auto owner = obj.value(heist ? "team" : "owner", "");
+            check(owner == "ally" || owner == "enemy" || (!heist && owner == "neutral"),
+                  "invalid objective owner");
+            const auto side = owner == "ally"    ? Ownership::ally
+                              : owner == "enemy" ? Ownership::enemy
+                                                 : Ownership::neutral;
+            check(!heist || objects.empty() || objects.front().owner != side, "duplicate safe for one team");
+            objects.push_back(
+                {point(obj.at("point"), field), side, number(obj.at("confidence"), 0, 1, "confidence"),
+                 heist ? 0. : number(obj.at("radius"), 20, 960, "zone radius"), flag(obj, "confirmed")});
+        }
+    }
     s.cameraReliable = flag(f, "camera_reliable", true);
     s.mapId = f.value("map_id", "");
     check(s.mapId.size() <= 96, "map_id too long");
@@ -274,6 +295,8 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "send_delay_ms",
                    "state",
                    "mode",
+                   "zones",
+                   "safes",
                    "map_id",
                    "camera_reliable",
                    "hazards",
@@ -396,6 +419,18 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
         return s.terrain.empty() ? 0 : cv::countNonZero(s.terrain == int(tile));
     };
     J hazards = J::array();
+    const auto objectives = [](const vector<Objective> &items) {
+        J list = J::array();
+        for (auto &o : items)
+            list.push_back({{"point", xy(o.point)},
+                            {"radius", o.radius},
+                            {"confirmed", o.confirmed},
+                            {"owner", o.owner == Ownership::ally    ? "ally"
+                                      : o.owner == Ownership::enemy ? "enemy"
+                                                                    : "neutral"},
+                            {"confidence", o.confidence}});
+        return list;
+    };
     for (auto &zone : s.activeHazards)
         hazards.push_back({{"point", xy(zone.point)},
                            {"radius", zone.radius},
@@ -411,6 +446,8 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                                                        : "unknown"}});
     detail["perception"] = {{"screen", s.state},
                             {"mode", s.mode},
+                            {"safes", objectives(s.safes)},
+                            {"zones", objectives(s.zones)},
                             {"controls_observed", s.battleHud},
                             {"movement_hud", s.movementHud},
                             {"centered_movement", s.centeredMovement},

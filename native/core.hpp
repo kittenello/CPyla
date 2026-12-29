@@ -64,6 +64,14 @@ struct Hazard {
     double radius, confidence, lifetime, seen = 0;
     string kind;
 };
+enum class Ownership { neutral, ally, enemy };
+struct Objective {
+    V point;
+    Ownership owner = Ownership::neutral;
+    double confidence = 0, radius = 0;
+    bool confirmed = false;
+    bool reliable() const { return confirmed && confidence >= .75; }
+};
 enum class ProjectileSide { unknown, enemy, ally };
 struct ProjectileObservation {
     V point{}, axis{};
@@ -73,6 +81,7 @@ struct Scene {
     vector<Object> units;
     vector<ProjectileObservation> projectiles;
     vector<Hazard> hazards, activeHazards;
+    vector<Objective> safes, zones;
     bool cameraReliable = true, partialTerrain = false;
     string mapId;
     int rememberedTiles = 0;
@@ -107,6 +116,13 @@ struct Scene {
         return nullptr;
     }
 };
+struct ObjectivePlan {
+    const Object *defendAgainst = nullptr;
+    std::optional<V> aim;
+    V move{};
+    string reason;
+};
+ObjectivePlan planObjective(const Scene &scene, V from, double range, bool indirect);
 struct Vision {
     struct Impl;
     std::shared_ptr<Impl> impl;

@@ -1,0 +1,11 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"hot_zone"},
+    {"t":0.1,"state":"match","tiles":[],"units":[["player",960,540]],"zones":[{"point":[1220,540],"owner":"neutral","radius":110,"confidence":0.96,"confirmed":true}],"mode":"hot_zone"},
+    {"t":0.2,"state":"match","tiles":[],"units":[["player",960,540],["teammate",1230,540]],"zones":[{"point":[1220,540],"owner":"neutral","radius":110,"confidence":0.96,"confirmed":true},{"point":[660,540],"owner":"enemy","radius":110,"confidence":0.96,"confirmed":true}],"mode":"hot_zone"},
+    {"t":0.3,"state":"match","tiles":[],"units":[["player",960,540]],"zones":[{"point":[968,550],"owner":"ally","radius":110,"confidence":0.96,"confirmed":true}],"mode":"hot_zone"},
+    {"t":0.4,"state":"match","tiles":[["wall",1050,0,1100,1080]],"units":[["player",960,540]],"zones":[{"point":[1220,540],"owner":"neutral","radius":110,"confidence":0.96,"confirmed":true}],"mode":"hot_zone"},
+    {"t":0.5,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1080,380]],"zones":[{"point":[1220,540],"owner":"neutral","radius":110,"confidence":0.96,"confirmed":true}],"mode":"hot_zone"}
+  ]
+}

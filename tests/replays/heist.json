@@ -1,0 +1,11 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"heist"},
+    {"t":0.12,"state":"match","tiles":[],"units":[["player",960,540]],"safes":[{"point":[600,540],"team":"ally","confidence":0.99,"confirmed":true},{"point":[1310,540],"team":"enemy","confidence":0.95,"confirmed":false}],"mode":"heist"},
+    {"t":0.28,"state":"match","tiles":[],"units":[["player",960,540]],"safes":[{"point":[600,540],"team":"ally","confidence":0.99,"confirmed":true},{"point":[1310,540],"team":"enemy","confidence":0.95,"confirmed":true}],"mode":"heist"},
+    {"t":0.44,"state":"match","tiles":[],"units":[["player",960,540],["enemy",690,540]],"safes":[{"point":[600,540],"team":"ally","confidence":0.99,"confirmed":true},{"point":[1310,540],"team":"enemy","confidence":0.95,"confirmed":true}],"mode":"heist"},
+    {"t":0.61,"state":"match","tiles":[["wall",1050,480,1080,620]],"units":[["player",960,540]],"safes":[{"point":[600,540],"team":"ally","confidence":0.99,"confirmed":true},{"point":[1310,540],"team":"enemy","confidence":0.95,"confirmed":true}],"mode":"heist"},
+    {"t":0.82,"state":"match","tiles":[],"units":[["player",960,540]],"safes":[{"point":[600,540],"team":"ally","confidence":0.99,"confirmed":true},{"point":[1700,540],"team":"enemy","confidence":0.95,"confirmed":true}],"mode":"heist"}
+  ]
+}
