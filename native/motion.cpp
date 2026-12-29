@@ -1478,7 +1478,8 @@ void Brain::recoverMovement(const Scene &s, Decision &d, double t, V camera) {
         motionSince = t;
         return;
     }
-    motionOrigin += camera;
+    if (s.cameraReliable)
+        motionOrigin += camera;
     if (len(player->p - motionOrigin) >= 8) {
         motionAccepted = true;
         motionOrigin = player->p;

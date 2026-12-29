@@ -67,6 +67,22 @@ void continuityTests(const J &cfg) {
                           "regrab must release, press, then drag");
                 }
             }
+    auto jitter = load("tests/replays/jitter_drag.json");
+    const auto irregular = replayTrace(jitter, cfg);
+    const auto &events = irregular["touches"];
+    const auto &metrics = irregular["metrics"];
+    check(metrics["dropped"] == 2 && metrics["stale"] == 1 && metrics["movement_timeouts"] == 1 &&
+              metrics["movement_retries"] == 1 && metrics["movement_presses"] == 3 &&
+              metrics["movement_releases"] == 3 && metrics["unnecessary_release_fraction"] == 0 &&
+              metrics["reversals_over_120_deg"] == 0 && metrics["observed_progress_px"] == 111 &&
+              irregular["frames"][4]["movement_status"] == "reacquiring" &&
+              irregular["frames"][8]["movement_status"] == "expired" &&
+              irregular["frames"][8]["actions"].empty() && irregular["frames"][9]["joystick_held"] == true &&
+              events.size() == 9 && events[6]["time"] == .799 && events[6]["action"] == 0,
+          "unreliable camera shift cannot confirm a drag, expired input cannot block a fresh press");
+    jitter["frames"][2]["camera_reliable"] = true;
+    check(replayTrace(jitter, cfg)["metrics"]["movement_retries"] == 0,
+          "a reliable camera shift confirms an accepted drag under jitter");
     auto input = load("tests/replays/respawn_drag.json");
     auto out = replayTrace(input, cfg);
     const auto &f = out["frames"];
