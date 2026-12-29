@@ -232,8 +232,14 @@ void Controls::apply(const Decision &d, double t) {
             continue;
         }
         if (a == "up") {
-            if (active.contains(2))
-                add(2, 1, active[2], t);
+            if (active.contains(2)) {
+                if (len(d.aim) > 0) {
+                    const V aim = vec(buttons.at("attack")) + d.aim;
+                    add(2, 2, aim, t);
+                    add(2, 1, aim, t + .009);
+                } else
+                    add(2, 1, active[2], t);
+            }
             continue;
         }
         bool hold = a == "down";

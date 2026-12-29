@@ -117,6 +117,29 @@ static V exploreRoute(const Scene &scene, V from, V preferred) {
     return best;
 }
 
+static V findFiringPosition(const Scene &scene, V from, V enemy, double range) {
+    const V forward = norm(enemy - from, 1);
+    const V side(-forward.y, forward.x);
+    V best;
+    double bestCost = INFINITY;
+    for (const V dir : {side, -side, norm(side + forward, 1), norm(forward - side, 1),
+                        norm(side - forward, 1), norm(-side - forward, 1)}) {
+        for (const auto distance : {72., 120., 168.}) {
+            const auto goal = from + dir * distance;
+            const auto remaining = len(enemy - goal);
+            if (remaining > range || !clearEscape(scene, from, goal - from) || scene.blocked(goal, enemy, true))
+                continue;
+            const auto cost = distance + .35 * std::abs(remaining - .75 * range) -
+                              (scene.nearTile(goal, Tile::bush) ? 18 : 0);
+            if (cost < bestCost) {
+                bestCost = cost;
+                best = goal - from;
+            }
+        }
+    }
+    return best;
+}
+
 V route(const Scene &s, V from, V desired) {
     if (len(desired) < 1 || s.terrain.empty())
         return desired;
@@ -301,11 +324,28 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
            charge = info.at("hold_attack");
     bool lob = info.value("ignore_walls_for_attacks", false);
     auto emit = [&](string a) { d.actions.push_back(a); };
-    if (hold >= 0 && t - hold >= charge + opts.value("hold_extra", 1.5)) {
+    const bool releaseExpiredHold = hold >= 0 && t - hold >= charge + opts.value("hold_extra", 1.5);
+    if (releaseExpiredHold) {
         emit("up");
         hold = -1;
     }
+    const auto shotAt = [&](const Object &unit) -> std::optional<V> {
+        const auto offset = unit.p - me;
+        const auto distance = len(offset);
+        if (distance < 1 || distance > range || (!lob && s.blocked(me, unit.p, true)))
+            return {};
+        if (!opts.value("predictive_aim", false) || lob || range <= 256 || distance <= 40 || charge > 0)
+            return offset;
+        const double speed =
+            opts.value("speeds", J::object()).value(name, opts.value("pixels_per_second", 1500.));
+        auto aim = intercept(offset, unit.velocity - p->velocity, speed,
+                             opts.value("latency_ms", 65.) / 1000., range);
+        if (!aim || s.blocked(me, me + *aim, true))
+            return {};
+        return aim;
+    };
     const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr;
+    std::optional<V> shot;
     double score = INFINITY;
     for (auto &u : s.units) {
         if (u.kind == "teammate" && (!ally || len(u.p - me) < len(ally->p - me)))
@@ -314,13 +354,16 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             cube = &u;
         if (u.kind != "enemy" && u.kind != "enemy_spawnable")
             continue;
-        double cost = len(u.p - me) + (!lob && s.blocked(me, u.p, true) ? 4000 : 0) +
-                      (u.kind == "enemy_spawnable" ? 80 : 0);
+        const auto aim = shotAt(u);
+        double cost = len(u.p - me) + (u.kind == "enemy_spawnable" ? 80 : 0);
+        if (!aim)
+            cost += !lob && s.blocked(me, u.p, true) ? 4000 : 850;
         if (opts.value("target_lock", true))
             cost += 35 * (1 - u.confidence) - (u.id == target ? 36 : 0);
         if (cost < score) {
             score = cost;
             enemy = &u;
+            shot = aim;
         }
     }
     const Object *occluded = nullptr;
@@ -335,10 +378,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     d.target = enemy ? enemy->id : 0;
     V delta = enemy ? enemy->p - me : V{};
     double distance = len(delta);
-    bool hittable = enemy && (lob || !s.blocked(me, enemy->p, true)), real = enemy && enemy->kind == "enemy";
+    bool real = enemy && enemy->kind == "enemy";
     auto attack = [&] {
-        if (!hittable || distance > range)
+        if (!shot || releaseExpiredHold)
             return;
+        d.aim = norm(*shot, 95);
         if (charge > 0) {
             if (hold < 0) {
                 hold = t;
@@ -348,17 +392,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 emit("up");
             }
             return;
-        }
-        if (opts.value("predictive_aim", false) && !lob && range > 256 && distance > 40) {
-            auto speed =
-                opts.value("speeds", J::object()).value(name, opts.value("pixels_per_second", 1500.));
-            auto aim = intercept(delta, enemy->velocity - p->velocity, speed,
-                                 opts.value("latency_ms", 65.) / 1000., range);
-            if (!aim || s.blocked(me, me + *aim, true)) {
-                d.reason = aim ? "predicted path blocked" : "unreachable";
-                return;
-            }
-            d.aim = norm(*aim, 95);
         }
         emit("attack");
     };
@@ -387,7 +420,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     emit("hypercharge");
                 emit("super");
             }
-            if (hittable && distance <= range) {
+            if (shot) {
                 if (real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
                     emit("gadget");
                     gadgetAt = t;
@@ -408,6 +441,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                                            : .60 * range;
                 auto strafe = V(-delta.y, delta.x) * (int(t / 2) % 2 ? -1. : 1.);
                 d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
+            }
+            if (opts.value("pathfinding", false) && !lob && !s.terrain.empty() && distance <= range &&
+                s.blocked(me, enemy->p, true)) {
+                if (const auto flank = findFiringPosition(s, me, enemy->p, range); len(flank) > 1) {
+                    d.move = flank;
+                    d.reason = "moving to clear the shot";
+                }
             }
         } else if (occluded && !ally) {
             d.reason = "last seen near bushes";

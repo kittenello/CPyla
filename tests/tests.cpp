@@ -72,6 +72,22 @@ int main() try {
     poison.terrain.rowRange(172, 360).setTo(int(Tile::water));
     const auto enclosed = gasBrain.decide(poison, .1, basic, "shelly", shelly, J{{"pathfinding", true}});
     check(len(enclosed.move) < 1, "Do not cross water to escape poison");
+    Scene combat;
+    combat.terrain = cv::Mat1b::zeros(360, 640);
+    combat.units = {{"player", {960, 540}}, {"enemy", {1110, 540}}, {"enemy", {940, 830}}};
+    cv::rectangle(combat.terrain, {341, 167}, {349, 192}, cv::Scalar(int(Tile::wall)), cv::FILLED);
+    Brain combatBrain;
+    const auto attack = combatBrain.decide(combat, 1, basic, "shelly", shelly, J::object());
+    check(std::ranges::find(attack.actions, "attack") != attack.actions.end() &&
+              attack.aim.dot(V(-20, 290)) > 27000,
+          "Aim at the reachable enemy rather than the closer enemy behind a wall");
+    combat.units.pop_back();
+    const auto flank = combatBrain.decide(combat, 2, basic, "shelly", shelly, J{{"pathfinding", true}});
+    check(flank.reason == "moving to clear the shot" &&
+              !combat.blocked({960, 540}, V(960, 540) + flank.move) &&
+              !combat.blocked(V(960, 540) + flank.move, {1110, 540}, true) &&
+              std::ranges::find(flank.actions, "attack") == flank.actions.end(),
+          "Move to a clear angle before firing");
     Controls c{fromToml("cfg/buttons_config.toml")};
     Decision d;
     d.move = {0, 100};
