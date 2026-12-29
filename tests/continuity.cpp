@@ -25,6 +25,31 @@ J drag(const J &cfg, double dt, bool accepted, bool camera) {
 } // namespace
 
 void continuityTests(const J &cfg) {
+    const auto escape = replay("tests/replays/healing_pause.json", cfg);
+    const auto &frames = escape.at("frames");
+    check(escape.at("metrics")["safe_route_frames"] == 5 && escape.at("metrics")["avoidable_pauses"] == 0 &&
+              frames[6]["movement_status"] == "blocked" && frames[7]["movement_status"] == "healing pause",
+          "distinguish a blocked escape from a justified pause");
+    for (int i = 1; i <= 5; ++i) {
+        check(vec(frames[i]["move"]).x < -25 && frames[i]["actions"].empty() && frames[i]["target"] == 0,
+              "retreat during short contact loss and in confined space");
+    }
+    auto memory = load("tests/replays/healing_pause.json");
+    auto &observed = memory["frames"];
+    observed.erase(observed.begin() + 5, observed.end());
+    for (size_t i = 2; i < observed.size(); ++i)
+        observed[i]["camera_shift"] = J::array({12, 0});
+    observed.push_back({{"t", .63},
+                        {"state", "match"},
+                        {"units", J::array({J::array({"player", 960, 540})})},
+                        {"tiles", J::array()},
+                        {"player_health", .31}});
+    const auto end = replayTrace(memory, cfg);
+    check(frames[4]["movement_status"] == "stationary with joystick" &&
+              vec(end["frames"][4]["move"]).x < -25 &&
+              end["frames"].back()["movement_status"] == "healing pause",
+          "a stale position cannot keep retreating");
+    std::cout << "Healing pauses on labelled steps: " << escape["metrics"]["avoidable_pauses"] << "/5\n";
     for (const double dt : {.04, .08, .135})
         for (bool camera : {false, true})
             for (bool accepted : {false, true}) {

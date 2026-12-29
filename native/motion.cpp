@@ -248,7 +248,7 @@ bool Scene::headsToGoal(V from, V step) const {
 }
 
 static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t,
-                        bool carrying) {
+                        bool carrying, bool &trapped) {
     struct Threat {
         V point;
         double distance;
@@ -259,7 +259,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         if (u.kind != "enemy" && u.kind != "enemy_spawnable")
             continue;
         const double age = t - u.seen, distance = len(u.p - from);
-        if (distance > 720 || age < 0 || age > .8 || (age > 0 && !scene.nearTile(u.p, Tile::bush, 45)))
+        if (distance > 720 || age < 0 || age > .8 || (age > .42 && !scene.nearTile(u.p, Tile::bush, 45)))
             continue;
         threats.push_back({u.p, distance, std::max(.25, 1. - age)});
     }
@@ -285,6 +285,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
     const auto nearest = std::ranges::min_element(threats, {}, &Threat::distance)->distance;
     if (initial.score < 15 && nearest >= 470)
         return {};
+    trapped = true;
     const auto safeStep = [&](V step) {
         if (carrying && scene.headsToGoal(from, step))
             return false;
@@ -308,36 +309,45 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
     };
     V result;
     double best = INFINITY;
-    for (int i = 0; i < 16; ++i) {
-        const double angle = i * (CV_PI / 8);
-        const V dir(std::cos(angle), std::sin(angle));
-        for (double dist : {75., 115., 175., 245.}) {
-            const auto step = dir * dist;
-            if (!safeStep(step))
-                break;
-            if (!clearEscape(scene, from, step))
-                continue;
-            const auto after = danger(from + step);
-            if (initial.score < 15) {
-                if (after.visible > initial.visible || after.score > initial.score + 2)
+    const auto search = [&](std::initializer_list<double> distances, int directions) {
+        for (int i = 0; i < directions; ++i) {
+            const double angle = i * (2 * CV_PI / directions);
+            const V dir(std::cos(angle), std::sin(angle));
+            for (double dist : distances) {
+                const auto step = dir * dist;
+                if (!safeStep(step))
+                    break;
+                if (!clearEscape(scene, from, step))
                     continue;
+                trapped = false;
                 double nextNearest = INFINITY;
                 for (const auto &threat : threats)
                     nextNearest = std::min(nextNearest, len(threat.point - from - step));
-                if (nextNearest < nearest + 38)
+                if (nextNearest <= nearest + 1)
                     continue;
-            } else if (after.score >= initial.score - 8 || (dist > 115 && after.visible >= initial.visible)) {
-                continue;
+                const auto after = danger(from + step);
+                if (initial.score < 15) {
+                    if (after.visible > initial.visible || after.score > initial.score + 2)
+                        continue;
+                    if (nextNearest < nearest + std::min(38., .65 * dist))
+                        continue;
+                } else if (after.score >= initial.score - 8 ||
+                           (dist > 115 && after.visible >= initial.visible)) {
+                    continue;
+                }
+                const double score = cost(step, after) - .18 * (nextNearest - nearest);
+                if (score < best) {
+                    best = score;
+                    result = step;
+                }
+                if (after.score < 1)
+                    break;
             }
-            const double score = cost(step, after);
-            if (score < best) {
-                best = score;
-                result = step;
-            }
-            if (after.score < 1)
-                break;
         }
-    }
+    };
+    search({75., 115., 175., 245.}, 16);
+    if (len(result) < 1)
+        search({32., 48., 64.}, 32);
     return result;
 }
 
@@ -496,7 +506,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
     for (size_t j = 0; j < last.size(); j++) {
         const auto &previous = last[j];
         const double memoryTime =
-            previous.kind == "enemy" && s.nearTile(previous.p + shift, Tile::bush, 32) ? .8 : .18;
+            previous.kind == "enemy" ? (s.nearTile(previous.p + shift, Tile::bush, 32) ? .8 : .42) : .18;
         if (!used[j] && t - previous.seen < memoryTime && memory.size() < 64) {
             auto ghost = last[j];
             ghost.confidence *= .7;
@@ -697,8 +707,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             d.reason = len(d.move) > 1 ? "escaping poison gas" : "no safe route";
             return d;
         }
-        d.move = healingRetreat(s, tracks, me, retreatDirection, t, carrying);
-        d.reason = len(d.move) > 1 ? "retreating to heal" : "waiting for healing";
+        bool trapped = false;
+        d.move = healingRetreat(s, tracks, me, retreatDirection, t, carrying, trapped);
+        d.reason = len(d.move) > 1 ? "retreating to heal" : trapped ? "no safe route" : "waiting for healing";
         retreatDirection = norm(d.move, 1);
         if (terrainAware) {
             if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
