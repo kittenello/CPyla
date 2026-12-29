@@ -208,11 +208,13 @@ void replayContracts(const J &cfg) {
     reject({{"frame_id", 3.1}}, "frame_id");
 }
 } // namespace
+void hudContracts();
 void offlineTests() {
     const auto cfg = settings("cfg");
     replayContracts(cfg);
     regressionTraces(cfg);
     inputTiming(cfg);
     attackLifetime(cfg);
+    hudContracts();
     std::cout << "Replay contracts OK\n";
 }

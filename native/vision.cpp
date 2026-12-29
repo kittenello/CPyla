@@ -529,64 +529,111 @@ static bool emptyAmmoBar(const cv::Mat &hud, int cx) {
     return false;
 }
 
-static std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
-    const auto filled = [](cv::Vec3b c) {
-        return (c[1] >= 157 && c[0] >= 45 && c[2] <= 88 && c[1] > c[2] + 105) ||
-               (c[0] >= 234 && c[1] < 58 && c[2] < 26);
-    };
-    const auto missing = [](cv::Vec3b c) {
-        return c[0] >= 27 && c[0] <= 108 && c[1] >= 24 && c[1] <= 96 &&
-               c[2] >= 71 && c[2] <= 149 && c[2] > c[1] + 25 && c[2] > c[0] + 19;
-    };
-    const auto red = [](cv::Vec3b c) { return c[0] > 170 && c[1] < 67 && c[2] < 95 && c[2] >= 18; };
+namespace {
+enum class BarPixel : uint8_t { other, health, empty, trail, shield };
+BarPixel barPixel(cv::Vec3b color) {
+    const auto [r, g, b] = std::array<int, 3>{color[0], color[1], color[2]};
+    if ((g >= 157 && r >= 45 && b <= 88 && g > b + 105) || (r >= 234 && g < 58 && b < 26))
+        return BarPixel::health;
+    if (r >= 27 && r <= 108 && g >= 24 && g <= 96 && b >= 71 && b <= 149 && b > g + 25 && b > r + 19)
+        return BarPixel::empty;
+    if (r > 170 && g < 67 && b < 95 && b >= 18)
+        return BarPixel::trail;
+    if (b >= 155 && g >= 125 && b >= r + 60 && g > r + 45)
+        return BarPixel::shield;
+    return BarPixel::other;
+}
+
+bool playerLabel(const cv::Mat &hud, int x, int end, int y) {
+    const int mid = (x + end) / 2;
+    int digits = 0, lines = 0;
+    for (int j = y - 21; j < y; ++j) {
+        const auto *pixels = hud.ptr<cv::Vec3b>(j);
+        int white = 0, run = 0, gaps = 0;
+        for (int i = mid - 22; i < mid + 22; ++i) {
+            const auto c = pixels[i];
+            if (c[0] >= 205 && c[1] >= 205 && c[2] >= 205) {
+                ++white;
+                gaps += run == 0;
+                if (++run >= 31)
+                    return false;
+            } else
+                run = 0;
+        }
+        digits += white;
+        lines += gaps >= 2;
+    }
+    if (digits < 38 || lines < 3)
+        return false;
+    int green = 0, cyan = 0;
+    for (int j = y - 47; j < y - 20; ++j) {
+        const auto *pixels = hud.ptr<cv::Vec3b>(j);
+        for (int i = x; i < end; ++i) {
+            const auto c = pixels[i];
+            green += c[0] <= 109 && c[1] >= 155 && c[2] <= 123 && c[1] > c[2] + 65;
+            cyan += c[2] >= 150 && c[1] >= 135 && c[2] > c[0] + 75 && c[2] + 15 > c[1];
+        }
+    }
+    return green >= 70 && green > cyan;
+}
+
+std::optional<double> healthFraction(const cv::Mat &hud, int cx) {
+    // The label, digits and bar occupy different bands in the normalized 1600x900 crop.
     vector<double> samples;
-    for (int y = 47; y + 9 < hud.rows; ++y) {
+    int last = -2;
+    for (int y = 47; y + 3 < hud.rows; ++y) {
         const auto *row = hud.ptr<cv::Vec3b>(y);
         for (int x = 0; x + 76 < hud.cols; ++x) {
-            if (!filled(row[x]) && !missing(row[x]) && !red(row[x]))
+            if (barPixel(row[x]) != BarPixel::health)
                 continue;
             const int start = x;
-            int bright = 0, dark = 0, end = x, edge = x;
-            for (; x < hud.cols && x - end <= 5; ++x) {
-                if (filled(row[x])) {
-                    if (dark > 10)
+            int edge = x, end = x, bright = 0, dark = 0, trail = 0, shield = 0, firstEmpty = -1;
+            for (; x < hud.cols && x - start < 116 && x - end <= 22; ++x) {
+                auto c = barPixel(row[x]);
+                if (c == BarPixel::other)
+                    continue;
+                if (c == BarPixel::health) {
+                    if (dark > 5 || shield > 6 || trail > 6)
                         break;
                     ++bright;
                     edge = x + 1;
-                } else if (missing(row[x]))
+                } else if (c == BarPixel::empty) {
+                    if (firstEmpty < 0)
+                        firstEmpty = x;
                     ++dark;
-                else if (dark > 10 && red(row[x]))
-                    break;
-                else if (!red(row[x]))
-                    continue;
+                } else if (c == BarPixel::trail)
+                    ++trail;
+                else
+                    ++shield;
                 end = x + 1;
             }
-            const int width = end - start;
-            if (width < 77 || width > 114 || std::abs((start + end) / 2 - cx) > 20 ||
-                bright + dark < .67 * width || (bright < 5 && dark < 62))
+            int width = end - start;
+            if (width < 77 || width > 114 || std::abs((start + end) / 2 - cx) > 20 || bright < 4 ||
+                bright + dark < .43 * width || bright + dark + trail + shield < .68 * width ||
+                (firstEmpty >= 0 && firstEmpty - edge > 10 && trail + shield < firstEmpty - edge - 4) ||
+                !playerLabel(hud, start, end, y))
                 continue;
-            cv::Mat green, digits;
-            cv::inRange(hud(cv::Rect((start + end) / 2 - 22, y - 21, 44, 20)),
-                        cv::Scalar(205, 205, 205), cv::Scalar(255, 255, 255), digits);
-            if (cv::countNonZero(digits) < 38)
-                continue;
-            cv::inRange(hud(cv::Rect(start, y - 47, width, 27)), cv::Scalar(0, 155, 0),
-                        cv::Scalar(109, 255, 123), green);
-            if (cv::countNonZero(green) < 70)
-                continue;
-            samples.push_back(bright < 5 ? 0. : double(edge - start) / width);
+            double fill = double(edge - start) / width;
+            if (last + 1 != y || (!samples.empty() && std::abs(fill - samples.back()) > .09)) {
+                if (samples.size() >= 3)
+                    break;
+                samples.clear();
+            }
+            samples.push_back(fill);
+            last = y;
             break;
         }
+        if (last != y && samples.size() >= 3)
+            break;
     }
     if (samples.size() < 3)
         return {};
     std::ranges::sort(samples);
-    const auto median = samples[samples.size() / 2];
-    if (std::ranges::count_if(samples, [=](double n) { return std::abs(n - median) < .07; }) < 3)
-        return {};
+    const auto median=samples[samples.size()/2];
+    if(std::ranges::count_if(samples,[&](double v){return std::abs(v-median)<.07;})<3)return {};
     return median;
 }
-
+} // namespace
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
     scene.ammoEmpty = false;
     scene.playerHealth.reset();
