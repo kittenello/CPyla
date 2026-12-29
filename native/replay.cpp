@@ -54,7 +54,18 @@ static std::optional<int> estimateTrophies(int before, int streak, const string 
     return std::clamp(before + delta, floor, 10000000);
 }
 
+static int placement(const string &screen) {
+    if (screen == "1st")
+        return 1;
+    if (screen == "2nd")
+        return 2;
+    if (screen == "3rd" || screen == "3rd_alt")
+        return 3;
+    return screen == "4th" ? 4 : 0;
+}
+
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
+    placementUpdated = false;
     Decision d;
     d.reason = "release";
     d.input = InputIntent::release;
@@ -92,6 +103,16 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     if (state == "lobby_menu" || state == "match")
         resultAction.clear();
     if (resultScreen && !inMatch) {
+        if (const auto place = placement(state);
+            place && lastResult == "showdown_result" && !resultAction.empty() &&
+            !data.at("history").empty() && data.at("history").back().at("screen") == "showdown_result") {
+            auto &entry = data["history"].back();
+            entry["place"] = place;
+            entry["screen"] = state;
+            lastResult = state;
+            placementUpdated = true;
+            return d;
+        }
         if (t - lastClick < 4)
             return d;
         if (state == lastResult && !resultAction.empty())
@@ -156,6 +177,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                                {"trophy_source", after.is_null() ? "unknown" : "estimated"},
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
+            if (const int place = placement(state))
+                history.back()["place"] = place;
             if (history.size() > 5000)
                 history.erase(history.begin());
             auto type = item.value("type", "wins");

@@ -1,6 +1,18 @@
 #include "core.hpp"
 
 void modeTests(const J &cfg) {
+    const auto placement = replay("tests/replays/showdown_rank.json", cfg);
+    check(placement["history"].size() == 1 && placement["history"][0]["place"] == 3 &&
+              placement["history"][0]["screen"] == "3rd_alt" &&
+              placement["history"][0]["result"] == "unconfirmed" && placement["queue"][0]["wins"] == 0 &&
+              placement["frames"][5]["actions"].empty(),
+          "refine an existing generic result without replaying rewards or button presses");
+    auto weak = load("tests/replays/showdown_rank.json");
+    weak["frames"][5]["state"] = "unknown";
+    check(!replayTrace(weak, cfg)["history"][0].contains("place"), "one rank frame is insufficient");
+    weak["frames"][3]["state"] = "1st";
+    weak["frames"][2]["state"] = "1st";
+    check(replayTrace(weak, cfg)["history"][0]["place"] == 1, "record a confirmed direct rank");
     const auto heist = replay("tests/replays/heist.json", cfg);
     const auto &h = heist["frames"];
     check(h[1]["actions"].empty() && h[2]["reason"] == "attacking the confirmed safe" &&

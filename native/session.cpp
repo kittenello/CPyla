@@ -426,6 +426,8 @@ struct Session {
                             if (!allowMenu || queueCompletedAt < 0 || f.received - queueCompletedAt > 18)
                                 return finish("queue complete");
                             auto exitDecision = flow.process(s, f.received, data, cfg, true);
+                            if (flow.placementUpdated)
+                                save();
                             if (flow.state == "lobby_menu")
                                 return finish("queue complete");
                             stat["screen"] = flow.state;
@@ -436,6 +438,8 @@ struct Session {
                         auto n = data["history"].size();
                         bool was = flow.inMatch;
                         auto d = flow.process(s, f.received, data, cfg, allowMenu);
+                        if (flow.placementUpdated)
+                            save();
                         if (data["queue"].empty())
                             queueCompletedAt = f.received;
                         stat["received"] = f.received;

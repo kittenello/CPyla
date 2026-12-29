@@ -301,6 +301,7 @@ struct Flow {
     double lastClick = -10, matchStart = 0, restUntil = 0;
     double lastBattle = -1;
     bool inMatch = false;
+    bool placementUpdated = false;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
     Decision expire(Brain &brain, const Scene &scene, double t) const;

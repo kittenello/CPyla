@@ -1,0 +1,14 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"solo_showdown"},
+    {"t":0.1,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"solo_showdown"},
+    {"t":4,"state":"showdown_result"},
+    {"t":4.15,"state":"showdown_result"},
+    {"t":4.32,"state":"3rd_alt"},
+    {"t":4.41,"state":"3rd_alt"},
+    {"t":4.55,"state":"3rd_alt"},
+    {"t":5,"state":"lobby_menu"},
+    {"t":5.1,"state":"lobby_menu"}
+  ]
+}
