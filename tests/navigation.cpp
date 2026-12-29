@@ -180,6 +180,21 @@ void navigationContracts() {
     const auto settingsData = settings("cfg");
     const auto &cfg = settingsData.at("native");
     const auto fighter = load("cfg/brawlers_info.json").at("shelly");
+    const auto crossfire = replay("tests/replays/crossfire.json", settingsData);
+    for (int i = 3; i <= 5; ++i) {
+        const auto &frame = crossfire["frames"][i];
+        const auto step = vec(frame["move"]);
+        check(frame["reason"] == evading && step.x < -30 && step.y < -30,
+              "step off both incoming lines without entering water or gas");
+    }
+    auto expiredShots = load("tests/replays/crossfire.json");
+    expiredShots["max_age_ms"] = 320;
+    for (auto &frame : expiredShots["frames"]) {
+        frame["t"] = frame["t"].get<double>() + .5;
+        frame["delay_ms"] = 250;
+    }
+    check(replayTrace(expiredShots, settingsData)["frames"].back()["reason"] != evading,
+          "do not dodge a volley that has already passed at delivery");
     const auto danger = replay("tests/replays/hazards.json", settingsData);
     const auto &moves = danger["frames"];
     check(moves[1]["perception"]["active_hazards"].size() == 2 && std::abs(vec(moves[1]["move"]).y) > 50 &&
