@@ -34,6 +34,11 @@ struct Object {
     double seen = 0;
     std::optional<double> health;
     bool gemCarrier = false;
+    std::optional<double> rememberedHealth;
+    double healthSeen = -1;
+    bool ambiguousHealth = false;
+    string identity;
+    double danger = 0;
 };
 enum class Tile : uint8_t {
     ground = 0,
@@ -68,6 +73,7 @@ struct Scene {
     bool movementHud = false;
     bool ammoEmpty = false;
     std::optional<double> playerHealth;
+    double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
     bool gemGame = false, gemLead = false;
     V gas{};
@@ -95,6 +101,7 @@ struct Vision {
 };
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
+void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);
 V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene);
 V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene);
@@ -150,7 +157,7 @@ struct Brain {
     double projectileAt = -1, evadeUntil = 0;
     V evadeDirection{};
     bool healing = false;
-    double healthSeen = -1, recoveryAt = -1;
+    double healthSeen = -1, recoveryAt = -1, weakLowAt = -1;
     V retreatDirection{};
     double ballHeldUntil = -1, kickAt = -1, superAt = -1;
     double goalSeen = -1, ballModeUntil = -1, pickupUntil = -1;

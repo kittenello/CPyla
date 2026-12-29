@@ -43,6 +43,87 @@ cv::Mat drawBar(const Bar &test) {
     }
     return rgb;
 }
+void detailedBars() {
+    int readable = 0, correct = 0, falseLow = 0, mistaken = 0, bound = 0;
+    for (const int height : {720, 900, 1080}) {
+        const cv::Size size(height * 16 / 9, height);
+        for (string variant : {"saturated", "two digits", "flickering", "edge", "clipped", "solid flash",
+                               "saturated shield", "foreign"}) {
+            const bool known = variant != "clipped" && variant != "solid flash" && variant != "foreign";
+            const int amount = variant == "saturated" || variant == "saturated shield" ? 27
+                               : variant == "clipped"                                  ? 41
+                                                                                       : 72;
+            auto image = drawBar({"test", amount, true});
+            if (variant.starts_with("saturated"))
+                image({755, 327, amount, 12}).setTo(cv::Scalar(8, 244, 28));
+            if (variant == "saturated shield")
+                image({782, 327, 20, 12}).setTo(cv::Scalar(21, 180, 236));
+            if (variant == "two digits") {
+                image({770, 316, 61, 11}).setTo(cv::Scalar(68, 97, 80));
+                for (int x : {793, 802})
+                    image({x, 320, 4, 6}).setTo(cv::Scalar::all(255));
+            }
+            if (variant == "flickering") {
+                for (int y : {329, 332, 335})
+                    image({755, y, 90, 1}).setTo(cv::Scalar::all(255));
+            }
+            if (variant == "foreign")
+                image({751, 286, 98, 13}).setTo(cv::Scalar(240, 87, 105));
+            if (variant == "solid flash")
+                image({755, 318, 90, 26}).setTo(cv::Scalar::all(255));
+            V player(960, 540);
+            if (variant == "edge" || variant == "clipped") {
+                const int center = variant == "edge" ? 48 : 33;
+                cv::Mat moved(image.size(), image.type(), cv::Scalar(68, 97, 80));
+                image({800 - center, 0, 168, 900}).copyTo(moved({0, 0, 168, 900}));
+                image = moved;
+                player.x = center * 1.2;
+            }
+            cv::Mat scaled;
+            cv::resize(image, scaled, size);
+            Scene s;
+            readPlayerHud(scaled, player, s);
+            if (known) {
+                ++readable;
+                const bool pass = s.playerHealth && std::abs(*s.playerHealth - amount / 90.) < .065;
+                correct += pass;
+                if (!pass)
+                    std::cout << variant << " " << height << " got " << s.playerHealth.value_or(-1) << '\n';
+            } else {
+                mistaken += s.playerHealth.has_value();
+                falseLow += s.playerHealth && *s.playerHealth <= .42;
+            }
+        }
+        cv::Mat team(900, 1600, CV_8UC3, cv::Scalar(68, 97, 80));
+        auto bar = [&](int cx, int cy, int fill, bool ally) {
+            team({cx - 47, cy - 164, 94, 12})
+                .setTo(ally ? cv::Scalar(25, 200, 248) : cv::Scalar(239, 90, 82));
+            team({cx - 45, cy - 123, 90, 12}).setTo(cv::Scalar(51, 48, 98));
+            team({cx - 45, cy - 123, fill, 12})
+                .setTo(ally ? cv::Scalar(26, 186, 246) : cv::Scalar(226, 62, 70));
+            for (int x : {-15, -5, 5, 15})
+                team({cx + x, cy - 132, 5, 8}).setTo(cv::Scalar::all(255));
+        };
+        bar(1000, 450, 27, true);
+        bar(1056, 521, 72, false);
+        Scene s;
+        s.units = {{"player", {960, 540}},
+                   {"teammate", {1200, 540}, {1140, 480, 120, 120}},
+                   {"enemy", {1267.2, 625.2}, {1200, 560, 120, 120}}};
+        cv::Mat resized;
+        cv::resize(team, resized, size);
+        readTeamHealth(resized, s, {960, 540});
+        bound += std::abs(s.units[1].health.value_or(-1) - .30) < .065 &&
+                 std::abs(s.units[2].health.value_or(-1) - .80) < .065;
+        s.units[2] = {"teammate", {1208, 556}};
+        readTeamHealth(resized, s, {960, 540});
+        check(!s.units[1].health && !s.units[2].health, "one bar cannot identify two stacked teammates");
+    }
+    std::cout << "Extra HUD " << correct << "/" << readable << ", mistaken " << mistaken << ", false low "
+              << falseLow << ", overlap " << bound << "/3\n";
+    check(correct == readable && !mistaken && !falseLow && bound == 3, "detailed HUD cases");
+}
+
 void repositoryFrame() {
     const auto frame = picture("docs/debug_view.png");
     for (auto size : {cv::Size(1280, 720), cv::Size(1600, 900), cv::Size(1920, 1080)}) {
@@ -105,7 +186,30 @@ void hudContracts() {
     std::cout << "HUD " << correct << "/" << tested << ", false low " << falseLow << ", missed " << missed
               << "\n";
     check(correct == tested, "HUD bar recognition");
+    detailedBars();
     const auto cfg = settings("cfg");
+    const auto sources = replay("tests/replays/health_sources.json", cfg);
+    auto &sequence = sources.at("frames");
+    const auto unit = [&](int i) -> const J & { return sequence[i]["perception"]["units"][1]; };
+    check(sequence[1]["healing"] == false && sequence[3]["healing"] == false &&
+              sequence[4]["healing"] == true && sequence[5]["healing"] == true &&
+              sequence[6]["healing"] == true && sequence[7]["healing"] == false,
+          "uncertain readings require corroboration, including during recovery");
+    check(unit(1)["health_source"] == "observed" && unit(1)["identity"] == "shelly" &&
+              unit(1)["track"] == unit(2)["track"] && unit(2)["health_source"] == "remembered" &&
+              unit(2)["health"].is_null() && unit(2)["remembered_health"] == .29 &&
+              unit(2)["identity"].is_null() && unit(2)["danger"] > unit(1)["danger"] &&
+              unit(5)["health_source"] == "unknown",
+          "track health separately from identity and incoming fire");
+    auto forged = load("tests/replays/health_sources.json");
+    forged["frames"][1]["identities"][0]["source"] = "skin";
+    bool refused = false;
+    try {
+        replayTrace(forged, cfg);
+    } catch (const std::exception &e) {
+        refused = string(e.what()).contains("confirmed");
+    }
+    check(refused, "reject unconfirmed fighter identifications");
     const auto healing = replay("tests/replays/healing.json", cfg);
     auto &frames = healing.at("frames");
     for (size_t n = 1; n < 6; n++)

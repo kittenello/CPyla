@@ -115,6 +115,10 @@ Scene observations(const J &f) {
     s.ammoEmpty = flag(f, "ammo_empty");
     if (f.contains("player_health") && !f.at("player_health").is_null())
         s.playerHealth = number(f.at("player_health"), 0, 1, "player_health");
+    if (f.contains("health_confidence")) {
+        check(s.playerHealth.has_value(), "health_confidence requires player_health");
+        s.healthConfidence = number(f.at("health_confidence"), 0, 1, "health_confidence");
+    }
     s.super = flag(f, "super_ready");
     s.gadget = flag(f, "gadget_ready");
     s.hyper = flag(f, "hypercharge_ready");
@@ -137,6 +141,19 @@ Scene observations(const J &f) {
                            u.size() >= 4 ? number(u[3], 0, 1, "confidence") : 1});
         if (u.size() == 5 && !u[4].is_null())
             s.units.back().health = number(u[4], 0, 1, "unit health");
+    }
+    for (const auto &id : arrayField(f, "identities", 64)) {
+        fields(id, {"unit", "brawler", "source"});
+        const auto n = counter(id.at("unit"), "identity unit");
+        check(n < s.units.size() && (s.units[n].kind == "teammate" || s.units[n].kind == "enemy"),
+              "identity requires a teammate or enemy unit index");
+        if (id.at("brawler").is_null())
+            continue;
+        static const auto catalog = load("cfg/brawlers_info.json");
+        check(id.contains("source") && id.at("source") == "confirmed" && id.at("brawler").is_string() &&
+                  catalog.contains(id.at("brawler").get<string>()) && s.units[n].identity.empty(),
+              "identity requires a unique confirmed catalog brawler");
+        s.units[n].identity = id.at("brawler");
     }
     if (f.contains("ball")) {
         check(!s.get("ball"), "use either ball or units for the ball");
@@ -226,6 +243,8 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "movement_hud",
                    "safe_step",
                    "player_health",
+                   "health_confidence",
+                   "identities",
                    "ammo_empty",
                    "super_ready",
                    "gadget_ready",
@@ -315,6 +334,14 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
         J unit = {{"kind", u.kind}, {"point", xy(u.p)},           {"confidence", u.confidence},
                   {"track", u.id},  {"velocity", xy(u.velocity)}, {"near_bush", s.nearTile(u.p, Tile::bush)}};
         unit["health"] = u.health ? J(*u.health) : J(nullptr);
+        unit["health_source"] = u.health             ? "observed"
+                                : u.ambiguousHealth  ? "ambiguous"
+                                : u.rememberedHealth ? "remembered"
+                                                     : "unknown";
+        unit["remembered_health"] = u.rememberedHealth ? J(*u.rememberedHealth) : J(nullptr);
+        unit["health_seen_s"] = u.healthSeen >= 0 ? J(u.healthSeen) : J(nullptr);
+        unit["identity"] = u.identity.empty() ? J(nullptr) : J(u.identity);
+        unit["danger"] = u.danger;
         if (s.gemGame)
             unit["gem_carrier"] = u.gemCarrier;
         if (player && u.kind.starts_with("enemy")) {
@@ -345,6 +372,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"carrying_ball", s.carryingBall},
                             {"ammo_empty", s.ammoEmpty},
                             {"player_health", s.playerHealth ? J(*s.playerHealth) : J(nullptr)},
+                            {"health_confidence", s.playerHealth ? J(s.healthConfidence) : J(nullptr)},
                             {"gem_game", s.gemGame},
                             {"gem_lead", s.gemLead},
                             {"enemy_goal", s.enemyGoal ? xy(*s.enemyGoal) : J(nullptr)},

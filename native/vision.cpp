@@ -587,7 +587,7 @@ BarPixel barPixel(cv::Vec3b color) {
 
 bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view side) {
     const int mid = (x + end) / 2;
-    int digits = 0, lines = 0;
+    int digits = 0, lines = 0, flares = 0;
     for (int j = y - 21; j < y; ++j) {
         const auto *pixels = hud.ptr<cv::Vec3b>(j);
         int white = 0, run = 0, gaps = 0;
@@ -596,7 +596,7 @@ bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view sid
             if (c[0] >= 205 && c[1] >= 205 && c[2] >= 205) {
                 ++white;
                 gaps += run == 0;
-                if (++run >= 31)
+                if (++run == 31 && ++flares > 2)
                     return false;
             } else
                 run = 0;
@@ -613,8 +613,8 @@ bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view sid
             const auto c = pixels[i];
             green += c[0] <= 109 && c[1] >= 155 && c[2] <= 123 && c[1] > c[2] + 65;
             cyan += c[2] >= 150 && c[1] >= 135 && c[2] > c[0] + 75 && c[2] + 15 > c[1];
-            red += c[0] >= 145 && c[0] >= c[1] + 38 && c[0] >= c[2] + 30 &&
-                   c[1] >= 63 && c[2] >= 56 && std::abs(int(c[1]) - int(c[2])) < 38;
+            red += c[0] >= 145 && c[0] >= c[1] + 38 && c[0] >= c[2] + 30 && c[1] >= 63 && c[2] >= 56 &&
+                   std::abs(int(c[1]) - int(c[2])) < 38;
         }
     }
     if (side == "teammate")
@@ -624,12 +624,14 @@ bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view sid
     return green >= 70 && green > cyan;
 }
 
-std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_view side) {
-    const auto classify = [side](cv::Vec3b color) {
+std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_view side, V *anchor = nullptr,
+                                     double *confidence = nullptr, bool saturated = false) {
+    const auto classify = [side, saturated](cv::Vec3b color) {
         const auto c = barPixel(color);
+        if (saturated && color[0] < 45 && color[1] >= 220 && color[2] <= 55)
+            return BarPixel::health;
         if (side == "teammate") {
-            if (color[2] >= 157 && color[1] >= 102 && color[2] >= color[0] + 75 &&
-                color[1] >= color[0] + 64)
+            if (color[2] >= 157 && color[1] >= 102 && color[2] >= color[0] + 75 && color[1] >= color[0] + 64)
                 return BarPixel::health;
             if (c == BarPixel::health)
                 return BarPixel::other;
@@ -643,7 +645,8 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
         return c;
     };
     vector<double> samples;
-    int last = -2;
+    int last = -4, first = -1;
+    double center = 0;
     for (int y = 47; y + 3 < hud.rows; ++y) {
         const auto *row = hud.ptr<cv::Vec3b>(y);
         for (int x = 0; x + 76 < hud.cols; ++x) {
@@ -671,22 +674,29 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
                 end = x + 1;
             }
             int width = end - start;
-            if (width < 77 || width > 114 || std::abs((start + end) / 2 - cx) > 20 || bright < 4 ||
-                bright + dark < .43 * width || bright + dark + trail + shield < .68 * width ||
+            if ((start == 0 && cx < 65) || (end == hud.cols && hud.cols - cx < 65) || width < 77 || width > 114 ||
+                std::abs((start + end) / 2 - cx) > 20 || bright < 4 || bright + dark < .43 * width ||
+                bright + dark + trail + shield < .68 * width ||
                 (firstEmpty >= 0 && firstEmpty - edge > 10 && trail + shield < firstEmpty - edge - 4) ||
                 !healthLabel(hud, start, end, y, side))
                 continue;
             double fill = double(edge - start) / width;
-            if (last + 1 != y || (!samples.empty() && std::abs(fill - samples.back()) > .09)) {
+            if (y - last > 3 ||
+                (!samples.empty() && (std::abs(fill - samples.back()) > .09 ||
+                                      std::abs(.5 * (start + end) - center) > 12 || y - first > 17))) {
                 if (samples.size() >= 3)
                     break;
                 samples.clear();
+            }
+            if (samples.empty()) {
+                center = .5 * (start + end);
+                first = y;
             }
             samples.push_back(fill);
             last = y;
             break;
         }
-        if (last != y && samples.size() >= 3)
+        if (y - last > 2 && samples.size() >= 3)
             break;
     }
     if (samples.size() < 3)
@@ -695,6 +705,10 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
     const auto median = samples[samples.size() / 2];
     if (std::ranges::count_if(samples, [&](double v) { return std::abs(v - median) < .07; }) < 3)
         return {};
+    if (anchor)
+        *anchor = {center, .5 * (first + last)};
+    if (confidence)
+        *confidence = samples.size() >= 5 ? 1. : .65;
     return median;
 }
 std::optional<double> fullHealthBar(const cv::Mat &hud, int cx) {
@@ -719,8 +733,7 @@ std::optional<double> fullHealthBar(const cv::Mat &hud, int cx) {
             if (strongRows < 3)
                 continue;
             for (int dx = 0; dx < 81; ++dx)
-                border += edge(hud.at<cv::Vec3b>(y + 4, x + dx)) ||
-                          edge(hud.at<cv::Vec3b>(y + 5, x + dx)) ||
+                border += edge(hud.at<cv::Vec3b>(y + 4, x + dx)) || edge(hud.at<cv::Vec3b>(y + 5, x + dx)) ||
                           edge(hud.at<cv::Vec3b>(y + 6, x + dx));
             if (border >= 69 && healthLabel(hud, x - 5, x + 86, y, "player"))
                 return .9;
@@ -749,26 +762,45 @@ void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
     int center = 0;
     const auto hud = healthCrop(rgb, player, center);
     scene.ammoEmpty = !hud.empty() && emptyAmmoBar(hud, center);
-    scene.playerHealth = hud.empty() ? std::nullopt : healthFraction(hud, center, "player");
+    scene.healthConfidence = 1;
+    scene.playerHealth =
+        hud.empty() ? std::nullopt : healthFraction(hud, center, "player", nullptr, &scene.healthConfidence);
+    if (!hud.empty() && !scene.playerHealth)
+        scene.playerHealth = healthFraction(hud, center, "player", nullptr, &scene.healthConfidence, true);
     if (!hud.empty() && !scene.playerHealth)
         scene.playerHealth = fullHealthBar(hud, center);
 }
 
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
     for (auto &unit : scene.units) {
-        if ((unit.kind != "enemy" && unit.kind != "teammate") || unit.confidence < .65 ||
-            len(unit.p - player) > 770)
+        if (unit.kind != "enemy" && unit.kind != "teammate")
             continue;
-        const bool overlapping = std::ranges::any_of(scene.units, [&](const Object &other) {
-            return &unit != &other && (other.kind == "enemy" || other.kind == "teammate" || other.kind == "player") &&
-                   std::abs(unit.p.x - other.p.x) < 85 && std::abs(unit.p.y - other.p.y) < 90;
-        });
-        if (overlapping)
+        unit.health.reset();
+        unit.ambiguousHealth = false;
+    }
+    for (auto &unit : scene.units) {
+        if ((unit.kind != "enemy" && unit.kind != "teammate") || unit.confidence < .65 ||
+            unit.ambiguousHealth || len(unit.p - player) > 770)
             continue;
         int center = 0;
         const auto hud = healthCrop(rgb, unit.p, center);
-        if (!hud.empty())
-            unit.health = healthFraction(hud, center, unit.kind);
+        V bar;
+        const auto hp = hud.empty() ? std::nullopt : healthFraction(hud, center, unit.kind, &bar);
+        if (!hp)
+            continue;
+        bar.x += cvRound(unit.p.x / 1.2) - center;
+        bar.y += std::max(0, cvRound(unit.p.y / 1.2) - 215);
+        for (auto &other : scene.units) {
+            if (&other == &unit || unit.kind != other.kind)
+                continue;
+            const V offset = other.p - bar * 1.2;
+            if (std::abs(offset.x) <= 25 && offset.y >= 42 && offset.y <= 205) {
+                unit.ambiguousHealth = other.ambiguousHealth = true;
+                other.health.reset();
+            }
+        }
+        if (!unit.ambiguousHealth)
+            unit.health = hp;
     }
 }
 

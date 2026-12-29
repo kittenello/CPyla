@@ -470,13 +470,28 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
     for (auto &u : s.units) {
         u.id = 0;
         u.velocity = {};
+        u.rememberedHealth.reset();
+        u.healthSeen = u.health ? t : -1;
+        u.danger = 0;
+        if (u.kind == "enemy" && s.get("player")) {
+            const auto delta = s.get("player")->p - u.p;
+            u.danger = std::clamp(1. - len(delta) / 600., 0., 1.);
+            if (std::ranges::any_of(s.projectiles, [&](const auto &shot) {
+                    const auto ray = shot.point - u.p;
+                    return shot.side == ProjectileSide::enemy && len(ray) < 145 && ray.dot(delta) > 0 &&
+                           std::abs(shot.axis.dot(norm(delta, 1))) > .88;
+                }))
+                u.danger = std::min(1., u.danger + .25);
+        }
     }
     for (size_t i = 0; i < s.units.size(); i++)
         for (size_t j = 0; j < last.size(); j++) {
             auto &u = s.units[i];
             auto &l = last[j];
             double dt = t - l.seen;
-            if (u.kind != l.kind || dt <= 0 || dt > .28 || len(u.p - l.p - shift) > 1100 * dt + 42)
+            if (u.kind != l.kind ||
+                (!u.identity.empty() && !l.identity.empty() && u.identity != l.identity) || dt <= 0 ||
+                dt > .28 || len(u.p - l.p - shift) > 1100 * dt + 42)
                 continue;
             double overlap = (u.box & l.box).area() / std::max(1., (u.box | l.box).area());
             pairs.push_back(
@@ -492,6 +507,10 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
             continue;
         used[q.j] = true;
         u.id = l.id;
+        if (!u.health && !u.ambiguousHealth && l.healthSeen >= 0 && t - l.healthSeen <= .35) {
+            u.rememberedHealth = l.health ? l.health : l.rememberedHealth;
+            u.healthSeen = l.healthSeen;
+        }
         auto v = (u.p - l.p - shift) / (t - l.seen);
         if (len(v) > 1100)
             v = norm(v, 1100);
@@ -571,6 +590,7 @@ void Brain::suspend(double t, bool inMatch) {
         return;
     }
     recoveryAt = -1;
+    weakLowAt = -1;
     hold = -1;
     watchSince = -1;
     headingAt = -1;
@@ -652,7 +672,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     d.cancelKick = unsafeKick;
     if (t - healthSeen > 3.5)
         healing = false;
-    const bool known = s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1;
+    const bool measured = s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1;
+    const bool weakLow =
+        measured && *s.playerHealth <= .42 && s.healthConfidence >= .5 && s.healthConfidence < .8;
+    const bool known = measured && (s.healthConfidence >= .8 ||
+                                    (weakLow && weakLowAt >= 0 && t > weakLowAt && t - weakLowAt <= .35));
+    weakLowAt = weakLow ? t : -1;
     if (known && *s.playerHealth >= .72 && healing && opts.value("confirm_recovery", false)) {
         if (recoveryAt >= 0 && t > recoveryAt && t - recoveryAt <= .6)
             healing = false;

@@ -1,0 +1,13 @@
+{
+  "brawler":"shelly","style":"default_up.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]]},
+    {"t":0.05,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540,1,0.29]],"identities":[{"unit":1,"brawler":"shelly","source":"confirmed"}],"player_health":0.21,"health_confidence":0.6},
+    {"t":0.15,"state":"match","tiles":[],"units":[["player",985,540],["enemy",1235,540]],"camera_shift":[25,0],"player_health":0.95,"projectiles":[{"point":[1170,540],"axis":[1,0],"side":"enemy"}]},
+    {"t":0.25,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]],"camera_shift":[-25,0],"player_health":0.24,"health_confidence":0.6},
+    {"t":0.35,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]],"player_health":0.24,"health_confidence":0.6},
+    {"t":0.45,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]],"player_health":0.95,"health_confidence":0.6},
+    {"t":0.55,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]],"player_health":0.9},
+    {"t":0.65,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1210,540]],"player_health":0.92}
+  ]
+}
