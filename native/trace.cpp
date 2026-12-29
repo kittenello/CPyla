@@ -151,6 +151,8 @@ Scene observations(const J &f) {
                                                    : ProjectileSide::unknown});
     }
     paintTerrain(s, f);
+    if (const auto *player = s.get("player"); player && !f.contains("gas"))
+        s.gas = s.gasDirection(player->p);
     return s;
 }
 struct Sample {
@@ -303,6 +305,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"water_pixels", countTile(Tile::water)},
                             {"bush_pixels", countTile(Tile::bush)},
                             {"gas_pixels", countTile(Tile::gas)},
+                            {"gas", xy(s.gas)},
                             {"attack_range_px", info.at("attack_range")},
                             {"super_range_px", info.at("super_range")},
                             {"super_ready", s.super},

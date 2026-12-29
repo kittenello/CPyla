@@ -977,14 +977,7 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             s.projectiles = readProjectiles(rgb, s, p->p);
             s.timing["projectiles_ms"] = (now() - before) * 1000;
         }
-        for (int y = -120; y <= 120; y += 8)
-            for (int x = -120; x <= 120; x += 8) {
-                int u = int((p->p.x + x) * s.terrain.cols / 1920),
-                    w = int((p->p.y + y) * s.terrain.rows / 1080);
-                if (u >= 0 && u < s.terrain.cols && w >= 0 && w < s.terrain.rows &&
-                    s.terrain(w, u) == int(Tile::gas))
-                    s.gas -= V(x, y);
-            }
+        s.gas = s.gasDirection(p->p);
     } else {
         clearAbilities();
         if (terrainInference.valid())

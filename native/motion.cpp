@@ -94,6 +94,21 @@ static V fallbackRoute(const Scene &scene, V from, V desired) {
     return {};
 }
 
+V Scene::gasDirection(V player) const {
+    V direction;
+    if (terrain.empty())
+        return direction;
+    for (int y = -120; y <= 120; y += 8)
+        for (int x = -120; x <= 120; x += 8) {
+            const int u = cvFloor((player.x + x) * terrain.cols / 1920.);
+            const int w = cvFloor((player.y + y) * terrain.rows / 1080.);
+            if (u >= 0 && u < terrain.cols && w >= 0 && w < terrain.rows &&
+                terrain(w, u) == int(Tile::gas))
+                direction -= V(x, y);
+        }
+    return direction;
+}
+
 static V escapeGas(const Scene &scene, V from) {
     const V outward = len(scene.gas) > 1 ? norm(scene.gas, 1) : V(0, 1);
     for (double distance : {72., 120., 192., 288., 384.}) {
@@ -102,6 +117,8 @@ static V escapeGas(const Scene &scene, V from) {
             V direction(outward.x * std::cos(angle) - outward.y * std::sin(angle),
                         outward.x * std::sin(angle) + outward.y * std::cos(angle));
             const auto goal = from + direction * distance;
+            if (scene.carryingBall && scene.headsToGoal(from, direction * distance))
+                continue;
             if (!scene.blocked(goal, goal) && clearEscape(scene, from, direction * distance, false))
                 return direction * std::min(distance, 100.);
         }
@@ -313,76 +330,85 @@ V route(const Scene &s, V from, V desired) {
     const double distance = len(desired);
     if (distance < 1 || s.terrain.empty())
         return desired;
-    const auto forward = norm(desired, std::min(distance + 32, 110.));
-    if (!s.blocked(from, from + forward))
+    if (!s.blocked(from, from + desired))
         return desired;
     if (s.blocked(from, from))
         return fallbackRoute(s, from, desired);
-    constexpr int side = 23, mid = side / 2, start = mid * side + mid, stride = 24;
-    const V goal = from + norm(desired, std::clamp(distance, 155., 245.));
+    constexpr int stride = 18;
+    const int left = cvFloor(from.x / stride), top = cvFloor(from.y / stride);
+    const int width = 1 + left + cvFloor((1920 - from.x) / stride);
+    const int height = 1 + top + cvFloor((1080 - from.y) / stride);
+    const int start = top * width + left;
+    const V goal = from + norm(desired, std::max(distance, 155.));
+    const bool goalClear = !s.blocked(goal, goal);
     const double sx = s.terrain.cols / 1920., sy = s.terrain.rows / 1080.;
     const int radius = cvCeil(22 * std::max(sx, sy));
-    constexpr int reach = mid * stride;
-    const cv::Rect area(
-        cv::Point(cvFloor((from.x - reach) * sx) - radius - 2, cvFloor((from.y - reach) * sy) - radius - 2),
-        cv::Point(cvCeil((from.x + reach) * sx) + radius + 3, cvCeil((from.y + reach) * sy) + radius + 3));
-    const auto crop = area & cv::Rect(0, 0, s.terrain.cols, s.terrain.rows);
-    cv::Mat1b obstacles(crop.size());
-    for (int y = 0; y < crop.height; ++y) {
-        const auto *tile = s.terrain.ptr<uchar>(crop.y + y) + crop.x;
+    cv::Mat1b obstacles(s.terrain.size());
+    for (int y = 0; y < s.terrain.rows; ++y) {
+        const auto *tile = s.terrain.ptr<uchar>(y);
         auto *row = obstacles.ptr<uchar>(y);
-        for (int x = 0; x < crop.width; ++x)
+        for (int x = 0; x < s.terrain.cols; ++x)
             row[x] = solidTile(Tile(tile[x]), false, true) ? 255 : 0;
     }
-    const auto footprint = cv::getStructuringElement(cv::MORPH_ELLIPSE, {2 * radius + 1, 2 * radius + 1});
+    cv::Mat1b footprint = cv::Mat1b::zeros(2 * radius + 1, 2 * radius + 1);
+    for (int y = -radius; y <= radius; ++y) {
+        const int half = int(std::sqrt(double(radius) * radius - double(y) * y));
+        footprint.row(y + radius).colRange(radius - half, radius + half + 1).setTo(1);
+    }
     cv::dilate(obstacles, obstacles, footprint, {-1, -1}, 1, cv::BORDER_CONSTANT, cv::Scalar(255));
     const auto clear = [&](V a, V b) {
         const V step = b - a;
         const int steps = std::max(1, cvCeil(std::max(std::abs(step.x * sx), std::abs(step.y * sy))));
         for (int i = 0; i <= steps; ++i) {
             const auto p = a + step * (double(i) / steps);
-            const int x = cvFloor(p.x * sx) - crop.x, y = cvFloor(p.y * sy) - crop.y;
-            if (x < 0 || y < 0 || x >= crop.width || y >= crop.height || obstacles(y, x))
+            const int x = cvFloor(p.x * sx), y = cvFloor(p.y * sy);
+            if (x < 0 || y < 0 || x >= obstacles.cols || y >= obstacles.rows || obstacles(y, x))
                 return false;
         }
         return true;
     };
-    auto point = [&](int i) { return from + V(i % side - mid, i / side - mid) * stride; };
+    auto point = [&](int i) { return from + V(i % width - left, i / width - top) * stride; };
     auto h = [&](int i) { return len(point(i) - goal) / stride; };
     using Entry = std::pair<double, int>;
     std::priority_queue<Entry, vector<Entry>, std::greater<Entry>> open;
-    std::array<double, side * side> dist;
-    dist.fill(1e6);
+    vector<double> dist(width * height, 1e6);
     dist[start] = 0;
-    std::array<int, side * side> parent{};
+    vector<int> parent(width * height);
     open.emplace(h(start), start);
     int best = start;
+    bool reached = false, room = false;
     while (!open.empty()) {
         auto [cost, i] = open.top();
         open.pop();
         if (cost > dist[i] + h(i) + 1e-5)
             continue;
-        if (h(i) + dist[i] * .15 < h(best) + dist[best] * .15)
+        room |= len(point(i) - from) > 155;
+        if (h(i) + dist[i] * .05 < h(best) + dist[best] * .05)
             best = i;
-        if (h(i) < .72)
+        if (h(i) < 1.5 && clear(point(i), goal)) {
+            best = i;
+            reached = true;
             break;
+        }
         for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++) {
-                int u = i % side + dx, v = i / side + dy;
-                if (u < 0 || u >= side || v < 0 || v >= side)
+                int u = i % width + dx, v = i / width + dy;
+                if (u < 0 || u >= width || v < 0 || v >= height)
                     continue;
-                int j = v * side + u;
+                int j = v * width + u;
                 double d = dist[i] + std::hypot(dx, dy);
                 if (d >= dist[j] || !clear(point(i), point(j)))
                     continue;
                 if (dx && dy &&
-                    (!clear(point(i), point(i + dx)) || !clear(point(i), point(i + dy * side))))
+                    (!clear(point(i), point(i + dx)) || !clear(point(i), point(i + dy * width))))
                     continue;
                 parent[j] = i;
                 dist[j] = d;
                 open.emplace(d + h(j), j);
             }
     }
+    if (!reached && (goalClear || !room))
+        return {};
     for (int j = best; j != start; j = parent[j])
         if (!s.blocked(from, point(j)))
             return point(j) - from;
@@ -1030,7 +1056,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "taking cover from multiple enemies";
             }
         }
-        if (len(s.gas) > 0 && (team || survive || rush))
+        if (len(s.gas) > 0 && (team || survive || rush) && norm(d.move, 1).dot(norm(s.gas, 1)) < -.1 &&
+            clearEscape(s, me, norm(s.gas)))
             d.move = norm(s.gas);
     }
     if (opts.value("unstuck", false) && opts.value("camera_compensation", false) && !s.terrain.empty() &&
@@ -1061,13 +1088,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     } else
         watchSince = -1;
     if (s.nearTile(me, Tile::gas, 24) && s.blocked(me, me)) {
-        if (const auto outward = escapeGas(s, me); len(outward) > 1) {
-            d.move = outward;
-            d.reason = "escaping poison gas";
-            exploreUntil = detourUntil = 0;
-            headingAt = -1;
-            return d;
-        }
+        d.move = escapeGas(s, me);
+        d.reason = len(d.move) > 1 ? "escaping poison gas" : "no safe route";
+        exploreUntil = detourUntil = 0;
+        headingAt = -1;
+        return d;
     }
     if (script.commands.empty() && terrainAware) {
         if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
@@ -1095,23 +1120,26 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
         } else
             exploreUntil = 0;
-        if (len(d.move) < 1 || !s.blocked(me, me + norm(d.move, 110))) {
+        const bool pursuing = enemy && distance > len(d.move) &&
+                              norm(delta, 1).dot(norm(d.move, 1)) > .999 && script.commands.empty();
+        const auto requested = pursuing ? delta : d.move;
+        detour += camera;
+        if (len(requested) < 1 || !s.blocked(me, me + requested)) {
             detour = {};
             detourUntil = 0;
-        } else if (t < detourUntil && len(detour) > 1 && detourIntent.dot(d.move) > 0 &&
-                   clearEscape(s, me, detour)) {
-            d.move = detour;
+        } else if (t < detourUntil && target == previousTarget && len(detour - me) > 22 &&
+                   detourIntent.dot(norm(requested, 1)) > .65 && clearEscape(s, me, detour - me)) {
+            d.move = detour - me;
             d.reason = "going around obstacle";
         } else {
-            const V requested = d.move;
             const V planned = route(s, me, requested);
             if (len(planned) < 1) {
                 detour = {};
                 detourUntil = 0;
                 d.reason = "no safe route";
             } else {
-                detour = planned;
-                detourIntent = requested;
+                detour = me + planned;
+                detourIntent = norm(requested, 1);
                 detourUntil = t + .75;
                 d.reason = "going around obstacle";
             }
@@ -1131,9 +1159,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const double elapsed = t - headingAt;
         if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && d.reason != "taking cover from multiple enemies" &&
             d.reason != "seeking cover for indirect fire" &&
-            d.reason != "recovering from no movement") {
+            d.reason != "going around obstacle" && d.reason != "recovering from no movement") {
             const double angle = std::atan2(heading.cross(desired), heading.dot(desired));
-            const double turn = (15. + 500. * elapsed) * (CV_PI / 180.);
+            const double turn = 720. * elapsed * (CV_PI / 180.);
             if (std::abs(angle) > turn) {
                 const double step = std::copysign(turn, angle);
                 const V smoothed(heading.x * std::cos(step) - heading.y * std::sin(step),

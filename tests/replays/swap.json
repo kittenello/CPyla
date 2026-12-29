@@ -1,0 +1,16 @@
+{
+  "brawler":"elprimo", "style":"default_up.pyla",
+  "frames":[
+    {"t":0,"state":"match","units":[["player",960,540]]},
+    {"t":0.08,"state":"match","units":[["player",960,540],["enemy",1159,540],["enemy",752,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.16,"state":"match","units":[["player",957,540],["enemy",757,540],["enemy",1164,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.24,"state":"match","units":[["player",954,540],["enemy",1153,540],["enemy",746,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.32,"state":"match","units":[["player",951,540],["enemy",751,540],["enemy",1158,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.4,"state":"match","units":[["player",948,540],["enemy",1147,540],["enemy",740,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.48,"state":"match","units":[["player",945,540],["enemy",745,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.56,"state":"match","units":[["player",942,540],["enemy",734,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.64,"state":"match","units":[["player",939,540],["enemy",739,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.72,"state":"match","units":[["player",936,540],["enemy",728,540]],"destination":[420,540],"tiles":[]},
+    {"t":0.8,"state":"match","units":[["player",933,540],["enemy",733,540]],"destination":[420,540],"tiles":[]}
+  ]
+}

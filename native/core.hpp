@@ -71,6 +71,7 @@ struct Scene {
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
     bool headsToGoal(V from, V step) const;
+    V gasDirection(V player) const;
     bool blocked(V a, V b, bool shot = false, double radius = 22, bool avoidGas = true) const;
     const Object *get(string kind) const {
         for (auto &u : units)
