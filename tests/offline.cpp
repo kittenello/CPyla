@@ -2,6 +2,80 @@
 #include <iostream>
 
 namespace {
+void regressionTraces(const J &cfg) {
+    const auto gap = replay("tests/replays/short_gap.json", cfg);
+    int starts = 0, stops = 0;
+    for (const auto &event : gap.at("touches")) {
+        if (event["id"] == 1) {
+            starts += event["action"] == 0;
+            stops += event["action"] == 1;
+        }
+    }
+    std::cout << "short_gap: " << starts << " downs, " << stops << " ups\n";
+    check(starts == 1 && stops == 1 && gap["touches"].back()["time"] == .25,
+          "joystick interrupted by one missing player sample");
+}
+void inputTiming(const J &cfg) {
+    for (const double maxAge : {.18, .32}) {
+        InputTimeline input(cfg.at("buttons"), maxAge, 5);
+        vector<Event> events;
+        const EventSink record = [&](const Event &e) { events.push_back(e); };
+        auto advance = [&](double t) {
+            while (input.nextWake() <= t)
+                input.tick(input.nextWake(), 5, record);
+        };
+        Decision run;
+        double t = 10;
+        for (int i = 0; i < 120; ++i) {
+            t += std::array{.033, .067, .100, .125, .150, .193, .214, .12}[i % 8];
+            advance(t);
+            run.move = i % 2 ? V(80, 60) : V(60, 80);
+            input.submit(run, t - .045, 5, t, 5, record);
+        }
+        check(events.size() == 121 && events.front().action == 0 &&
+                  std::ranges::count_if(events, [](auto &e) { return e.action == 2; }) == 120,
+              "extra release when changing direction under load");
+        Decision stale = run;
+        stale.move = -run.move;
+        stale.actions = {"attack"};
+        auto deadline = input.deadline;
+        for (double age : {.3, .4, .5}) {
+            if (age <= maxAge)
+                continue;
+            t += .01;
+            check(!input.submit(stale, t - age, 5, t, 5, record) && events.size() == 121 &&
+                      input.deadline == deadline,
+                  "expired input was accepted or renewed an earlier command");
+        }
+        advance(deadline + .01);
+        check(input.timeouts == 1 && events.size() == 122 && events.back().action == 1 &&
+                  input.controls.active.empty(),
+              "failed to release after stall");
+        t += 1;
+        check(!input.submit(stale, t - .01, 4, t, 5, record), "previous generation sent commands");
+        input.submit(stale, t - .02, 5, t, 5, record);
+        input.tick(t + .003, 6, record);
+        const auto count = events.size();
+        input.tick(t + .2, 6, record);
+        check(events.size() == count && input.controls.active.empty() && input.controls.pending.empty(),
+              "old gesture escaped generation change");
+    }
+    for (string event : {"pause", "stop", "freeze", "disconnect", "generation", "respawn"}) {
+        auto content = load("tests/replays/pickup_charge.json");
+        content["frames"].erase(content["frames"].begin() + 2, content["frames"].end());
+        content["frames"].push_back({{"t", 1.08}, {"event", event}});
+        content["frames"].push_back({{"t", 1.5}, {"event", "drop"}});
+        auto out = replayTrace(content, cfg);
+        std::map<int, int> balance;
+        for (auto &e : out.at("touches")) {
+            check(e.at("time") <= 1.08, "touch survived " + event);
+            int &held = balance[e.at("id").get<int>()];
+            held += e.at("action") == 0 ? 1 : e.at("action") == 1 ? -1 : 0;
+            check(held >= 0 && held <= 1, "unbalanced touch on " + event);
+        }
+        check(balance.size() == 2 && !balance[1] && !balance[2], "did not release on " + event);
+    }
+}
 void replayContracts(const J &cfg) {
     auto input = load("tests/replays/observations.json");
     const auto output = replayTrace(input, cfg);
@@ -56,5 +130,7 @@ void replayContracts(const J &cfg) {
 void offlineTests() {
     const auto cfg = settings("cfg");
     replayContracts(cfg);
+    regressionTraces(cfg);
+    inputTiming(cfg);
     std::cout << "Replay contracts OK\n";
 }

@@ -217,105 +217,6 @@ vector<uint8_t> packet(const Event &e, Transform tr) {
     put(v, e.action == 1 ? 0 : 1, 4);
     return v;
 }
-void Controls::apply(const Decision &d, double t) {
-    auto add = [&](int id, int a, V p, double due) {
-        if (a == 2)
-            std::erase_if(pending, [&](auto &e) { return e.pointer == id && e.action == 2; });
-        pending.push_back({id, a, p, due, {}});
-    };
-    auto busy = [&](int id) {
-        return active.contains(id) || std::ranges::any_of(pending, [=](auto &e) { return e.pointer == id; });
-    };
-    const auto dragPoint = [](V p) { return V(std::clamp(p.x, 0., 1919.), std::clamp(p.y, 0., 1079.)); };
-    if (len(d.move) > 1) {
-        V origin = vec(buttons.at("movement_joystick"));
-        if (!busy(1))
-            add(1, 0, origin, t);
-        const auto point = dragPoint(origin + norm(d.move));
-        const auto last = active.find(1);
-        if (last == active.end() || len(last->second - point) >= 2)
-            add(1, 2, point, t);
-    } else if (active.contains(1))
-        add(1, 1, active[1], t);
-    if (d.menuTap && !busy(6)) {
-        add(6, 0, *d.menuTap, t);
-        add(6, 1, *d.menuTap, t + .028);
-    }
-    for (auto a : d.actions) {
-        if (a.starts_with("text:")) {
-            pending.push_back({0, 0, {}, t, a.substr(5)});
-            pending.push_back({0, 0, {}, t, {}, 66});
-            pending.push_back({0, 1, {}, t, {}, 66});
-            continue;
-        }
-        if (a == "cancel_attack") {
-            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
-            if (active.contains(2)) {
-                const V origin = vec(buttons.at("attack"));
-                add(2, 2, origin, t);
-                add(2, 1, origin, t + .025);
-            }
-            continue;
-        }
-        if (a == "kick_ball") {
-            if (d.aim.y > -20)
-                continue;
-            const V origin = vec(buttons.at("attack"));
-            const V aim = dragPoint(origin + d.aim);
-            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
-            if (!active.contains(2))
-                add(2, 0, origin, t);
-            add(2, 2, aim, t);
-            add(2, 1, aim, t + .065);
-            continue;
-        }
-        if (a == "up") {
-            if (active.contains(2)) {
-                if (len(d.aim) > 0) {
-                    const V aim = dragPoint(vec(buttons.at("attack")) + d.aim);
-                    add(2, 2, aim, t);
-                    add(2, 1, aim, t + .009);
-                } else
-                    add(2, 1, active[2], t);
-            }
-            continue;
-        }
-        bool hold = a == "down";
-        if (hold)
-            a = "attack";
-        int id = a == "attack" ? 2 : a == "super" ? 3 : a == "gadget" ? 4 : a == "hypercharge" ? 5 : 6;
-        if (busy(id))
-            continue;
-        V p = vec(buttons.at(a));
-        add(id, 0, p, t);
-        const V aim = a == "attack" ? d.aim : a == "super" ? d.superAim : V{};
-        if (len(aim) > 0) {
-            p = dragPoint(p + aim);
-            add(id, 2, p, t + .009);
-        }
-        if (!hold)
-            add(id, 1, p, t + .028);
-    }
-}
-void Controls::release(double t) {
-    pending.clear();
-    for (auto &[id, p] : active)
-        pending.push_back({id, 1, p, t, {}});
-}
-void Controls::flush(double t, const std::function<void(const Event &)> &send) {
-    std::stable_sort(pending.begin(), pending.end(), [](auto &a, auto &b) { return a.due < b.due; });
-    while (!pending.empty() && pending.front().due <= t) {
-        auto e = pending.front();
-        send(e);
-        pending.erase(pending.begin());
-        if (!e.text.empty() || e.keycode)
-            continue;
-        if (e.action == 1)
-            active.erase(e.pointer);
-        else
-            active[e.pointer] = e.point;
-    }
-}
 J decodeTest(fs::path path, bool gpu) {
     string data = read(path, 128 << 20);
     Decoder decoder;
@@ -436,6 +337,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                     uint64_t id = 0;
                     bool waitKey = true;
                     while (!finish.stop_requested() && !stop.stop_requested()) {
+                        const auto g = generation.load();
                         uint8_t h[12];
                         video->receive(h);
                         auto flags = get(h, 8), n = get(h + 8, 4);
@@ -456,7 +358,6 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             data = std::move(config);
                             config.clear();
                         }
-                        auto g = generation.load();
                         decoder.push(data, [&](cv::Mat rgb) {
                             check(rgb.cols == tr.width && rgb.rows == tr.height, "Resolution changed");
                             hardware = decoder.used;
@@ -474,10 +375,8 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                 }
             });
             std::jthread sender([&](std::stop_token finish) {
-                Controls c{cfg.at("buttons")};
                 const double maxAge = options.value("max_age_ms", 180) / 1000.;
-                double valid = 0, kickUntil = 0;
-                uint64_t last = gen;
+                InputTimeline timeline(cfg.at("buttons"), maxAge, gen);
                 auto send = [&](const Event &e) {
                     control.sendAll(packet(e, tr));
                     if (e.pointer == 1) {
@@ -490,6 +389,8 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         ++attackPresses;
                     if (e.pointer == 3 && e.action == 2)
                         ++aimedSupers;
+                    if (e.kick && e.action == 1)
+                        ++ballKicks;
                 };
                 try {
                     while (!finish.stop_requested() && !stop.stop_requested()) {
@@ -502,52 +403,30 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         lock.unlock();
                         double t = now();
                         const auto current = generation.load();
-                        if (current != last) {
-                            c.release(t);
-                            c.flush(t, send);
-                            valid = kickUntil = 0;
-                            last = current;
-                        }
+                        if (finish.stop_requested() || stop.stop_requested())
+                            break;
                         if (cmd) {
                             auto &[d, f] = *cmd;
-                            const double expiry = f.received + maxAge;
-                            if (f.generation != current || (d.reason != "release" && expiry < t)) {
-                                stale++;
-                            } else if (d.reason == "release") {
-                                c.release(t);
-                                c.flush(t, send);
-                                valid = kickUntil = 0;
-                            } else {
-                                if (d.aim.y <= -20 && std::ranges::find(d.actions, "kick_ball") != d.actions.end()) {
-                                    kickUntil = t + .075;
-                                    ++ballKicks;
-                                }
-                                const double movementHold = std::clamp(std::max(.9 * maxAge, 2 * (t - f.received)),
-                                                                       .145, .285);
-                                valid = std::max({expiry, kickUntil, t + (len(d.move) > 1 ? movementHold : .035)});
-                                c.apply(d, t);
-                                const bool issued = std::ranges::any_of(c.pending, [t](auto &e) { return e.due <= t; });
-                                c.flush(t, send);
-                                if (issued) {
-                                    inputAge = (now() - f.received) * 1000;
-                                    lock_guard g(statsLock);
-                                    deliveries.push_back(inputAge.load());
-                                    if (deliveries.size() > 600)
-                                        deliveries.pop_front();
-                                }
+                            if (timeline.submit(d, f.received, f.generation, t, current, send)) {
+                                inputAge = (now() - f.received) * 1000;
+                                lock_guard g(statsLock);
+                                deliveries.push_back(inputAge.load());
+                                if (deliveries.size() > 600)
+                                    deliveries.pop_front();
                             }
-                        }
-                        if (t > valid && !c.active.empty()) {
-                            if (c.active.contains(1))
-                                ++moveTimeouts;
-                            c.release(t);
-                        }
-                        c.flush(t, send);
+                        } else
+                            timeline.tick(t, current, send);
+                        stale = timeline.rejected;
+                        moveTimeouts = timeline.timeouts;
                     }
-                    c.release(now());
-                    c.flush(now(), send);
+                    timeline.clear(now(), send);
                 } catch (...) {
                     fail();
+                    try {
+                        timeline.clear(now(), send);
+                    } catch (...) {
+                        // The transport can already be disconnected. The next generation owns fresh controls.
+                    }
                 }
             });
             struct Interrupt {
@@ -575,8 +454,9 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                     decisions.pop_front();
                 f.rgb.release();
                 lock.lock();
-                cv.wait_for(lock, 100ms, [&] { return !action || failure; });
-                if (!action && generation == f.generation) {
+                while (action && !failure && !stop.stop_requested() && generation == f.generation)
+                    cv.wait_for(lock, 10ms);
+                if (!action && !failure && !stop.stop_requested() && generation == f.generation) {
                     action.emplace(std::move(d), f);
                     cv.notify_all();
                 }

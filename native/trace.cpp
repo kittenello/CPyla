@@ -334,15 +334,22 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     std::unique_ptr<Vision> vision;
     Brain brain;
     Flow flow;
-    Controls controls{cfg.at("buttons")};
+    InputTimeline timeline(cfg.at("buttons"), maxAge);
     MotionStats stats;
     cv::Mat background;
     J result = J::array(), events = J::array();
-    auto record = [&](const Event &e) {
+    int kicks = 0, downs = 0, ups = 0;
+    EventSink record = [&](const Event &e) {
         J event = {
             {"id", e.pointer}, {"action", e.action}, {"pos", xy(e.point)}, {"time", e.due}, {"text", e.text}};
         if (e.keycode)
             event["keycode"] = e.keycode;
+        if (e.kick && e.action == 1) {
+            ++kicks;
+            event["kick"] = true;
+        }
+        downs += e.pointer == 1 && e.action == 0;
+        ups += e.pointer == 1 && e.action == 1;
         events.push_back(std::move(event));
     };
     double time = -1, lastReceived = -1;
@@ -350,12 +357,12 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     std::optional<uint64_t> frame;
     int dropped = 0, stale = 0;
     bool paused = false, stopped = false;
-    const auto release = [&](double t) {
-        controls.release(t);
-        controls.flush(t, record);
+    const auto advance = [&](double until) {
+        while (timeline.nextWake() < until)
+            timeline.tick(timeline.nextWake(), generation, record);
     };
     const auto reset = [&](double t) {
-        release(t);
+        timeline.clear(t, record);
         brain = {};
         flow = {};
         stats.reset();
@@ -376,7 +383,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             const double received = t - age;
             Decision d;
             auto &s = sample.scene;
-            controls.flush(t, record);
+            advance(t);
             if (sample.generation > generation) {
                 generation = sample.generation;
                 reset(t);
@@ -431,13 +438,12 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                     d = brain.decide(s, received, script, name, info, opts, sample.shift, sample.delay);
                     stats.add(d, s, sample, dt);
                 } else {
-                    brain.suspend(received, flow.inMatch && flow.state == "unknown");
-                    release(t);
+                    flow.interrupt(brain, s, received, d);
                     stats.reset();
                 }
-                controls.apply(d, t);
-                controls.flush(t, record);
+                timeline.submit(d, received, generation, t, generation, record);
             }
+            timeline.tick(t, generation, record);
             auto detail = d.json();
             detail["t"] = t;
             detail["state"] = flow.state;
@@ -457,11 +463,16 @@ J replayTrace(const J &content, const J &cfg, bool step) {
         } catch (const std::exception &e) {
             throw runtime_error("frames[" + std::to_string(index) + "]: " + e.what());
         }
-    release(time + .1);
+    advance(time + .1);
+    timeline.clear(time + .1, record);
     auto metrics = stats.json();
     metrics["dropped"] = dropped;
     metrics["stale"] = stale;
     metrics["touches"] = events.size();
+    metrics["movement_presses"] = downs;
+    metrics["movement_releases"] = ups;
+    metrics["movement_timeouts"] = timeline.timeouts;
+    metrics["ball_kicks"] = kicks;
     return {{"frames", std::move(result)},   {"touches", std::move(events)}, {"metrics", metrics},
             {"history", data.at("history")}, {"queue", data.at("queue")},    {"live", false}};
 }

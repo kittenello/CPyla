@@ -14,7 +14,7 @@ add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WIN
 include_directories("${D}" native)
 add_library(common STATIC native/common.cpp)
 target_link_libraries(common PUBLIC bcrypt ws2_32)
-add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/device.cpp native/session.cpp
+add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/controls.cpp native/device.cpp native/session.cpp
   native/replay.cpp native/trace.cpp)
 target_include_directories(cpyla_core PUBLIC "${CV}/include" "${D}/ort/build/native/include" "${FF}/include")
 target_link_directories(cpyla_core PUBLIC "${CV}/x64/vc16/lib" "${D}/ort/runtimes/win-x64/native" "${FF}/lib")

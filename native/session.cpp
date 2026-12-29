@@ -388,6 +388,7 @@ struct Session {
                     [&](Frame &f, uint64_t) {
                         Decision release;
                         release.reason = "release";
+                        release.input = InputIntent::release;
                         if (f.generation != prev) {
                             brain = {};
                             flow = {};
@@ -416,8 +417,10 @@ struct Session {
                         if ((now() - f.received) * 1000 > cfg["native"].value("max_age_ms", 180)) {
                             const bool battleStillVisible = flow.inMatch && s.state == "match" &&
                                                             s.battleHud && s.get("player");
-                            if (battleStillVisible)
+                            if (battleStillVisible) {
                                 release.reason = "stale frame";
+                                release.input = InputIntent::discard;
+                            }
                             if (!battleStillVisible || f.received - brain.lastActive > .35)
                                 brain.suspend(f.received, flow.inMatch);
                             report({{"warning", battleStillVisible ? "Stale decision discarded"
@@ -475,7 +478,8 @@ struct Session {
                             }
                         }
                         if (flow.state != "match" || !s.get("player")) {
-                            brain.suspend(f.received, flow.inMatch && flow.state == "unknown");
+                            flow.interrupt(brain, s, f.received, d);
+                            stat["reason"] = d.reason;
                             stat["decision"] = d.json();
                             if (s.state != "unknown")
                                 missing = now();

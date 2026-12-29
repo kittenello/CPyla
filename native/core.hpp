@@ -102,6 +102,7 @@ struct Script {
     vector<string> commands;
 };
 Script parseStyle(string filename, string content);
+enum class InputIntent { apply, release, bridge, discard };
 struct Decision {
     V move{}, aim{}, superAim{};
     int target = 0;
@@ -109,6 +110,7 @@ struct Decision {
     string reason;
     bool waitedForAmmo = false;
     bool healing = false;
+    InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
     J json() const {
         return J{{"move", xy(move)},
@@ -167,14 +169,30 @@ struct Event {
     double due;
     string text;
     int keycode = 0;
+    bool kick = false;
 };
 struct Controls {
     J buttons;
     std::map<int, V> active;
     vector<Event> pending;
     void apply(const Decision &, double);
-    void release(double);
+    void release(double, bool keepMovement = false);
     void flush(double, const std::function<void(const Event &)> &);
+};
+using EventSink = std::function<void(const Event &)>;
+struct InputTimeline {
+    Controls controls;
+    const double maxAge;
+    uint64_t generation;
+    double deadline = -1;
+    double lastMove = -1, cadence = 0;
+    int timeouts = 0, rejected = 0;
+    explicit InputTimeline(const J &buttons, double maxAge, uint64_t generation = 0);
+    void clear(double t, const EventSink &send);
+    double nextWake() const;
+    void tick(double t, uint64_t current, const EventSink &send);
+    bool submit(const Decision &d, double received, uint64_t source, double t, uint64_t current,
+                const EventSink &send);
 };
 vector<uint8_t> packet(const Event &, Transform);
 J devices(int port = 0);
@@ -200,6 +218,7 @@ struct Flow {
     bool inMatch = false;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
+    void interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const;
 };
 struct Service {
     struct Impl;

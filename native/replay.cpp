@@ -56,6 +56,7 @@ static std::optional<int> estimateTrophies(int before, int streak, const string 
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
     Decision d;
     d.reason = "release";
+    d.input = InputIntent::release;
     const string observed = s.state == "match" && !s.battleHud ? "unknown" : s.state;
     if (candidate != observed) {
         candidate = observed;
@@ -78,6 +79,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             else
                 d.actions = {key};
             d.reason = state;
+            d.input = InputIntent::apply;
             lastClick = t;
             return true;
         }
@@ -231,6 +233,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                s.menuPoint && allowMenu && t - lastClick >= 1.25 && (!pick || t - lastClick > 8)) {
         pick = 0;
         d.menuTap = s.menuPoint;
+        d.input = InputIntent::apply;
         d.reason = "returning to lobby from " + state;
         lastClick = t;
     } else if (state == "friend_menu_icon")
@@ -239,6 +242,19 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
              cfg["debug"].value("press_showdown_exit", true))
         tap("exit_showdown");
     return d;
+}
+void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const {
+    const bool lostPlayer = inMatch && scene.battleHud && !scene.get("player") &&
+                            (scene.state == "match" || scene.state == "unknown");
+    const bool recentlySeen = brain.lastActive >= 0 && t >= brain.lastActive && t - brain.lastActive <= .15;
+    brain.suspend(t, lostPlayer || (inMatch && state == "unknown"));
+    if (lostPlayer && recentlySeen) {
+        d.input = InputIntent::bridge;
+        d.reason = "brief player occlusion";
+    } else if (d.actions.empty() && !d.menuTap) {
+        d.input = InputIntent::release;
+        d.reason = "release";
+    }
 }
 J benchmark(const J &cfg, int loops) {
     auto rgb = picture("docs/debug_view.png");

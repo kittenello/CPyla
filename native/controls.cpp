@@ -1,0 +1,178 @@
+#include "core.hpp"
+
+void Controls::apply(const Decision &d, double t) {
+    auto add = [&](int id, int a, V p, double due) {
+        if (a == 2)
+            std::erase_if(pending, [&](auto &e) { return e.pointer == id && e.action == 2; });
+        pending.push_back({id, a, p, due, {}});
+    };
+    auto busy = [&](int id) {
+        return active.contains(id) || std::ranges::any_of(pending, [=](auto &e) { return e.pointer == id; });
+    };
+    const auto dragPoint = [](V p) { return V(std::clamp(p.x, 0., 1919.), std::clamp(p.y, 0., 1079.)); };
+    if (len(d.move) > 1) {
+        V origin = vec(buttons.at("movement_joystick"));
+        if (!busy(1))
+            add(1, 0, origin, t);
+        const auto point = dragPoint(origin + norm(d.move));
+        const auto last = active.find(1);
+        if (last == active.end() || len(last->second - point) >= 2)
+            add(1, 2, point, t);
+    } else if (active.contains(1))
+        add(1, 1, active[1], t);
+    if (d.menuTap && !busy(6)) {
+        add(6, 0, *d.menuTap, t);
+        add(6, 1, *d.menuTap, t + .028);
+    }
+    for (auto a : d.actions) {
+        if (a.starts_with("text:")) {
+            pending.push_back({0, 0, {}, t, a.substr(5)});
+            pending.push_back({0, 0, {}, t, {}, 66});
+            pending.push_back({0, 1, {}, t, {}, 66});
+            continue;
+        }
+        if (a == "cancel_attack") {
+            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+            if (active.contains(2)) {
+                const V origin = vec(buttons.at("attack"));
+                add(2, 2, origin, t);
+                add(2, 1, origin, t + .025);
+            }
+            continue;
+        }
+        if (a == "kick_ball") {
+            if (d.aim.y > -20)
+                continue;
+            const V origin = vec(buttons.at("attack"));
+            const V aim = dragPoint(origin + d.aim);
+            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+            if (!active.contains(2))
+                add(2, 0, origin, t);
+            add(2, 2, aim, t);
+            add(2, 1, aim, t + .065);
+            pending.back().kick = true;
+            continue;
+        }
+        if (a == "up") {
+            if (active.contains(2)) {
+                if (len(d.aim) > 0) {
+                    const V aim = dragPoint(vec(buttons.at("attack")) + d.aim);
+                    add(2, 2, aim, t);
+                    add(2, 1, aim, t + .009);
+                } else
+                    add(2, 1, active[2], t);
+            }
+            continue;
+        }
+        bool hold = a == "down";
+        if (hold)
+            a = "attack";
+        int id = a == "attack" ? 2 : a == "super" ? 3 : a == "gadget" ? 4 : a == "hypercharge" ? 5 : 6;
+        if (busy(id))
+            continue;
+        V p = vec(buttons.at(a));
+        add(id, 0, p, t);
+        const V aim = a == "attack" ? d.aim : a == "super" ? d.superAim : V{};
+        if (len(aim) > 0) {
+            p = dragPoint(p + aim);
+            add(id, 2, p, t + .009);
+        }
+        if (!hold)
+            add(id, 1, p, t + .028);
+    }
+}
+void Controls::release(double t, bool keepMovement) {
+    pending.clear();
+    for (auto &[id, p] : active)
+        if (!keepMovement || id != 1)
+            pending.push_back({id, 1, p, t, {}});
+}
+void Controls::flush(double t, const std::function<void(const Event &)> &send) {
+    std::stable_sort(pending.begin(), pending.end(), [](auto &a, auto &b) { return a.due < b.due; });
+    while (!pending.empty() && pending.front().due <= t) {
+        auto e = pending.front();
+        send(e);
+        pending.erase(pending.begin());
+        if (!e.text.empty() || e.keycode)
+            continue;
+        if (e.action == 1)
+            active.erase(e.pointer);
+        else
+            active[e.pointer] = e.point;
+    }
+}
+
+InputTimeline::InputTimeline(const J &buttons, double age, uint64_t initial)
+    : controls{buttons}, maxAge(age), generation(initial) {
+    check(std::isfinite(age) && age > 0 && age <= .5, "invalid input age budget");
+}
+
+void InputTimeline::clear(double t, const EventSink &send) {
+    controls.release(t);
+    controls.flush(t, send);
+    deadline = lastMove = -1;
+    cadence = 0;
+}
+
+double InputTimeline::nextWake() const {
+    double due = controls.active.empty() ? INFINITY : deadline;
+    for (const auto &event : controls.pending)
+        due = std::min(due, event.due);
+    return due;
+}
+
+void InputTimeline::tick(double t, uint64_t current, const EventSink &send) {
+    if (generation != current) {
+        clear(t, send);
+        generation = current;
+    } else if (t >= deadline && !controls.active.empty()) {
+        timeouts += controls.active.contains(1);
+        clear(t, send);
+    } else {
+        controls.flush(t, send);
+    }
+}
+
+bool InputTimeline::submit(const Decision &d, double received, uint64_t source, double t, uint64_t current,
+                           const EventSink &send) {
+    if (source == current && d.input == InputIntent::release) {
+        clear(t, send);
+        generation = current;
+        return false;
+    }
+    tick(t, current, send);
+    const double age = t - received;
+    if (source != current || !std::isfinite(age) || age < 0 || age > maxAge + 1e-9 ||
+        d.input == InputIntent::discard) {
+        ++rejected;
+        return false;
+    }
+    if (d.input == InputIntent::bridge) {
+        controls.release(t, true);
+        controls.flush(t, send);
+        return false;
+    }
+    const bool moving = len(d.move) > 1;
+    if (moving) {
+        if (lastMove >= 0) {
+            double sample = std::clamp(t - lastMove, 0., .25);
+            cadence = std::max(sample, cadence * .8);
+        }
+        lastMove = t;
+    } else {
+        lastMove = -1;
+        cadence = 0;
+    }
+    // A late sample cannot extend the lease. Only a new accepted command can do so.
+    const double hold = std::clamp(std::max({.9 * maxAge, 2 * age, 1.4 * cadence + .02}), .145, .285);
+    deadline = std::max(received + maxAge, t + (moving ? hold : .035));
+    controls.apply(d, t);
+    bool issued = false;
+    for (const auto &event : controls.pending) {
+        if (event.kick)
+            deadline = std::max(deadline, event.due + .01);
+        issued |= event.due <= t;
+    }
+    controls.flush(t, send);
+    return issued;
+}
