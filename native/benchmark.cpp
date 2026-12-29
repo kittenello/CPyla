@@ -121,8 +121,9 @@ J benchmark(const J &cfg, int loops) {
         medians[key] = q[0];
         quantiles[key] = {{"p50", q[0]}, {"p95", q[1]}, {"samples", values.size()}};
     }
-    for (auto key : {"prepare_ms", "post_ms", "player_hud_ms", "ball_hud_ms", "projectiles_ms", "camera_ms",
-                     "tileDetector", "mainInGameModel", "route_probe_ms", "decision_ms", "input_ms"})
+    for (auto key : {"prepare_ms", "post_ms", "player_hud_ms", "team_hud_ms", "ball_hud_ms", "projectiles_ms",
+                     "projectile_scan_ms", "projectile_wait_ms", "camera_ms", "tileDetector",
+                     "mainInGameModel", "route_probe_ms", "decision_ms", "input_ms"})
         check(stages[key].size() == 3 * loops, "Skipped benchmark stage: " + string(key));
     PROCESS_MEMORY_COUNTERS pm{};
     GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof(pm));
@@ -130,7 +131,7 @@ J benchmark(const J &cfg, int loops) {
     GetProcessHandleCount(GetCurrentProcess(), &handles);
     return {{"source", "docs/debug_view.png"},
             {"provider", vision.providers},
-            {"selection",vision.selection},
+            {"selection", vision.selection},
             {"ui", true},
             {"live", false},
             {"cold_ms", cold},

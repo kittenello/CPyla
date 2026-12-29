@@ -374,7 +374,14 @@ bool defeatBanner(const cv::Mat &rgb) {
     }
     return glyphs.front() && glyphs.back() && std::ranges::count(glyphs, true) >= 6;
 }
-vector<ProjectileObservation> readProjectiles(const cv::Mat &rgb, const Scene &scene, V player) {
+struct ProjectileMask {
+    cv::Rect region;
+    cv::Mat labels, stats, centers;
+    double elapsed = 0;
+};
+
+ProjectileMask scanProjectiles(const cv::Mat &rgb, V player) {
+    const double begin = now();
     const cv::Rect arena(58, 34, 844, 463);
     const auto region = cv::Rect(cvRound(player.x * .5) - 205, cvRound(player.y * .5) - 205, 411, 411) & arena;
     if (region.empty())
@@ -391,6 +398,14 @@ vector<ProjectileObservation> readProjectiles(const cv::Mat &rgb, const Scene &s
     cv::inRange(hsv, cv::Scalar(11, 120, 239), cv::Scalar(23, 255, 255), warm);
     cv::bitwise_or(ink, warm, ink);
     cv::connectedComponentsWithStats(ink, labels, stats, centers, 8);
+    return {region, std::move(labels), std::move(stats), std::move(centers), now() - begin};
+}
+
+vector<ProjectileObservation> filterProjectiles(const ProjectileMask &mask, const Scene &scene, V player) {
+    const auto &region = mask.region;
+    const auto &labels = mask.labels;
+    const auto &stats = mask.stats;
+    const auto &centers = mask.centers;
     vector<ProjectileObservation> shots;
     for (int i = 1; i < stats.rows; ++i) {
         const auto *c = stats.ptr<int>(i);
@@ -886,6 +901,7 @@ struct Vision::Impl {
     J cfg;
     std::array<bool, 3> previousAbilities{};
     double previousBattleFrame = -1;
+    bool parallelScan = false;
 };
 static ProviderSelector providerSelector;
 
@@ -952,6 +968,8 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         std::ranges::count_if(impl->nets, [](const auto &net) { return net->provider == "cpu"; });
     selection["cpu_models"] = cpuModels;
     selection["mixed"] = cpuModels > 0 && cpuModels < impl->nets.size();
+    impl->parallelScan = !cpuModels && std::thread::hardware_concurrency() >= 4 &&
+                         cfg.at("native").value("pathfinding", false);
     if (ep != "cpu" && cpuModels == impl->nets.size()) {
         selection["fallback"] = "accelerator unavailable";
         selection["selected"] = "cpu";
@@ -1193,6 +1211,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
         return {std::move(output), (prepared - before) * 1000, (now() - prepared) * 1000};
     };
     std::future<Inference> terrainInference;
+    std::future<ProjectileMask> projectileMask;
     if (ui && s.battleHud && std::thread::hardware_concurrency() >= 12) {
         const auto terrain = std::ranges::find_if(v.nets, [](const auto &net) {
             return net->provider == "cpu" && net->meta["handler"] == "terrain";
@@ -1215,6 +1234,13 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             pose(s, n->meta, i, r.at(0), b.value("entity_detection_confidence", .55), t);
             if (n->meta["id"] == "mainInGameModel") {
                 resolveOpposingSpawnables(s, rgb);
+                if (const auto *player = s.get("player"); ui && s.battleHud && player && v.parallelScan) {
+                    try {
+                        projectileMask = std::async(std::launch::async, scanProjectiles, rgb, player->p);
+                    } catch (const std::system_error &) {
+                        v.parallelScan = false;
+                    }
+                }
                 if (ui && !s.battleHud) {
                     const auto menu = detectUi(false);
                     const bool namedResult = menu == "victory" || menu == "defeat" || menu == "draw" ||
@@ -1308,8 +1334,12 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
         }
         if (ui && v.cfg.at("native").value("pathfinding", false) && !s.terrain.empty()) {
             const double before = now();
-            s.projectiles = readProjectiles(rgb, s, p->p);
-            s.timing["projectiles_ms"] = (now() - before) * 1000;
+            const auto mask = projectileMask.valid() ? projectileMask.get() : scanProjectiles(rgb, p->p);
+            const double readyAt = now();
+            s.projectiles = filterProjectiles(mask, s, p->p);
+            s.timing["projectiles_ms"] = (mask.elapsed + now() - readyAt) * 1000;
+            s.timing["projectile_wait_ms"] = (readyAt - before) * 1000;
+            s.timing["projectile_scan_ms"] = mask.elapsed * 1000;
         }
         const double gasStart = now();
         s.gas = s.gasDirection(p->p);
