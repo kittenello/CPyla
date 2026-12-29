@@ -4,6 +4,7 @@ estimate_trophies = false
 pathfinding = true
 predictive_aim = true
 tracking = true
+confirm_recovery = true
 target_lock = true
 objectives = true
 unstuck = true

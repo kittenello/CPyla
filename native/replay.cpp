@@ -24,6 +24,8 @@ J settings(fs::path cfg) {
     out["native"]["escape_time"] = b.value("unstuck_movement_hold_time", 1.4);
     out["native"]["shot_interval"] = .12;
     out["native"]["super_interval"] = .34;
+    if (!out["native"].contains("confirm_recovery"))
+        out["native"]["confirm_recovery"] = true;
     auto &w = out["webhook"];
     w.erase("discord_bot_token");
     w.erase("discord_guild_id");

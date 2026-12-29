@@ -1,0 +1,16 @@
+{
+  "brawler":"elprimo",
+  "frames":[
+    {"t":0.0,"state":"match","units":[["player",960,540]]},
+    {"t":0.05,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.31},
+    {"t":0.1,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":null},
+    {"t":0.15,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.93},
+    {"t":0.2,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.30},
+    {"t":0.25,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.72},
+    {"t":0.30,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.78},
+    {"t":0.5,"state":"match","units":[["player",960,540],["enemy",1090,540]],"walls":[],"player_health":0.24},
+    {"t":0.58,"event":"respawn"},
+    {"t":0.7,"state":"match","units":[["player",960,540]],"walls":[]},
+    {"t":0.8,"state":"match","units":[["player",960,540],["enemy",1260,540]],"walls":[]}
+  ]
+}

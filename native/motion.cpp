@@ -103,7 +103,7 @@ static V escapeGas(const Scene &scene, V from) {
                         outward.x * std::sin(angle) + outward.y * std::cos(angle));
             const auto goal = from + direction * distance;
             if (!scene.blocked(goal, goal) && clearEscape(scene, from, direction * distance, false))
-                return direction * 100;
+                return direction * std::min(distance, 100.);
         }
     }
     return {};
@@ -191,46 +191,94 @@ static V findCover(const Scene &scene, V from, V preferred, double range) {
     return best;
 }
 
-static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t) {
-    vector<V> threats;
-    for (const auto &u : tracks.last)
-        if ((u.kind == "enemy" || u.kind == "enemy_spawnable") && len(u.p - from) < 720 &&
-            (u.seen == t || scene.nearTile(u.p, Tile::bush, 45)))
-            threats.push_back(u.p);
+static bool headsToGoal(const Scene &scene, V from, V step) {
+    if (scene.ownGoal) {
+        const auto toGoal = *scene.ownGoal - from;
+        if (toGoal.dot(step) > 0 && len(step - toGoal) + 1 < len(toGoal))
+            return true;
+    }
+    return scene.ballGame && from.y >= 660 && step.y > 1;
+}
+
+static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t,
+                        bool carrying) {
+    struct Threat {
+        V point;
+        double distance;
+        double weight;
+    };
+    vector<Threat> threats;
+    for (const auto &u : tracks.last) {
+        if (u.kind != "enemy" && u.kind != "enemy_spawnable")
+            continue;
+        const double age = t - u.seen, distance = len(u.p - from);
+        if (distance > 720 || age < 0 || age > .8 || (age > 0 && !scene.nearTile(u.p, Tile::bush, 45)))
+            continue;
+        threats.push_back({u.p, distance, std::max(.25, 1. - age)});
+    }
     if (threats.empty())
         return {};
+    struct Exposure {
+        double score = 0;
+        int visible = 0;
+    };
     const auto danger = [&](V point) {
-        double risk = 0;
-        for (auto enemy : threats) {
-            const auto distance = len(enemy - point);
-            risk += 1.5 * std::max(0., 215 - distance);
-            if (!scene.blocked(enemy, point, true))
-                risk += std::max(0., 565 - distance);
+        Exposure result;
+        for (auto &enemy : threats) {
+            double distance = len(enemy.point - point);
+            result.score += enemy.weight * 1.5 * std::max(0., 215 - distance);
+            if (distance < 565 && !scene.blocked(enemy.point, point, true)) {
+                ++result.visible;
+                result.score += enemy.weight * (565 - distance);
+            }
         }
-        return risk;
+        return result;
     };
     const auto initial = danger(from);
-    if (initial < 15)
+    if (initial.score < 15)
         return {};
+    const auto safeStep = [&](V step) {
+        if (carrying && headsToGoal(scene, from, step))
+            return false;
+        auto at = from + step;
+        if (at.x < 22 || at.x >= 1898 || at.y < 22 || at.y >= 1058)
+            return false;
+        for (auto &enemy : threats) {
+            const V offset = enemy.point - from;
+            const double ratio = std::clamp(offset.dot(step) / std::max(step.dot(step), 1.), 0., 1.);
+            if (enemy.distance < 540 && len(offset - step * ratio) + 12 < enemy.distance)
+                return false;
+        }
+        return true;
+    };
     const bool inBush = scene.nearTile(from, Tile::bush, 24);
-    double best = INFINITY;
+    const auto cost = [&](V step, Exposure after) {
+        const bool unknownBush = !inBush && (scene.nearTile(from + step, Tile::bush, 38) ||
+                                             scene.nearTile(from + step * .5, Tile::bush, 24));
+        return after.score + .12 * len(step) + 95 * after.visible - 13 * norm(step, 1).dot(previous) +
+               (unknownBush ? 90. : 0.);
+    };
     V result;
+    double best = INFINITY;
     for (int i = 0; i < 16; ++i) {
-        const auto angle = i * (CV_PI / 8);
-        const V step(std::cos(angle), std::sin(angle));
-        for (double distance : {115., 75.}) {
-            const V goal = from + step * distance;
-            if (!clearEscape(scene, from, goal - from))
+        const double angle = i * (CV_PI / 8);
+        const V dir(std::cos(angle), std::sin(angle));
+        for (double dist : {75., 115., 175., 245.}) {
+            const auto step = dir * dist;
+            if (!safeStep(step))
+                break;
+            if (!clearEscape(scene, from, step))
                 continue;
-            const double risk = danger(goal);
-            const bool enteringBush = !inBush && (scene.nearTile(goal, Tile::bush, 48) ||
-                                                   scene.nearTile(from + step * 55, Tile::bush, 24));
-            const double cost = risk - 13 * step.dot(previous) + (enteringBush ? 65 : 0);
-            if (cost < best && risk < initial - 8) {
-                best = cost;
-                result = goal - from;
+            const auto after = danger(from + step);
+            if (after.score >= initial.score - 8 || (dist > 115 && after.visible >= initial.visible))
+                continue;
+            const double score = cost(step, after);
+            if (score < best) {
+                best = score;
+                result = step;
             }
-            break;
+            if (after.score < 1)
+                break;
         }
     }
     return result;
@@ -343,6 +391,10 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
         size_t i, j;
     };
     vector<Pair> pairs;
+    for (auto &u : s.units) {
+        u.id = 0;
+        u.velocity = {};
+    }
     for (size_t i = 0; i < s.units.size(); i++)
         for (size_t j = 0; j < last.size(); j++) {
             auto &u = s.units[i];
@@ -378,11 +430,13 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
     for (size_t j = 0; j < last.size(); j++) {
         const auto &previous = last[j];
         const double memoryTime =
-            previous.kind == "enemy" && s.nearTile(previous.p + shift, Tile::bush) ? .35 : .18;
+            previous.kind == "enemy" && s.nearTile(previous.p + shift, Tile::bush, 32) ? .8 : .18;
         if (!used[j] && t - previous.seen < memoryTime && memory.size() < 64) {
             auto ghost = last[j];
             ghost.confidence *= .7;
             ghost.p += shift;
+            ghost.box.x += shift.x;
+            ghost.box.y += shift.y;
             memory.push_back(ghost);
         }
     }
@@ -431,9 +485,16 @@ Script parseStyle(string filename, string content) {
 }
 void Brain::suspend(double t, bool inMatch) {
     if (!inMatch || lastActive < 0 || t - lastActive > .35) {
+        const auto preserveHealth = inMatch && healing && healthSeen >= 0 && t >= healthSeen && t - healthSeen <= 3.5;
+        const double seen = healthSeen;
         *this = {};
+        if (preserveHealth) {
+            healing = true;
+            healthSeen = seen;
+        }
         return;
     }
+    recoveryAt = -1;
     hold = -1;
     watchSince = -1;
     headingAt = -1;
@@ -657,14 +718,23 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         ballHeldUntil = t + .22;
     const bool carrying = s.carryingBall ||
                           (t < ballHeldUntil && (s.ballGame || ball) && (!ball || ballDistance <= 150));
-    if (s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1) {
-        healthSeen = t;
-        if (*s.playerHealth <= .42)
-            healing = true;
-        else if (*s.playerHealth >= .72)
-            healing = false;
-    } else if (t - healthSeen > 3.5)
+    if (t - healthSeen > 3.5)
         healing = false;
+    const bool known = s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1;
+    if (known && *s.playerHealth >= .72 && healing && opts.value("confirm_recovery", false)) {
+        if (recoveryAt >= 0 && t > recoveryAt && t - recoveryAt <= .6)
+            healing = false;
+        recoveryAt = t;
+    } else {
+        recoveryAt = -1;
+        if (known) {
+            healthSeen = t;
+            if (*s.playerHealth <= .42)
+                healing = true;
+            else if (*s.playerHealth >= .72)
+                healing = false;
+        }
+    }
     if (!healing)
         retreatDirection = {};
     if (carrying) {
@@ -672,7 +742,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const bool protectingGoal = s.ownGoal && len(*s.ownGoal - me) < 510;
         const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
         if (!healing || !script.commands.empty() || kicking || protectingGoal) {
-            if (terrainAware && !kicking) {
+            if (!kicking && s.nearTile(me, Tile::gas, 24) && s.blocked(me, me)) {
+                d.move = escapeGas(s, me);
+                d.reason = len(d.move) > 1 ? "escaping poison gas" : "no safe route";
+            } else if (terrainAware && !kicking) {
                 if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                     d.move = dodge;
                     d.reason = "dodging incoming fire";
@@ -693,16 +766,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         target = 0;
         watchSince = headingAt = -1;
         detourUntil = escapeUntil = exploreUntil = 0;
-        d.move = healingRetreat(s, tracks, me, retreatDirection, t);
+        if (s.nearTile(me, Tile::gas, 24) && s.blocked(me, me)) {
+            d.move = escapeGas(s, me);
+            d.reason = len(d.move) > 1 ? "escaping poison gas" : "no safe route";
+            return d;
+        }
+        d.move = healingRetreat(s, tracks, me, retreatDirection, t, carrying);
         d.reason = len(d.move) > 1 ? "retreating to heal" : "waiting for healing";
         retreatDirection = norm(d.move, 1);
-        if (s.nearTile(me, Tile::gas, 24)) {
-            if (const auto outward = escapeGas(s, me); len(outward) > 1) {
-                d.move = outward;
-                d.reason = "escaping poison gas";
-                return d;
-            }
-        }
         if (terrainAware) {
             if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                 d.move = dodge;

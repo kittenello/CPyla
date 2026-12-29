@@ -138,7 +138,7 @@ struct Brain {
     double projectileAt = -1, evadeUntil = 0;
     V evadeDirection{};
     bool healing = false;
-    double healthSeen = -1;
+    double healthSeen = -1, recoveryAt = -1;
     V retreatDirection{};
     double ballHeldUntil = -1, kickAt = -1, superAt = -1;
     double hold = -1, attackAt = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
