@@ -212,6 +212,7 @@ void hudContracts();
 void combatContracts();
 void navigationContracts();
 void ballContracts();
+void terrainContracts();
 void offlineTests() {
     const auto cfg = settings("cfg");
     replayContracts(cfg);
@@ -222,5 +223,6 @@ void offlineTests() {
     combatContracts();
     navigationContracts();
     ballContracts();
+    terrainContracts();
     std::cout << "Replay contracts OK\n";
 }

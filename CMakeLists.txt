@@ -39,7 +39,7 @@ add_dependencies(cpyla_core cpyla-runtime)
 add_executable(cpyla-engine native/main.cpp)
 target_link_libraries(cpyla-engine PRIVATE cpyla_core)
 add_executable(cpyla-tests tests/tests.cpp tests/offline.cpp tests/hud.cpp tests/combat.cpp
-  tests/navigation.cpp tests/ball.cpp)
+  tests/navigation.cpp tests/ball.cpp tests/terrain.cpp)
 target_link_libraries(cpyla-tests PRIVATE cpyla_core)
 if(NOT PROFILE STREQUAL "core-only")
   add_executable(CPyla WIN32 native/launcher.cpp)

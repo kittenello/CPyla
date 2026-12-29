@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "spawn_health.hpp"
+#include "terrain.hpp"
 #include <future>
 #include <onnxruntime_cxx_api.h>
 
@@ -911,27 +912,8 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             auto ids = r[0].GetTensorData<uint8_t>();
             auto conf = r[1].GetTensorData<float>();
             float cutoff = b.value("wall_detection_confidence", .6f);
-            s.terrain.create(i.rh, i.rw);
-            cv::Mat1b uncertain = cv::Mat1b::zeros(i.rh, i.rw);
-            for (int y = 0; y < i.rh; y++) {
-                auto dst = s.terrain.ptr<uint8_t>(y);
-                auto boundary = uncertain.ptr<uint8_t>(y);
-                int offset = (y + i.y) * i.w + i.x;
-                for (int x = 0; x < i.rw; x++) {
-                    int k = offset + x;
-                    auto id = ids[k];
-                    dst[x] = id == int(Tile::outOfBounds) || conf[k] >= cutoff ? id : 0;
-                    if (!dst[x] && conf[k] >= std::max(.35f, cutoff - .15f) &&
-                        (id == int(Tile::water) || id == int(Tile::bush) || id == int(Tile::gas)))
-                        boundary[x] = id;
-                }
-            }
-            for (const auto tile : {Tile::water, Tile::bush, Tile::gas}) {
-                cv::Mat1b neighbors = s.terrain == int(tile);
-                neighbors /= 255;
-                cv::boxFilter(neighbors, neighbors, CV_8U, {3, 3}, {-1, -1}, false, cv::BORDER_CONSTANT);
-                s.terrain.setTo(int(tile), (neighbors >= 3) & (uncertain == int(tile)));
-            }
+            const auto offset = i.y * i.w + i.x;
+            s.terrain = terrainMask(ids + offset, conf + offset, i.rw, i.rh, i.w, cutoff);
         }
         const auto elapsed = now() - after;
         if (terrain)
