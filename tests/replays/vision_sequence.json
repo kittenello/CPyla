@@ -1,0 +1,9 @@
+{
+  "brawler":"shelly","style":"default_up.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"image":"docs/debug_view.png"},
+    {"t":0.14,"image":"docs/debug_view.png"},
+    {"t":0.28,"image":"docs/debug_view.png"},
+    {"t":0.42,"image":"docs/debug_view.png"}
+  ]
+}
