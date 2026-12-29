@@ -23,6 +23,16 @@ bool Brain::crossesOwnGoal(V from, V direction) const {
     return crossing >= 0 && crossing <= 510 && std::abs(from.x + crossing * dir.x - ballGoal->x) < 365;
 }
 
+bool Brain::unsafeKick(const Scene &s, V from, double t) const {
+    if (kickAt < 0 || t - kickAt >= .42)
+        return false;
+    if (!s.carryingBall || crossesOwnGoal(from, kickAim))
+        return true;
+    if (goalShot && (!s.enemyGoal || !scoringGoal || len(*s.enemyGoal - *scoringGoal) >= 70))
+        return true;
+    return kickRange > 0 && !openLane(s, from, norm(kickAim, 1), kickRange);
+}
+
 Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
     Decision d;
     d.protectAttack = true;
@@ -58,9 +68,11 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
             const auto shot = *scene.enemyGoal - from;
             const auto distance = len(shot);
             const auto dir = norm(shot, 1);
-            if (distance >= 80 && distance <= 410 && dir.y < -.35 &&
-                !crossesOwnGoal(from, dir) && openLane(scene, from, dir, distance - 25)) {
+            if (distance >= 80 && distance <= 410 && dir.y < -.35 && !crossesOwnGoal(from, dir) &&
+                openLane(scene, from, dir, distance - 25)) {
                 kickAim = d.aim = norm(shot, 95);
+                goalShot = true;
+                kickRange = distance - 25;
                 d.actions = {"kick_ball"};
                 d.reason = "shooting at the visible enemy goal";
                 kickAt = t;
@@ -69,7 +81,7 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
         }
         V best;
         bool pass = false;
-        double quality = 0;
+        double quality = 0, selectedRange = 0;
         for (const auto &u : scene.units) {
             if (u.kind != "teammate" || u.confidence < .7)
                 continue;
@@ -84,6 +96,7 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
             if (score > quality) {
                 best = dir;
                 quality = score;
+                selectedRange = distance;
                 pass = true;
             }
         }
@@ -101,11 +114,14 @@ Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
                 if (score > quality) {
                     best = dir;
                     quality = score;
+                    selectedRange = distance;
                 }
             }
         }
         if (len(best) > 0) {
             kickAim = d.aim = norm(best, 95);
+            goalShot = false;
+            kickRange = selectedRange;
             d.actions = {"kick_ball"};
             d.reason = nearGoal ? "clearing the ball away from goal"
                        : pass   ? "passing to a teammate"

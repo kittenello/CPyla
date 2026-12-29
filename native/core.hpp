@@ -98,6 +98,8 @@ struct Scene {
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
     bool gemGame = false, gemLead = false;
+    string gemSource;
+    std::optional<std::array<int, 2>> gems;
     V gas{};
     string state = "unknown";
     string mode;
@@ -134,6 +136,8 @@ cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);
+void readGemHud(const cv::Mat &rgb, Scene &scene, V player);
+void associateGemMarkers(Scene &scene, const vector<V> &markers);
 V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene, bool *reliable = nullptr);
 V updateCamera(cv::Mat &background, const cv::Mat &rgb, Scene &scene);
 struct LocalMap {
@@ -204,7 +208,10 @@ struct Brain {
     std::optional<V> ballGoal;
     std::optional<V> scoringGoal;
     double scoringGoalSeen = -1;
+    double gemAt = -1, leadAt = -1;
     V kickAim{};
+    double kickRange = 0;
+    bool goalShot = false;
     double hold = -1, attackAt = -1, gadgetAt = -1, hyperAt = -1, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
@@ -229,6 +236,7 @@ struct Brain {
     V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
     Decision playBall(const Scene &, const Object &player, double t);
     bool crossesOwnGoal(V from, V direction) const;
+    bool unsafeKick(const Scene &scene, V from, double t) const;
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
                     V camera = {}, double frameAge = 0);
 };

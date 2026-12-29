@@ -1,0 +1,10 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"gem_grab"},
+    {"t":0.1,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"gem_grab","gem_game":true,"gem_score":[10,5],"gem_source":"confirmed","gem_carriers":[0]},
+    {"t":0.3,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1240,540]],"ball":[960,518]},
+    {"t":0.5,"state":"match","tiles":[],"units":[["player",960,540],["teammate",1210,545]],"mode":"gem_grab","gem_game":true,"gem_score":[10,5],"gem_source":"hud","gem_markers":[[1210,385]]},
+    {"t":0.66,"state":"match","tiles":[],"units":[["player",960,540],["teammate",1205,540],["teammate",1215,540]],"mode":"gem_grab","gem_game":true,"gem_score":[8,5],"gem_source":"unknown","gem_markers":[[1210,385]]}
+  ]
+}

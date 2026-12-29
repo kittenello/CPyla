@@ -72,3 +72,26 @@ void LocalMap::update(Scene &s, V camera, double t) {
     previous = raw;
     seen = t;
 }
+
+void associateGemMarkers(Scene &s, const vector<V> &markers) {
+    for (auto point : markers) {
+        Object *best = nullptr;
+        double first = INFINITY, second = INFINITY;
+        for (auto &u : s.units) {
+            if ((u.kind != "player" && u.kind != "teammate" && u.kind != "enemy") || u.confidence < .65)
+                continue;
+            const auto delta = u.p - point;
+            if (std::abs(delta.x) > 29 || delta.y < 105 || delta.y > 225)
+                continue;
+            const double cost = std::hypot(delta.x, .45 * (delta.y - 165));
+            if (cost < first) {
+                second = first;
+                first = cost;
+                best = &u;
+            } else
+                second = std::min(second, cost);
+        }
+        if (best && second - first >= 8)
+            best->gemCarrier = true;
+    }
+}

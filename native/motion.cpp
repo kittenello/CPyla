@@ -697,9 +697,35 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool melee = range <= 256 && safe == 0 && charge == 0;
     const bool indirect = lob && safe > 0 && charge == 0;
     const bool longRange = terrainAware && range >= 520 && safe > 0 && !lob;
+    if (s.gemGame || s.mode == "gem_grab") {
+        gemAt = t;
+        s.gemGame = true;
+        if (s.gemSource == "hud" && !s.gems && s.gemLead) {
+            s.gemLead = leadAt >= 0 && t > leadAt && t - leadAt < .35;
+            leadAt = t;
+        } else
+            leadAt = -1;
+    } else if (s.mode.empty() && gemAt >= 0 && t - gemAt <= .6 && !s.ownGoal && !s.enemyGoal &&
+               !s.carryingBall) {
+        s.gemGame = true;
+        s.gemLead = false;
+        s.gemSource = "memory";
+        leadAt = -1;
+    } else
+        gemAt = leadAt = -1;
+    const bool otherMode = s.gemGame || (!s.mode.empty() && s.mode != "brawlball");
+    if (otherMode) {
+        s.ballGame = s.carryingBall = false;
+        s.ownGoal.reset();
+        s.enemyGoal.reset();
+        ballGoal.reset();
+        scoringGoal.reset();
+        pickupUntil = ballModeUntil = ballHeldUntil = -1;
+    }
     const Object *ball = nullptr;
     for (const auto &unit : s.units)
-        if (!s.gemGame && unit.kind == "ball" && unit.confidence >= .65 && (!ball || unit.confidence > ball->confidence))
+        if (!otherMode && unit.kind == "ball" && unit.confidence >= .65 &&
+            (!ball || unit.confidence > ball->confidence))
             ball = &unit;
     const double ballDistance = ball ? len(ball->p - me) : INFINITY;
     if (s.ownGoal) {
@@ -716,8 +742,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (s.carryingBall)
         ballHeldUntil = t + .22;
     const bool carrying = s.carryingBall || (t < ballHeldUntil && (!ball || ballDistance <= 150));
-    const bool unsafeKick = kickAt >= 0 && t - kickAt < .42 && crossesOwnGoal(me, kickAim);
-    d.cancelKick = unsafeKick;
+    if (scoringGoal)
+        *scoringGoal += camera;
+    const bool cancelKick = unsafeKick(s, me, t);
+    d.cancelKick = cancelKick;
     if (t - healthSeen > 3.5)
         healing = false;
     const bool measured = s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1;
@@ -773,7 +801,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         d = playBall(s, *p, t);
         scoringGoal = s.carryingBall ? s.enemyGoal : std::nullopt;
         scoringGoalSeen = t;
-        d.cancelKick = unsafeKick;
+        d.cancelKick = cancelKick;
         const bool protectingGoal = ballGoal && (s.ownGoal || s.ballGame) && len(*ballGoal - me) < 510;
         const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
         if (!healing || !script.commands.empty() || kicking || protectingGoal) {
@@ -1214,7 +1242,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "intercepting the ball carrier";
             } else if (!allyHasBall && !enemyHasBall && ballDistance >= 28 && ballDistance <= 450 &&
                        allyToBall > ballDistance - 40 && enemyToBall > ballDistance + 35 &&
-                       (!enemy || distance > std::max(155., ballDistance - 30.)) && !s.blocked(ball->p, ball->p)) {
+                       (!enemy || distance > std::max(155., ballDistance - 30.)) &&
+                       !s.blocked(ball->p, ball->p)) {
                 d.move = ball->p - me;
                 d.reason = "moving to the loose ball";
             }
@@ -1231,8 +1260,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "taking cover from multiple enemies";
             }
         }
-        if (objectives && knockout && ally && enemy && nearbyAllies == 0 &&
-            len(ally->p - me) < 730 && d.move.dot(enemy->p - me) > 0) {
+        if (objectives && knockout && ally && enemy && nearbyAllies == 0 && len(ally->p - me) < 730 &&
+            d.move.dot(enemy->p - me) > 0) {
             const auto regroup = ally->p - me;
             if (regroup.dot(enemy->p - me) <= 0) {
                 d.move = regroup;
@@ -1240,18 +1269,25 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
         }
         if (objectives && s.gemGame && s.gemLead) {
-            auto carrier = std::ranges::find_if(s.units, [](const auto &u) {
-                return (u.kind == "player" || u.kind == "teammate") && u.gemCarrier;
-            });
-            if (carrier != s.units.end() && carrier->kind == "player") {
-                const V home(0, 130);
-                if (const auto step = route(s, me, home); step.y > 25) {
+            const auto carrier = std::ranges::find_if(
+                s.units, [](const auto &u) { return u.kind == "teammate" && u.gemCarrier; });
+            if (p->gemCarrier) {
+                d.move = {};
+                d.reason = "protecting the gem lead";
+                for (auto step : {V(0, 130), V(92, 92), V(-92, 92), V(115, 38), V(-115, 38)}) {
+                    if (s.blocked(me, me + step) || std::ranges::any_of(s.units, [&](const Object &u) {
+                            return u.kind == "enemy" && len(u.p - me - step) < 320 &&
+                                   len(u.p - me - step) + 12 < len(u.p - me);
+                        }))
+                        continue;
                     d.move = step;
                     d.reason = "falling back with the gem lead";
+                    break;
                 }
-            } else if (carrier != s.units.end() && len(carrier->p - me) < 510 && nearbyFoes <= nearbyAllies + 1) {
+            } else if (carrier != s.units.end() && len(carrier->p - me) < 510 &&
+                       nearbyFoes <= nearbyAllies + 1) {
                 const V escort = carrier->p + V(me.x < carrier->p.x ? -138 : 138, -80) - me;
-                if (len(escort) > 50) {
+                if (len(escort) > 50 && !s.blocked(me, me + escort)) {
                     d.move = escort;
                     d.reason = "covering the gem carrier";
                 }
@@ -1363,9 +1399,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (script.commands.empty() && terrainAware && len(d.move) > 1) {
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
-        if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() && d.reason != "taking cover from multiple enemies" &&
-            d.reason != "seeking cover for indirect fire" &&
-            d.reason != "going around obstacle" && d.reason != "recovering from no movement") {
+        if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() &&
+            d.reason != "taking cover from multiple enemies" &&
+            d.reason != "seeking cover for indirect fire" && d.reason != "falling back with the gem lead" &&
+            d.reason != "covering the gem carrier" && d.reason != "going around obstacle" &&
+            d.reason != "recovering from no movement") {
             const double angle = std::atan2(heading.cross(desired), heading.dot(desired));
             const double turn = 720. * elapsed * (CV_PI / 180.);
             if (std::abs(angle) > turn) {

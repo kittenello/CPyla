@@ -421,7 +421,8 @@ vector<ProjectileObservation> readProjectiles(const cv::Mat &rgb, const Scene &s
 }
 } // namespace
 void readBallHud(const cv::Mat &rgb, Scene &scene) {
-    scene.carryingBall = false;
+    scene.ballGame = scene.carryingBall = false;
+    scene.enemyGoal.reset();
     scene.ownGoal.reset();
     auto &scaled = scene.preview;
     if (scaled.empty())
@@ -806,6 +807,10 @@ void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
 }
 
 void readGemHud(const cv::Mat &rgb, Scene &scene, V player) {
+    scene.gemLead = false;
+    scene.gemSource.clear();
+    for (auto &unit : scene.units)
+        unit.gemCarrier = false;
     cv::resize(rgb, scene.preview, {320, 180}, 0, 0, cv::INTER_AREA);
     const auto purple = [](cv::Vec3b c) {
         return c[2] >= 146 && c[0] >= 93 && c[0] >= c[1] + 30 && c[2] >= c[1] + 64;
@@ -817,9 +822,11 @@ void readGemHud(const cv::Mat &rgb, Scene &scene, V player) {
                 votes += purple(scene.preview.at<cv::Vec3b>(y, x));
         return votes >= .30 * area.area();
     };
-    scene.gemGame = scene.mode == "gem_grab" || (mark({6, 4, 12, 12}) && mark({300, 5, 12, 12}));
+    const bool icons = mark({6, 4, 12, 12}) && mark({300, 5, 12, 12});
+    scene.gemGame = scene.mode == "gem_grab" || (scene.mode.empty() && icons);
     if (!scene.gemGame)
         return;
+    scene.gemSource = icons ? "hud" : "lobby";
     int blue = 0, red = 0;
     for (int x = 20; x < 77; ++x) {
         const auto a = scene.preview.at<cv::Vec3b>(10, x);
@@ -827,7 +834,8 @@ void readGemHud(const cv::Mat &rgb, Scene &scene, V player) {
         blue += a[2] > 170 && a[1] > 112 && a[0] < 95;
         red += b[0] > 185 && b[1] < 155 && b[0] >= b[2] + 65;
     }
-    scene.gemLead = blue >= 52 && blue >= red + 6;
+    scene.gemLead = icons && blue >= 52 && blue >= red + 6;
+    vector<V> markers;
     for (auto &u : scene.units) {
         if ((u.kind != "player" && u.kind != "teammate" && u.kind != "enemy") || len(u.p - player) > 720)
             continue;
@@ -844,20 +852,23 @@ void readGemHud(const cv::Mat &rgb, Scene &scene, V player) {
         for (int i = 1; i < stats.rows; ++i) {
             const auto *c = stats.ptr<int>(i);
             const int w = c[cv::CC_STAT_WIDTH], h = c[cv::CC_STAT_HEIGHT];
-            if (w < 20 * scale || w > 45 * scale || h < 21 * scale || h > 45 * scale ||
-                double(w) / h < .69 || double(w) / h > 1.33 ||
-                std::abs(centers.at<double>(i, 0) - crop.width * .5) > 12 * scale)
+            if (w < 20 * scale || w > 45 * scale || h < 21 * scale || h > 45 * scale || double(w) / h < .69 ||
+                double(w) / h > 1.33 || std::abs(centers.at<double>(i, 0) - crop.width * .5) > 12 * scale)
                 continue;
             const cv::Rect box(crop.x + c[cv::CC_STAT_LEFT], crop.y + c[cv::CC_STAT_TOP], w, h);
             cv::Mat white;
             cv::inRange(rgb(box), cv::Scalar(225, 225, 225), cv::Scalar(255, 255, 255), white);
             const int count = cv::countNonZero(white);
             if (count >= .025 * box.area() && count <= .30 * box.area()) {
-                u.gemCarrier = true;
+                V at((box.x + box.width * .5) * 1920. / rgb.cols,
+                     (box.y + box.height * .5) * 1080. / rgb.rows);
+                if (std::ranges::none_of(markers, [&](V other) { return len(other - at) < 9; }))
+                    markers.push_back(at);
                 break;
             }
         }
     }
+    associateGemMarkers(scene, markers);
 }
 
 struct Vision::Impl {

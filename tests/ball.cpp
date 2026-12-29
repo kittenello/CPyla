@@ -29,6 +29,13 @@ void ballHud() {
         sample.colRange(315, 320).setTo(glow);
         sample.colRange(296, 306).setTo(glow);
         check(!observe().carryingBall, "uniform glow is not possession");
+        sample.colRange(296, 306).setTo(cv::Scalar(68, 97, 80));
+        sample({108, 64, 104, 6}).setTo(cv::Scalar(211, 32, 14));
+        auto flare = observe();
+        check(flare.carryingBall && !flare.enemyGoal, "red glow without posts is not a goal");
+        sample({108, 70, 6, 14}).setTo(cv::Scalar(211, 32, 14));
+        sample({206, 70, 6, 14}).setTo(cv::Scalar(211, 32, 14));
+        check(observe().enemyGoal.has_value(), "two supporting posts and a matching bar");
     }
 }
 } // namespace
@@ -36,6 +43,14 @@ void ballHud() {
 void ballContracts() {
     ballHud();
     const auto settingsData = settings("cfg");
+    const auto swap = replay("tests/replays/goal_swap.json", settingsData);
+    check(swap["metrics"]["ball_kicks"] == 0 && swap["frames"][3]["cancel_kick"] == true &&
+              swap["frames"][7]["cancel_kick"] == true,
+          "cancel a kick on loss of possession or shifted target");
+    auto lane = load("tests/replays/goal_swap.json");
+    lane["frames"][3]["carrying_ball"] = true;
+    lane["frames"][3]["units"].push_back(J::array({"enemy", 980, 406}));
+    check(replayTrace(lane, settingsData)["metrics"]["ball_kicks"] == 0, "cancel a newly intercepted lane");
     const auto &cfg = settingsData.at("native");
     const auto catalog = load("cfg/brawlers_info.json");
     const auto trace = replay("tests/replays/ball.json", settingsData);

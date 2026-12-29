@@ -1,6 +1,31 @@
 #include "core.hpp"
 
 void modeTests(const J &cfg) {
+    const auto gems = replay("tests/replays/gem_blink.json", cfg);
+    auto &g = gems.at("frames");
+    check(g[1]["reason"] == "falling back with the gem lead" && vec(g[1]["move"]).y > 0 &&
+              g[2]["perception"]["gem_source"] == "memory" && !g[2]["attack_guard"].get<bool>() &&
+              g[2]["actions"] == J::array({"attack"}),
+          "ignore a spurious ball during a gem panel gap");
+    check(g[3]["reason"] == "covering the gem carrier" &&
+              g[3]["perception"]["units"][1]["gem_carrier"] == true &&
+              g[4]["perception"]["gem_lead"] == false,
+          "use only a confirmed gem lead and a unique carrier");
+    auto ambiguous = load("tests/replays/gem_blink.json");
+    ambiguous["frames"][4]["gem_source"] = "hud";
+    auto both = replayTrace(ambiguous, cfg);
+    auto &players = both["frames"][4]["perception"]["units"];
+    check(players[1]["gem_carrier"] == false && players[2]["gem_carrier"] == false,
+          "do not duplicate an ambiguous gem icon across overlapping fighters");
+    ambiguous["frames"][4]["units"][1][1] = 1190;
+    auto unique = replayTrace(ambiguous, cfg);
+    check(unique["frames"][4]["perception"]["units"][2]["gem_carrier"] == true,
+          "closest eligible fighter owns the single marker");
+    auto blockedHome = load("tests/replays/gem_blink.json");
+    blockedHome["frames"][1]["tiles"] = J::array({J::array({"gas", 610, 570, 1320, 830})});
+    check(vec(replayTrace(blockedHome, cfg)["frames"][1]["move"]).y <= 1,
+          "a gem lead cannot authorize retreat into poison");
+    std::cout << "Gem source, overlap, carrier and mode gap OK\n";
     const auto placement = replay("tests/replays/showdown_rank.json", cfg);
     check(placement["history"].size() == 1 && placement["history"][0]["place"] == 3 &&
               placement["history"][0]["screen"] == "3rd_alt" &&

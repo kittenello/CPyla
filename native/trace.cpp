@@ -203,6 +203,35 @@ Scene observations(const J &f) {
               "identity requires a unique confirmed catalog brawler");
         s.units[n].identity = id.at("brawler");
     }
+    s.gemGame = flag(f, "gem_game", s.mode == "gem_grab");
+    s.gemSource = f.value("gem_source", s.gemGame ? "confirmed" : "unknown");
+    check(s.gemSource == "hud" || s.gemSource == "confirmed" || s.gemSource == "unknown" ||
+              s.gemSource == "lobby",
+          "unsupported gem_source");
+    if (f.contains("gem_score")) {
+        const auto &score = f.at("gem_score");
+        check(s.gemGame && score.is_array() && score.size() == 2,
+              "gem_score requires [ally, enemy] in gem mode");
+        const auto us = counter(score[0], "ally score"), them = counter(score[1], "enemy score");
+        check(us <= 999 && them <= 999, "gem_score out of range");
+        s.gems = std::array{int(us), int(them)};
+        s.gemLead = us > them && (s.gemSource == "hud" || s.gemSource == "confirmed");
+    }
+    for (auto &id : arrayField(f, "gem_carriers", 6)) {
+        auto index = counter(id, "gem_carrier");
+        check(s.gemGame && index < s.units.size() &&
+                  (s.units[index].kind == "player" || s.units[index].kind == "enemy" ||
+                   s.units[index].kind == "teammate"),
+              "invalid gem_carrier");
+        s.units[index].gemCarrier = s.gemSource == "hud" || s.gemSource == "confirmed";
+    }
+    vector<V> markers;
+    for (auto &value : arrayField(f, "gem_markers", 6)) {
+        check(s.gemGame && !f.contains("gem_carriers"), "gem_markers need gem mode and no explicit carriers");
+        markers.push_back(point(value, "gem_marker"));
+    }
+    if (!markers.empty() && (s.gemSource == "hud" || s.gemSource == "confirmed"))
+        associateGemMarkers(s, markers);
     if (f.contains("ball")) {
         check(!s.get("ball"), "use either ball or units for the ball");
         s.units.push_back({"ball", point(f.at("ball"), "ball")});
@@ -296,6 +325,11 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "state",
                    "mode",
                    "zones",
+                   "gem_game",
+                   "gem_score",
+                   "gem_source",
+                   "gem_carriers",
+                   "gem_markers",
                    "safes",
                    "map_id",
                    "camera_reliable",
@@ -470,6 +504,8 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"health_confidence", s.playerHealth ? J(s.healthConfidence) : J(nullptr)},
                             {"gem_game", s.gemGame},
                             {"gem_lead", s.gemLead},
+                            {"gem_source", s.gemSource},
+                            {"gem_score", s.gems ? J(*s.gems) : J(nullptr)},
                             {"enemy_goal", s.enemyGoal ? xy(*s.enemyGoal) : J(nullptr)},
                             {"waited_for_ammo", d.waitedForAmmo},
                             {"own_goal", s.ownGoal ? xy(*s.ownGoal) : J(nullptr)},

@@ -1,0 +1,14 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1000,235],"t":0},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1000,235],"t":0.1},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1000,235],"t":0.17},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":false,"enemy_goal":[1000,235],"t":0.2},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1170,260],"t":0.3},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1230,320],"t":0.72},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1230,320],"t":0.8},
+    {"state":"match","tiles":[],"units":[["player",960,540]],"mode":"brawlball","carrying_ball":true,"enemy_goal":[1020,255],"t":0.83},
+    {"t":1,"event":"stop"}
+  ]
+}
