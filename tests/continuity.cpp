@@ -75,6 +75,25 @@ void continuityTests(const J &cfg) {
               f[6]["actions"].empty() && f[6]["touch_range"][0] == f[6]["touch_range"][1],
           "weak HUD may bridge only existing movement");
     auto blink = input["frames"][6];
+    auto narrow = load("tests/replays/healing_pause.json");
+    auto &nearWater = narrow["frames"];
+    nearWater.erase(nearWater.begin() + 6, nearWater.end());
+    nearWater.push_back(blink);
+    nearWater.back()["t"] = .46;
+    nearWater.back()["units"][0][2] = 540;
+    nearWater.back()["player_health"] = .32;
+    auto interruptedStep = replayTrace(narrow, cfg);
+    const auto &last = interruptedStep["frames"].back();
+    check(last["joystick_held"] == false && last["reason"] == "unsafe movement during occlusion" &&
+              last["actions"].empty() && interruptedStep["touches"].back()["time"] == .46,
+          "an occlusion without a new terrain mask must not extend a short escape into water");
+    nearWater.back()["tiles"] = J::array();
+    check(replayTrace(narrow, cfg)["frames"].back()["joystick_held"] == true,
+          "fresh clear terrain supersedes the last visible obstacle");
+    nearWater[5]["map_id"] = "previous";
+    nearWater.back()["map_id"] = "next";
+    check(replayTrace(narrow, cfg)["frames"].back()["joystick_held"] == false,
+          "a map change must terminate a blind gesture");
     for (auto event : {"pause", "stop", "generation", "disconnect", "respawn", "exit", "cancel", "blink"})
         for (double offset : {.01, .017, .021, .029}) {
             auto interrupted = input;

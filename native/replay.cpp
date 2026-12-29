@@ -277,6 +277,29 @@ Decision Flow::expire(Brain &brain, const Scene &scene, double t) const {
     return d;
 }
 
+static bool canBridgeMovement(const Brain &brain, const Scene &scene, double t) {
+    if (len(brain.lastDirection) <= .5 ||
+        (!brain.map.mapId.empty() && !scene.mapId.empty() && brain.map.mapId != scene.mapId))
+        return false;
+    const V step = brain.lastDirection * 62;
+    const auto *player = scene.get("player");
+    const V from = player ? player->p : brain.lastPosition;
+    if (scene.blocked(from, from + step))
+        return false;
+    // Missing HUD can skip terrain inference. The last visible segment can veto
+    // a blind continuation, but cannot override a new observation or extend the lease.
+    Scene prior;
+    if (scene.terrain.empty())
+        prior.terrain = brain.map.previous;
+    for (const auto &zone : brain.map.active)
+        if (t - zone.seen < zone.lifetime)
+            prior.hazards.push_back(zone);
+    if (prior.blocked(brain.lastPosition, brain.lastPosition + step))
+        return false;
+    const bool carrying = scene.carryingBall || t < brain.ballHeldUntil;
+    return !carrying || (!scene.headsToGoal(from, step) && !brain.crossesOwnGoal(from, step));
+}
+
 void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const {
     const bool lostPlayer = inMatch && scene.battleHud && !scene.get("player") &&
                             (scene.state == "match" || scene.state == "unknown");
@@ -284,14 +307,9 @@ void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) co
                          (scene.state == "unknown" || (scene.state == "match" && !scene.battleHud)) &&
                          scene.movementHud && scene.get("player") && scene.playerHealth.has_value();
     const bool recentlySeen = brain.lastActive >= 0 && t >= brain.lastActive && t - brain.lastActive <= .15;
-    const V from = scene.get("player") ? scene.get("player")->p : brain.lastPosition;
-    const bool carrying = scene.carryingBall || t < brain.ballHeldUntil;
-    const bool safe = len(brain.lastDirection) > .5 &&
-                      !scene.blocked(from, from + brain.lastDirection * 62) &&
-                      !(carrying && (scene.headsToGoal(from, brain.lastDirection * 62) ||
-                                     brain.crossesOwnGoal(from, brain.lastDirection)));
+    const bool safe = (lostPlayer || weakHud) && recentlySeen && canBridgeMovement(brain, scene, t);
     brain.suspend(t, lostPlayer || (inMatch && state == "unknown"));
-    if ((lostPlayer || weakHud) && recentlySeen && safe) {
+    if (safe) {
         d.input = InputIntent::bridge;
         d.reason = weakHud ? "brief control occlusion" : "brief player occlusion";
     } else if (d.actions.empty() && !d.menuTap) {
