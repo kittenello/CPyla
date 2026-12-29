@@ -107,6 +107,7 @@ struct Scene {
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
     Tile tileAt(V point) const;
+    string terrainDigest() const;
     bool hazardous(V a, V b, double radius = 22) const;
     bool headsToGoal(V from, V step) const;
     V gasDirection(V player) const;

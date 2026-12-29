@@ -1,5 +1,12 @@
 #include "core.hpp"
 
+string Scene::terrainDigest() const {
+    if (terrain.empty())
+        return {};
+    const auto mask = terrain.isContinuous() ? terrain : terrain.clone();
+    return hash256(string(reinterpret_cast<const char *>(mask.data), mask.total()));
+}
+
 Tile Scene::tileAt(V p) const {
     if (terrain.empty() || p.x < 0 || p.y < 0 || p.x >= 1920 || p.y >= 1080)
         return Tile::unknown;

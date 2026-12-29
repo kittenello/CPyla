@@ -487,6 +487,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"centered_movement", s.centeredMovement},
                             {"hud_confirmed", s.state == "match" && s.battleHud},
                             {"camera_reliable", s.cameraReliable},
+                            {"map_id", s.mapId},
                             {"active_hazards", std::move(hazards)},
                             {"remembered_tiles", s.rememberedTiles},
                             {"unknown_pixels", countTile(Tile::unknown)},
@@ -510,6 +511,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"waited_for_ammo", d.waitedForAmmo},
                             {"own_goal", s.ownGoal ? xy(*s.ownGoal) : J(nullptr)},
                             {"terrain_size", {s.terrain.cols, s.terrain.rows}},
+                            {"terrain_sha256", s.terrain.empty() ? J(nullptr) : J(s.terrainDigest())},
                             {"water_pixels", countTile(Tile::water)},
                             {"bush_pixels", countTile(Tile::bush)},
                             {"gas_pixels", countTile(Tile::gas)},
@@ -813,7 +815,8 @@ J compareReplay(const J &reference, const J &actual) {
                         mismatch = true;
                         break;
                     }
-                for (auto key : {"attack_guard", "cancel_kick", "waited_for_ammo", "regrab_movement",
+                for (auto key : {"attack_guard", "cancel_kick", "waited_for_ammo", "reload_limited",
+                                 "generation", "regrab_movement", "touch_range",
                                  "movement_status", "joystick_held", "joystick_pending"})
                     if (left[i].contains(key) && right[i].contains(key) &&
                         !equivalent(left[i].at(key), right[i].at(key)))

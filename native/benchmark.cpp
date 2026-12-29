@@ -15,10 +15,9 @@ J fingerprint(const Scene &scene) {
     J units = J::array();
     for (auto &u : scene.units)
         units.push_back({u.kind, xy(u.p), u.confidence, u.visibility});
-    auto mask = scene.terrain.isContinuous() ? scene.terrain : scene.terrain.clone();
     return {{"units", units},
-            {"mask_size", {mask.cols, mask.rows}},
-            {"mask_sha256", hash256(string(reinterpret_cast<const char *>(mask.data), mask.total()))},
+            {"mask_size", {scene.terrain.cols, scene.terrain.rows}},
+            {"mask_sha256", scene.terrainDigest()},
             {"projectiles", scene.projectiles.size()},
             {"player_health", scene.playerHealth ? J(*scene.playerHealth) : J(nullptr)},
             {"ammo_empty", scene.ammoEmpty},

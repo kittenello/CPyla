@@ -199,6 +199,21 @@ void replayContracts(const J &cfg) {
     auto other = replayTrace(input, cfg);
     other["frames"][1]["perception"]["timing_ms"]["total_ms"] = 1234.;
     check(compareReplay(output, other).at("equal") == true, "comparing decisions must ignore machine timing");
+    auto otherTerrain = input;
+    otherTerrain["frames"][1]["tiles"].push_back(J::array({"wall", 1680, 200, 1705, 250}));
+    auto wall = replayTrace(otherTerrain, cfg);
+    auto difference = compareReplay(output, wall);
+    check(difference["equal"] == false && difference["observations"]["first"] == 1 &&
+              difference["observations"]["changed"] == 1 && difference["frames"]["changed"] == 0 &&
+              difference["touches"]["changed"] == 0,
+          "detect a different wall outside the chosen path");
+    auto legacy = output;
+    for (auto &frame : legacy["frames"])
+        frame["perception"].erase("terrain_sha256");
+    check(compareReplay(legacy, wall)["equal"] == true, "older output has no terrain digest");
+    other["frames"][1]["reload_limited"] = true;
+    check(compareReplay(output, other)["frames"]["first"] == 1, "ammo retry guard diff");
+    other["frames"][1]["reload_limited"] = false;
     other["frames"][1]["perception"]["ammo_empty"] = false;
     const auto changed = compareReplay(output, other);
     check(changed["observations"]["first"] == 1 && changed["observations"]["changed"] == 1 &&
