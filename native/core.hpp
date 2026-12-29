@@ -89,6 +89,7 @@ struct Vision {
 };
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
+void readBallHud(const cv::Mat &rgb, Scene &scene);
 V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene);
 V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene);
 struct Tracker {
@@ -113,6 +114,7 @@ struct Decision {
     bool waitedForAmmo = false;
     bool healing = false;
     bool protectAttack = false;
+    bool cancelKick = false;
     double chargeLimit = 0;
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
@@ -143,6 +145,9 @@ struct Brain {
     double healthSeen = -1, recoveryAt = -1;
     V retreatDirection{};
     double ballHeldUntil = -1, kickAt = -1, superAt = -1;
+    double goalSeen = -1, ballModeUntil = -1, pickupUntil = -1;
+    std::optional<V> ballGoal;
+    V kickAim{};
     double hold = -1, attackAt = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
@@ -157,6 +162,7 @@ struct Brain {
     void suspend(double t, bool inMatch);
     V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
     Decision playBall(const Scene &, const Object &player, double t);
+    bool crossesOwnGoal(V from, V direction) const;
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
                     V camera = {}, double frameAge = 0);
 };
@@ -174,6 +180,7 @@ struct Event {
     string text;
     int keycode = 0;
     bool kick = false;
+    bool clearance = false;
 };
 struct Controls {
     enum class Attack { none, shot, charging, cancelling, kick };

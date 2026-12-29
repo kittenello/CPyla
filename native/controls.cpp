@@ -19,7 +19,9 @@ void Controls::guard(const Decision &d, double t) {
     const auto has = [&](const string &action) {
         return std::ranges::find(d.actions, action) != d.actions.end();
     };
-    if (has("kick_ball") && d.aim.y <= -20 && attack != Attack::kick) {
+    if (d.cancelKick && attack == Attack::kick) {
+        cancelAttack(t, false);
+    } else if (has("kick_ball") && d.aim.y <= -20 && attack != Attack::kick) {
         std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
         chargeDeadline = -1;
     } else if (attack != Attack::kick &&
@@ -67,7 +69,7 @@ void Controls::apply(const Decision &d, double t) {
         if (a == "cancel_attack" || (reserved && (a == "attack" || a == "down" || a == "up" || a == "super")))
             continue;
         if (a == "kick_ball") {
-            if (d.aim.y > -20 || attack == Attack::kick)
+            if (d.cancelKick || d.aim.y > -20 || attack == Attack::kick)
                 continue;
             const V origin = vec(buttons.at("attack"));
             const V aim = dragPoint(origin + d.aim);
@@ -81,6 +83,7 @@ void Controls::apply(const Decision &d, double t) {
             add(2, 2, aim, t);
             add(2, 1, aim, t + .065);
             pending.back().kick = true;
+            pending.back().clearance = d.reason == "clearing the ball away from goal";
             continue;
         }
         if (a == "up") {

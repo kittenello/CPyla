@@ -555,82 +555,6 @@ void Brain::suspend(double t, bool inMatch) {
 }
 
 
-Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
-    Decision d;
-    d.protectAttack = true;
-    if (hold >= 0) {
-        d.actions = {"cancel_attack"};
-        hold = -1;
-    }
-    const V from = player.p;
-    const V up(0, -1);
-    const V forward = norm(V(std::clamp((960 - from.x) / 1300., -.42, .42), -1), 1);
-    d.reason = "carrying the ball forward";
-    if (scene.terrain.empty())
-        return d;
-    const bool nearOwnGoal = scene.ownGoal && len(*scene.ownGoal - from) < 510;
-    const bool pressured = std::ranges::any_of(scene.units, [&](const Object &u) {
-        return u.kind == "enemy" && len(u.p - from) <= 235 && !scene.blocked(u.p, from, true);
-    });
-    if ((nearOwnGoal || pressured) && (kickAt < 0 || t - kickAt >= .42)) {
-        V best;
-        double quality = 0;
-        vector<V> lanes{forward, up, norm(V(.56, -.83), 1), norm(V(-.56, -.83), 1),
-                        norm(V(.87, -.49), 1), norm(V(-.87, -.49), 1)};
-        for (const auto &u : scene.units) {
-            const V ahead = u.p - from;
-            if (u.kind == "teammate" && ahead.y < -115 && len(ahead) < 450)
-                lanes.push_back(norm(ahead, 1));
-        }
-        for (const auto dir : lanes) {
-            if (dir.y > -.24)
-                continue;
-            const V normal(-dir.y * 14, dir.x * 14);
-            double clearance = 0;
-            for (double distance : {175., 260., 350., 425.}) {
-                const V to = from + dir * distance;
-                if (scene.blocked(from, to, true) || scene.blocked(from + normal, to + normal, true) ||
-                    scene.blocked(from - normal, to - normal, true))
-                    break;
-                clearance = distance;
-            }
-            if (clearance < 260)
-                continue;
-            if (scene.ownGoal) {
-                const double crossing = (scene.ownGoal->y - from.y) / dir.y;
-                if (crossing >= 0 && crossing <= clearance + 30 &&
-                    std::abs(from.x + crossing * dir.x - scene.ownGoal->x) < 355)
-                    continue;
-            }
-            const bool intercepted = std::ranges::any_of(scene.units, [&](const Object &u) {
-                const V offset = u.p - from;
-                const double along = offset.dot(dir);
-                return u.kind == "enemy" && along > 0 && along < clearance + 30 &&
-                       std::abs(offset.cross(dir)) < 60;
-            });
-            const double score = clearance + 120 * dir.dot(up) - (intercepted ? 195 : 0);
-            if (score > quality) {
-                best = dir;
-                quality = score;
-            }
-        }
-        if (len(best) > 0) {
-            d.aim = norm(best, 95);
-            d.actions = {"kick_ball"};
-            d.reason = nearOwnGoal ? "clearing the ball away from goal" : "kicking the ball ahead";
-            kickAt = t;
-            hold = -1;
-            return d;
-        }
-    }
-    V destination = forward * 200;
-    if (nearOwnGoal && from.y >= scene.ownGoal->y - 30 && std::abs(from.x - scene.ownGoal->x) < 365) {
-        const double side = from.x < scene.ownGoal->x ? -1 : 1;
-        destination = V(scene.ownGoal->x + side * 395 - from.x, -38);
-    }
-    d.move = route(scene, from, destination);
-    return d;
-}
 
 static bool clearApproach(const Scene &s, V from, const Object &target, double range, double reach) {
     const V offset = target.p - from;
@@ -679,10 +603,22 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (unit.kind == "ball" && unit.confidence >= .65 && (!ball || unit.confidence > ball->confidence))
             ball = &unit;
     const double ballDistance = ball ? len(ball->p - me) : INFINITY;
+    if (s.ownGoal) {
+        ballGoal = s.ownGoal;
+        goalSeen = t;
+    } else if (ballGoal && t - goalSeen <= .6) {
+        *ballGoal += camera;
+    } else
+        ballGoal.reset();
+    if (s.ballGame || ball || s.carryingBall || s.ownGoal)
+        ballModeUntil = t + .5;
+    if (ballDistance <= 98)
+        pickupUntil = t + .24;
     if (s.carryingBall)
         ballHeldUntil = t + .22;
-    const bool carrying = s.carryingBall ||
-                          (t < ballHeldUntil && (s.ballGame || ball) && (!ball || ballDistance <= 150));
+    const bool carrying = s.carryingBall || (t < ballHeldUntil && (!ball || ballDistance <= 150));
+    const bool unsafeKick = kickAt >= 0 && t - kickAt < .42 && crossesOwnGoal(me, kickAim);
+    d.cancelKick = unsafeKick;
     if (t - healthSeen > 3.5)
         healing = false;
     const bool known = s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1;
@@ -704,6 +640,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         retreatDirection = {};
     if (carrying) {
         d = playBall(s, *p, t);
+        d.cancelKick = unsafeKick;
         const bool protectingGoal = s.ownGoal && len(*s.ownGoal - me) < 510;
         const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
         if (!healing || !script.commands.empty() || kicking || protectingGoal) {
@@ -717,7 +654,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
             target = 0;
-            headingAt = -1;
+            watchSince = headingAt = -1;
+            exploreUntil = detourUntil = escapeUntil = 0;
             return d;
         }
     }
@@ -747,13 +685,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         }
         return d;
     }
-    const bool pickingUpBall = ball && ballDistance <= 98 &&
-                               std::ranges::none_of(s.units, [&](const Object &u) {
-                                   return (u.kind == "enemy" || u.kind == "teammate") &&
-                                          len(u.p - ball->p) + 24 < ballDistance;
-                               });
     auto emit = [&](string a) { d.actions.push_back(a); };
-    d.protectAttack = pickingUpBall || t < ballHeldUntil || (kickAt >= 0 && t - kickAt < .42);
+    d.protectAttack = t < pickupUntil || t < ballHeldUntil || (kickAt >= 0 && t - kickAt < .42);
     if (d.protectAttack && hold >= 0) {
         emit("cancel_attack");
         hold = -1;
@@ -844,6 +777,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     V delta = enemy ? enemy->p - me : V{};
     double distance = len(delta);
     bool real = enemy && enemy->kind == "enemy";
+    const bool uncertainBall = t < ballModeUntil && (!ball || ballDistance < 150);
+    if (uncertainBall && (!shot || norm(*shot, 95).y > -20 || crossesOwnGoal(me, *shot) || hold >= 0)) {
+        d.protectAttack = true;
+        if (hold >= 0) {
+            emit("cancel_attack");
+            hold = -1;
+        }
+    }
     auto attack = [&] {
         if (!shot || releaseExpiredHold || d.protectAttack)
             return;
@@ -880,7 +821,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool mobile = type == "charge" || type == "dash";
     const bool ignoresWalls = info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
     const auto canSuper = [&] {
-        if (d.protectAttack || !s.super || hold >= 0 || !real || sr < 0 ||
+        if (d.protectAttack || uncertainBall || !s.super || hold >= 0 || !real || sr < 0 ||
             (superAt >= 0 && t - superAt < opts.value("super_interval", 0.)))
             return false;
         if (mobile)
@@ -1037,12 +978,15 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 const V support = ballAlly->p + V(wing * 155, -95) - me;
                 d.move = len(support) > 65 ? support : V{};
                 d.reason = "supporting the teammate with the ball";
-            } else if (enemyHasBall && !shot && len(ballEnemy->p - me) <= 460) {
-                const V defense = ballEnemy->p + V(0, 130) - me;
-                if (ballEnemy->p.y > me.y - 20 || distance > range || !targetLineClear) {
-                    d.move = len(defense) > 45 ? defense : V{};
-                    d.reason = "intercepting the ball carrier";
-                }
+            } else if (enemyHasBall && !(shot && enemy == ballEnemy) && len(ballEnemy->p - me) <= 460) {
+                auto lead = ballEnemy->velocity * std::clamp(frameAge + .1, .1, .32);
+                if (len(lead) > 80)
+                    lead = norm(lead, 80);
+                const V projected = ballEnemy->p + lead;
+                const V lane = ballGoal ? *ballGoal - projected : V(0, 260);
+                const V defense = projected + norm(lane, std::min(130., .5 * len(lane))) - me;
+                d.move = len(defense) > 45 ? defense : V{};
+                d.reason = "intercepting the ball carrier";
             } else if (!allyHasBall && !enemyHasBall && ballDistance >= 28 && ballDistance <= 450 &&
                        allyToBall > ballDistance - 40 && enemyToBall > ballDistance + 35 &&
                        (!enemy || distance > std::max(155., ballDistance - 30.)) && !s.blocked(ball->p, ball->p)) {

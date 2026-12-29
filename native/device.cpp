@@ -309,7 +309,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::exception_ptr failure;
             std::atomic<int> dropped = 0, stale = 0;
             std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
-            std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0;
+            std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0, clearances = 0;
             std::atomic<double> inputAge = 0;
             std::deque<double> decisions, deliveries;
             std::mutex statsLock;
@@ -389,8 +389,11 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         ++attackPresses;
                     if (e.pointer == 3 && e.action == 2)
                         ++aimedSupers;
-                    if (e.kick && e.action == 1)
+                    if (e.kick && e.action == 1) {
                         ++ballKicks;
+                        if (e.clearance)
+                            ++clearances;
+                    }
                 };
                 try {
                     while (!finish.stop_requested() && !stop.stop_requested()) {
@@ -486,6 +489,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             {"attack_presses", attackPresses.load()},
                             {"aimed_supers", aimedSupers.load()},
                             {"ball_kicks", ballKicks.load()},
+                            {"ball_clearances", clearances.load()},
                             {"size", {tr.width, tr.height}},
                             {"retries", attempt}});
                     lastReport = now();

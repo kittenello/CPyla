@@ -501,10 +501,9 @@ struct Session {
                             stat["reload_blocked_frames"] = stat.value("reload_blocked_frames", 0) + 1;
                         if (choice.reason == "dodging incoming fire")
                             stat["dodge_frames"] = stat.value("dodge_frames", 0) + 1;
-                        if (choice.reason == "clearing the ball away from goal") {
-                            stat["ball_clearances"] = stat.value("ball_clearances", 0) + 1;
+                        stat["reason"] = choice.reason;
+                        if (choice.reason == "clearing the ball away from goal")
                             stat["last_clearance_aim"] = xy(choice.aim);
-                        }
                         stat["decision"] = choice.json();
                         return choice;
                     },

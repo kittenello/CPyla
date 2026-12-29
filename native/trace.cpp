@@ -341,7 +341,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     MotionStats stats;
     cv::Mat background;
     J result = J::array(), events = J::array();
-    int kicks = 0, downs = 0, ups = 0;
+    int kicks = 0, clearances = 0, downs = 0, ups = 0;
     EventSink record = [&](const Event &e) {
         J event = {
             {"id", e.pointer}, {"action", e.action}, {"pos", xy(e.point)}, {"time", e.due}, {"text", e.text}};
@@ -349,6 +349,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             event["keycode"] = e.keycode;
         if (e.kick && e.action == 1) {
             ++kicks;
+            clearances += e.clearance;
             event["kick"] = true;
         }
         downs += e.pointer == 1 && e.action == 0;
@@ -452,6 +453,8 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             detail["state"] = flow.state;
             detail["hits"] = s.units.size();
             detail["holding"] = brain.hold >= 0;
+            detail["attack_guard"] = d.protectAttack;
+            detail["cancel_kick"] = d.cancelKick;
             detail["healing"] = d.healing;
             detail["generation"] = generation;
             detail["age_ms"] = age * 1000;
@@ -476,6 +479,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     metrics["movement_releases"] = ups;
     metrics["movement_timeouts"] = timeline.timeouts;
     metrics["ball_kicks"] = kicks;
+    metrics["ball_clearances"] = clearances;
     return {{"frames", std::move(result)},   {"touches", std::move(events)}, {"metrics", metrics},
             {"history", data.at("history")}, {"queue", data.at("queue")},    {"live", false}};
 }
@@ -524,6 +528,10 @@ J compareReplay(const J &reference, const J &actual) {
                         mismatch = true;
                         break;
                     }
+                for (auto key : {"attack_guard", "cancel_kick", "waited_for_ammo"})
+                    if (left[i].contains(key) && right[i].contains(key) &&
+                        !equivalent(left[i].at(key), right[i].at(key)))
+                        mismatch = true;
             } else if (!mismatch)
                 mismatch = !equivalent(left.at(i), right.at(i));
             if (mismatch) {

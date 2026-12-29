@@ -14,8 +14,8 @@ add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WIN
 include_directories("${D}" native)
 add_library(common STATIC native/common.cpp)
 target_link_libraries(common PUBLIC bcrypt ws2_32)
-add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/projectiles.cpp native/controls.cpp native/device.cpp native/session.cpp
-  native/replay.cpp native/trace.cpp)
+add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/projectiles.cpp native/ball.cpp
+  native/controls.cpp native/device.cpp native/session.cpp native/replay.cpp native/trace.cpp)
 target_include_directories(cpyla_core PUBLIC "${CV}/include" "${D}/ort/build/native/include" "${FF}/include")
 target_link_directories(cpyla_core PUBLIC "${CV}/x64/vc16/lib" "${D}/ort/runtimes/win-x64/native" "${FF}/lib")
 target_link_libraries(cpyla_core PUBLIC common opencv_world4120 onnxruntime avcodec avutil swscale winhttp)
@@ -37,7 +37,8 @@ add_custom_target(cpyla-runtime
 add_dependencies(cpyla_core cpyla-runtime)
 add_executable(cpyla-engine native/main.cpp)
 target_link_libraries(cpyla-engine PRIVATE cpyla_core)
-add_executable(cpyla-tests tests/tests.cpp tests/offline.cpp tests/hud.cpp tests/combat.cpp tests/navigation.cpp)
+add_executable(cpyla-tests tests/tests.cpp tests/offline.cpp tests/hud.cpp tests/combat.cpp
+  tests/navigation.cpp tests/ball.cpp)
 target_link_libraries(cpyla-tests PRIVATE cpyla_core)
 if(NOT PROFILE STREQUAL "core-only")
   add_executable(CPyla WIN32 native/launcher.cpp)

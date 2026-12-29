@@ -406,7 +406,10 @@ vector<ProjectileObservation> readProjectiles(const cv::Mat &rgb, const Scene &s
     }
     return shots;
 }
+} // namespace
 void readBallHud(const cv::Mat &rgb, Scene &scene) {
+    scene.carryingBall = false;
+    scene.ownGoal.reset();
     auto &scaled = scene.preview;
     cv::resize(rgb, scaled, {320, 180}, 0, 0, cv::INTER_AREA);
     const auto flag = [&](cv::Rect area, bool blue) {
@@ -438,8 +441,6 @@ void readBallHud(const cv::Mat &rgb, Scene &scene) {
     const double left = bright(0, 5), right = bright(315, 5);
     scene.carryingBall = std::min(left, right) > .40 && left - bright(14, 10) > .15 &&
                          right - bright(296, 10) > .15;
-    if (!scene.carryingBall)
-        return;
     const cv::Rect arena(32, 52, 256, 118);
     cv::Mat hsv, bars, labels, stats, centers;
     cv::cvtColor(scaled(arena), hsv, cv::COLOR_RGB2HSV);
@@ -457,6 +458,7 @@ void readBallHud(const cv::Mat &rgb, Scene &scene) {
         }
     }
 }
+namespace {
 std::optional<V> lobbyPlayButton(const cv::Mat &rgb) {
     cv::Mat resized, hsv, mask, labels, stats, centers;
     cv::resize(rgb, resized, {960, 540}, 0, 0, cv::INTER_AREA);
