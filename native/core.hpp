@@ -113,16 +113,38 @@ struct Decision {
     }
 };
 struct Brain {
+    enum class CombatMotion { strafe, approach, retreat };
+    struct ProjectileTrack {
+        ProjectileObservation sample;
+        V velocity{};
+        int observations = 1;
+        bool fromEnemy = false;
+        bool fromAlly = false;
+    };
     Tracker tracks;
-    double hold = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
+    vector<ProjectileTrack> projectileTracks;
+    double projectileAt = -1, evadeUntil = 0;
+    V evadeDirection{};
+    bool healing = false;
+    double healthSeen = -1;
+    V retreatDirection{};
+    double ballHeldUntil = -1, kickAt = -1, superAt = -1;
+    double hold = -1, attackAt = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
     V exploration{};
-    double exploreUntil = 0;
+    double exploreUntil = 0, lastActive = -1;
+    V heading{};
+    double headingAt = -1;
+    CombatMotion combatMotion = CombatMotion::strafe;
+    int strafeSide = 1;
     int target = 0;
     std::mt19937 rng{41};
+    void suspend(double t, bool inMatch);
+    V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
+    Decision playBall(const Scene &, const Object &player, double t);
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
-                    V camera = {});
+                    V camera = {}, double frameAge = 0);
 };
 struct Frame {
     uint64_t id = 0, generation = 0;

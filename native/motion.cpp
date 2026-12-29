@@ -384,17 +384,210 @@ Script parseStyle(string filename, string content) {
     check(!script.commands.empty(), filename + ":2 empty strategy");
     return script;
 }
+void Brain::suspend(double t, bool inMatch) {
+    if (!inMatch || lastActive < 0 || t - lastActive > .35) {
+        *this = {};
+        return;
+    }
+    hold = -1;
+    watchSince = -1;
+    headingAt = -1;
+    projectileTracks.clear();
+    projectileAt = -1;
+    evadeUntil = 0;
+}
+
+V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred, double t, V camera, double frameAge) {
+    const double dt = t - projectileAt;
+    const bool continuous = projectileAt >= 0 && dt >= .015 && dt <= .24;
+    vector<bool> used(projectileTracks.size());
+    vector<ProjectileTrack> next;
+    for (const auto &sample : scene.projectiles) {
+        ProjectileTrack track{sample};
+        size_t best = projectileTracks.size();
+        double cost = INFINITY;
+        if (continuous) {
+            for (size_t i = 0; i < projectileTracks.size(); ++i) {
+                const auto &prior = projectileTracks[i];
+                const V offset = sample.point - prior.sample.point - camera;
+                const double speed = len(offset) / dt;
+                if (used[i] || speed < 265 || speed > 1900)
+                    continue;
+                const V direction = norm(offset, 1);
+                if (std::abs(sample.axis.dot(direction)) < .66 ||
+                    std::abs(prior.sample.axis.dot(direction)) < .66 ||
+                    (prior.observations > 1 && norm(prior.velocity, 1).dot(direction) < .88))
+                    continue;
+                const double error = prior.observations > 1 ? len(prior.velocity * dt - offset) : len(offset) * .2;
+                if (error < cost && error <= 45) {
+                    cost = error;
+                    best = i;
+                }
+            }
+        }
+        if (best < projectileTracks.size()) {
+            used[best] = true;
+            const auto &prior = projectileTracks[best];
+            const V velocity = (sample.point - prior.sample.point - camera) / dt;
+            track.velocity = prior.observations > 1 ? .7 * velocity + .3 * prior.velocity : velocity;
+            track.observations = std::min(prior.observations + 1, 8);
+            const V direction = norm(track.velocity, 1);
+            double enemyOrigin = INFINITY, allyOrigin = INFINITY;
+            for (const auto &u : scene.units) {
+                if (u.kind != "enemy" && u.kind != "teammate")
+                    continue;
+                const V offset = u.p - sample.point;
+                const double along = offset.dot(direction);
+                const double across = std::abs(offset.cross(direction));
+                if (along > 10 || along < -760 || across >= 85)
+                    continue;
+                double &origin = u.kind == "enemy" ? enemyOrigin : allyOrigin;
+                origin = std::min(origin, across + .06 * std::abs(along));
+            }
+            track.fromEnemy = prior.fromEnemy || enemyOrigin + 15 < allyOrigin;
+            track.fromAlly = prior.fromAlly || allyOrigin + 15 < enemyOrigin;
+        }
+        next.push_back(track);
+    }
+    projectileAt = t;
+    projectileTracks = std::move(next);
+
+    const double lag = std::clamp(frameAge + .018, .018, .22);
+    vector<std::pair<V, V>> threats;
+    for (const auto &track : projectileTracks) {
+        if (track.observations < 3 || (!track.fromEnemy && (track.fromAlly || track.observations < 5)))
+            continue;
+        const V atDelivery = track.sample.point + track.velocity * lag;
+        const V relative = atDelivery - player.p - player.velocity * lag;
+        if (len(relative) > 400 || relative.dot(track.velocity) >= 0 ||
+            scene.blocked(track.sample.point, player.p, true))
+            continue;
+        threats.emplace_back(relative, track.velocity);
+    }
+    const auto danger = [&](V movement) {
+        double risk = 0;
+        const V running = norm(movement, 305);
+        for (const auto &[distance, velocity] : threats) {
+            const V relative = velocity - running;
+            const double speedSquared = relative.dot(relative);
+            if (speedSquared < 1)
+                continue;
+            const double closest = -distance.dot(relative) / speedSquared;
+            if (closest >= 0 && closest <= .48)
+                risk = std::max(risk, (56 - len(distance + relative * closest)) * (1 - closest));
+        }
+        return risk;
+    };
+    const double initial = danger(preferred);
+    if (initial < 9) {
+        if (t < evadeUntil && len(evadeDirection) > 1 && !scene.blocked(player.p, player.p + evadeDirection) &&
+            danger(evadeDirection) < 9)
+            return evadeDirection;
+        return {};
+    }
+    V dodge;
+    double best = initial - 6;
+    for (int i = 0; i < 12; ++i) {
+        const double angle = i * (CV_PI / 6);
+        const V step = V(std::cos(angle), std::sin(angle)) * 96;
+        if (scene.blocked(player.p, player.p + step))
+            continue;
+        const double risk = danger(step) - 3 * norm(step, 1).dot(norm(preferred, 1)) -
+                            (t < evadeUntil ? 2 * norm(step, 1).dot(norm(evadeDirection, 1)) : 0);
+        if (risk < best) {
+            best = risk;
+            dodge = step;
+        }
+    }
+    if (len(dodge) > 1) {
+        evadeUntil = t + .17;
+        evadeDirection = dodge;
+    }
+    return dodge;
+}
+
+Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
+    Decision d;
+    const V from = player.p;
+    const V up(0, -1);
+    const V forward = norm(V(std::clamp((960 - from.x) / 1300., -.42, .42), -1), 1);
+    d.reason = "carrying the ball forward";
+    if (scene.terrain.empty())
+        return d;
+    const bool nearOwnGoal = scene.ownGoal && len(*scene.ownGoal - from) < 510;
+    const bool pressured = std::ranges::any_of(scene.units, [&](const Object &u) {
+        return u.kind == "enemy" && len(u.p - from) <= 235 && !scene.blocked(u.p, from, true);
+    });
+    if ((nearOwnGoal || pressured) && (kickAt < 0 || t - kickAt >= .42)) {
+        V best;
+        double quality = 0;
+        vector<V> lanes{forward, up, norm(V(.56, -.83), 1), norm(V(-.56, -.83), 1),
+                        norm(V(.87, -.49), 1), norm(V(-.87, -.49), 1)};
+        for (const auto &u : scene.units) {
+            const V ahead = u.p - from;
+            if (u.kind == "teammate" && ahead.y < -115 && len(ahead) < 450)
+                lanes.push_back(norm(ahead, 1));
+        }
+        for (const auto dir : lanes) {
+            if (dir.y > -.24)
+                continue;
+            const V normal(-dir.y * 14, dir.x * 14);
+            double clearance = 0;
+            for (double distance : {175., 260., 350., 425.}) {
+                const V to = from + dir * distance;
+                if (scene.blocked(from, to, true) || scene.blocked(from + normal, to + normal, true) ||
+                    scene.blocked(from - normal, to - normal, true))
+                    break;
+                clearance = distance;
+            }
+            if (clearance < 260)
+                continue;
+            if (scene.ownGoal) {
+                const double crossing = (scene.ownGoal->y - from.y) / dir.y;
+                if (crossing >= 0 && crossing <= clearance + 30 &&
+                    std::abs(from.x + crossing * dir.x - scene.ownGoal->x) < 355)
+                    continue;
+            }
+            const bool intercepted = std::ranges::any_of(scene.units, [&](const Object &u) {
+                const V offset = u.p - from;
+                const double along = offset.dot(dir);
+                return u.kind == "enemy" && along > 0 && along < clearance + 30 &&
+                       std::abs(offset.cross(dir)) < 60;
+            });
+            const double score = clearance + 120 * dir.dot(up) - (intercepted ? 195 : 0);
+            if (score > quality) {
+                best = dir;
+                quality = score;
+            }
+        }
+        if (len(best) > 0) {
+            d.aim = norm(best, 95);
+            d.actions = {"kick_ball"};
+            d.reason = nearOwnGoal ? "clearing the ball away from goal" : "kicking the ball ahead";
+            kickAt = t;
+            hold = -1;
+            return d;
+        }
+    }
+    V destination = forward * 200;
+    if (nearOwnGoal && from.y >= scene.ownGoal->y - 30 && std::abs(from.x - scene.ownGoal->x) < 365) {
+        const double side = from.x < scene.ownGoal->x ? -1 : 1;
+        destination = V(scene.ownGoal->x + side * 395 - from.x, -38);
+    }
+    d.move = route(scene, from, destination);
+    return d;
+}
+
 Decision Brain::decide(Scene &s, double t, const Script &script, const string &name, const J &info,
-                       const J &opts, V camera) {
+                       const J &opts, V camera, double frameAge) {
     Decision d;
     auto p = s.get("player");
     if (!p) {
         d.reason = "player missing";
-        tracks = {};
-        target = 0;
-        hold = -1;
+        suspend(t, true);
         return d;
     }
+    lastActive = t;
     tracks.update(s, t, opts.value("tracking", true), camera);
     auto me = p->p;
     auto &style = script.name;
@@ -403,47 +596,96 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double safe = info.at("safe_range"), range = info.at("attack_range"), sr = info.at("super_range"),
            charge = info.at("hold_attack");
     bool lob = info.value("ignore_walls_for_attacks", false);
+    const bool terrainAware = opts.value("pathfinding", false) && !s.terrain.empty();
+    const bool longRange = terrainAware && range >= 520 && safe > 0 && !lob;
+    const Object *ball = nullptr;
+    for (const auto &unit : s.units)
+        if (unit.kind == "ball" && unit.confidence >= .65 && (!ball || unit.confidence > ball->confidence))
+            ball = &unit;
+    const double ballDistance = ball ? len(ball->p - me) : INFINITY;
+    if (s.carryingBall)
+        ballHeldUntil = t + .22;
+    const bool carrying = s.carryingBall ||
+                          (t < ballHeldUntil && (s.ballGame || ball) && (!ball || ballDistance <= 150));
+    if (carrying) {
+        d = playBall(s, *p, t);
+        if (terrainAware && d.actions.empty()) {
+            if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
+                d.move = dodge;
+                d.reason = "dodging incoming fire";
+            }
+        }
+        target = 0;
+        headingAt = -1;
+        return d;
+    }
+    const bool pickingUpBall = ball && ballDistance <= 98 &&
+                               std::ranges::none_of(s.units, [&](const Object &u) {
+                                   return (u.kind == "enemy" || u.kind == "teammate") &&
+                                          len(u.p - ball->p) + 24 < ballDistance;
+                               });
     auto emit = [&](string a) { d.actions.push_back(a); };
-    const bool releaseExpiredHold = hold >= 0 && t - hold >= charge + opts.value("hold_extra", 1.5);
+    const bool releaseExpiredHold = !pickingUpBall && hold >= 0 &&
+                                    t - hold >= charge + opts.value("hold_extra", 1.5);
     if (releaseExpiredHold) {
         emit("up");
         hold = -1;
     }
-    const auto shotAt = [&](const Object &unit) -> std::optional<V> {
+    const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
         const auto offset = unit.p - me;
         const auto distance = len(offset);
-        if (distance < 1 || distance > range || (!lob && s.blocked(me, unit.p, true)))
+        if (distance < 1 || distance > range || !currentLineClear)
             return {};
         if (!opts.value("predictive_aim", false) || lob || range <= 256 || distance <= 40 || charge > 0)
             return offset;
         const double speed =
             opts.value("speeds", J::object()).value(name, opts.value("pixels_per_second", 1500.));
-        auto aim = intercept(offset, unit.velocity - p->velocity, speed,
-                             opts.value("latency_ms", 65.) / 1000., range);
+        const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
+        const bool cameraCompensated = opts.value("camera_compensation", false);
+        const V atFiring = cameraCompensated ? offset - p->velocity * latency : offset;
+        const V velocity = cameraCompensated ? unit.velocity : unit.velocity - p->velocity;
+        auto aim = intercept(atFiring, velocity, speed, latency, range);
         if (!aim || s.blocked(me, me + *aim, true))
             return {};
         return aim;
     };
     const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr;
+    const bool objectives = opts.value("objectives", false) && script.commands.empty() && !s.terrain.empty();
+    const Object *ballAlly = nullptr, *ballEnemy = nullptr;
+    double allyToBall = INFINITY, enemyToBall = INFINITY;
     std::optional<V> shot;
     double score = INFINITY;
+    bool targetLineClear = false;
     for (auto &u : s.units) {
         if (u.kind == "teammate" && (!ally || len(u.p - me) < len(ally->p - me)))
             ally = &u;
         if (u.kind == "power_cube" && (!cube || len(u.p - me) < len(cube->p - me)))
             cube = &u;
+        if (ball && u.kind == "teammate" && len(u.p - ball->p) < allyToBall) {
+            ballAlly = &u;
+            allyToBall = len(u.p - ball->p);
+        }
         if (u.kind != "enemy" && u.kind != "enemy_spawnable")
             continue;
-        const auto aim = shotAt(u);
+        const double toBall = ball && u.kind == "enemy" ? len(u.p - ball->p) : INFINITY;
+        if (toBall < enemyToBall) {
+            ballEnemy = &u;
+            enemyToBall = toBall;
+        }
+        const bool currentLineClear = lob || !s.blocked(me, u.p, true);
+        const auto aim = shotAt(u, currentLineClear);
         double cost = len(u.p - me) + (u.kind == "enemy_spawnable" ? 80 : 0);
+        if (objectives && toBall <= 62)
+            cost -= 100 * (1 - toBall / 85);
         if (!aim)
-            cost += !lob && s.blocked(me, u.p, true) ? 4000 : 850;
+            cost += currentLineClear ? 850 : 4000;
         if (opts.value("target_lock", true))
             cost += 35 * (1 - u.confidence) - (u.id == target ? 36 : 0);
         if (cost < score) {
             score = cost;
             enemy = &u;
             shot = aim;
+            targetLineClear = currentLineClear;
         }
     }
     const Object *occluded = nullptr;
@@ -454,25 +696,35 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (remembered != tracks.last.end())
             occluded = &*remembered;
     }
+    const auto previousTarget = target;
     target = enemy ? enemy->id : occluded ? occluded->id : 0;
     d.target = enemy ? enemy->id : 0;
     V delta = enemy ? enemy->p - me : V{};
     double distance = len(delta);
     bool real = enemy && enemy->kind == "enemy";
     auto attack = [&] {
-        if (!shot || releaseExpiredHold)
+        if (!shot || releaseExpiredHold || pickingUpBall)
             return;
-        d.aim = norm(*shot, 95);
         if (charge > 0) {
             if (hold < 0) {
+                d.aim = norm(*shot, 95);
                 hold = t;
                 emit("down");
             } else if (t - hold >= charge) {
+                d.aim = norm(*shot, 95);
                 hold = -1;
                 emit("up");
             }
             return;
         }
+        if (attackAt >= 0 && t - attackAt < opts.value("shot_interval", 0.))
+            return;
+        if (s.ammoEmpty) {
+            d.waitedForAmmo = true;
+            return;
+        }
+        d.aim = norm(*shot, 95);
+        attackAt = t;
         emit("attack");
     };
     if (!script.commands.empty()) {
@@ -482,7 +734,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = V(std::stoi(line.substr(pos + 1)), std::stoi(line.substr(comma + 1)));
             } else if (line == "attack()")
                 attack();
-            else if (real && s.super && line == "use_super()")
+            else if (!pickingUpBall && real && s.super && line == "use_super()")
                 emit("super");
             else if (real && s.hyper && line == "use_hypercharge()")
                 emit("hypercharge");
@@ -492,13 +744,18 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     } else {
         if (enemy) {
             string type = info.value("super_type", "damage");
-            if (s.super && hold < 0 && real &&
-                (info.value("ignore_walls_for_supers", false) || !s.blocked(me, enemy->p, true)) &&
+            const bool superIgnoresWalls = info.value("ignore_walls_for_supers", false);
+            if (!pickingUpBall && s.super && hold < 0 && real &&
+                (superAt < 0 || t - superAt >= opts.value("super_interval", 0.)) &&
+                (superIgnoresWalls || !s.blocked(me, enemy->p, true)) &&
                 (distance <= sr || type == "spawnable" || type == "other" ||
                  ((name == "stu" || name == "surge") && type == "charge" && distance <= sr + range))) {
                 if (s.hyper)
                     emit("hypercharge");
+                if (type == "damage" && !superIgnoresWalls && sr >= 300)
+                    d.superAim = norm(delta, 95);
                 emit("super");
+                superAt = t;
             }
             if (shot) {
                 if (real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
@@ -509,22 +766,47 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
             d.move = distance > safe ? delta : -delta;
             if (rush) {
-                double inner = lob                         ? .45 * range
+                double inner = longRange                   ? std::max(.87 * safe, .54 * range)
+                               : lob                       ? .45 * range
                                : range <= 256              ? 0
                                : safe == 0 && range <= 350 ? 0
                                : range >= 600              ? .35 * range
                                                            : std::max(.5 * safe, .30 * range);
-                double outer = lob                         ? .55 * range
+                double outer = longRange                   ? .88 * range
+                               : lob                       ? .55 * range
                                : range <= 256              ? .40 * range
                                : safe == 0 && range <= 350 ? .25 * range
                                : range >= 600              ? .75 * range
                                                            : .60 * range;
-                auto strafe = V(-delta.y, delta.x) * (int(t / 2) % 2 ? -1. : 1.);
-                d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
+                const V side(-delta.y, delta.x);
+                if (terrainAware) {
+                    if (target != previousTarget) {
+                        combatMotion = CombatMotion::strafe;
+                        strafeSide = 1;
+                    }
+                    const double margin = std::clamp(.15 * (outer - inner), 0., 33.);
+                    if (distance < inner || (combatMotion == CombatMotion::retreat && distance < inner + margin))
+                        combatMotion = CombatMotion::retreat;
+                    else if (distance > outer ||
+                             (combatMotion == CombatMotion::approach && distance > outer - margin))
+                        combatMotion = CombatMotion::approach;
+                    else
+                        combatMotion = CombatMotion::strafe;
+                    const V strafe = norm(side, 96. * strafeSide);
+                    if (combatMotion == CombatMotion::strafe && !clearEscape(s, me, strafe) &&
+                        clearEscape(s, me, -strafe))
+                        strafeSide = -strafeSide;
+                    d.move = norm(combatMotion == CombatMotion::retreat     ? -delta
+                                  : combatMotion == CombatMotion::approach ? delta
+                                                                           : side * strafeSide);
+                } else {
+                    const auto strafe = side * (int(t / 2) % 2 ? -1. : 1.);
+                    d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
+                }
             }
-            if (opts.value("pathfinding", false) && !lob && !s.terrain.empty() && distance <= range &&
-                s.blocked(me, enemy->p, true)) {
-                if (const auto flank = findFiringPosition(s, me, enemy->p, range); len(flank) > 1) {
+            if (terrainAware && !targetLineClear && distance <= range) {
+                const double keepDistance = longRange ? std::min(distance, .52 * range) : 0;
+                if (const auto flank = findFiringPosition(s, me, enemy->p, range, keepDistance); len(flank) > 1) {
                     d.move = flank;
                     d.reason = "moving to clear the shot";
                 }
@@ -550,23 +832,63 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = V(960, 540) - me;
                 if (len(d.move) < 108)
                     d.move += V(int(rng() % 109) - 54, int(rng() % 109) - 54);
+            } else if (!ally && opts.value("pathfinding", false)) {
+                const V inward(std::clamp(me.x, 480., 1440.) - me.x,
+                               std::clamp(me.y, 350., 730.) - me.y);
+                if (len(inward) > 24) {
+                    d.move = norm(inward);
+                    if (len(exploration) > 1 && exploration.dot(inward) <= 0)
+                        exploreUntil = 0;
+                }
             }
         }
-        if (opts.value("objectives", false) && cube && (survive || team) &&
-            (!enemy || distance > len(cube->p - me) + 180) && !s.blocked(me, cube->p))
+        if (objectives && cube && cube->confidence >= .65 &&
+            len(cube->p - me) <= 390 && (!enemy || distance > len(cube->p - me) + 180) &&
+            !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
+            d.reason = "collecting a nearby power cube";
+        }
+        if (objectives && ball) {
+            const bool allyHasBall = ballAlly && allyToBall < 60 && allyToBall + 18 < ballDistance &&
+                                     allyToBall + 16 < enemyToBall;
+            const bool enemyHasBall = ballEnemy && enemyToBall < 60 && enemyToBall + 18 < ballDistance &&
+                                      enemyToBall + 16 < allyToBall;
+            if (allyHasBall && !shot && len(ballAlly->p - me) < 510) {
+                const double wing = me.x < ballAlly->p.x ? -1 : 1;
+                const V support = ballAlly->p + V(wing * 155, -95) - me;
+                d.move = len(support) > 65 ? support : V{};
+                d.reason = "supporting the teammate with the ball";
+            } else if (enemyHasBall && !shot && len(ballEnemy->p - me) <= 460) {
+                const V defense = ballEnemy->p + V(0, 130) - me;
+                if (ballEnemy->p.y > me.y - 20 || distance > range || !targetLineClear) {
+                    d.move = len(defense) > 45 ? defense : V{};
+                    d.reason = "intercepting the ball carrier";
+                }
+            } else if (!allyHasBall && !enemyHasBall && ballDistance >= 28 && ballDistance <= 450 &&
+                       allyToBall > ballDistance - 40 && enemyToBall > ballDistance + 35 &&
+                       (!enemy || distance > std::max(155., ballDistance - 30.)) && !s.blocked(ball->p, ball->p)) {
+                d.move = ball->p - me;
+                d.reason = "moving to the loose ball";
+            }
+        }
+        if (terrainAware && (rush || survive || team)) {
+            if (const auto cover = findCover(s, me, d.move, range); len(cover) > 1) {
+                d.move = cover;
+                d.reason = "taking cover from multiple enemies";
+            }
+        }
         if (len(s.gas) > 0 && (team || survive || rush))
             d.move = norm(s.gas);
     }
-    if (opts.value("unstuck", false) && opts.value("camera_compensation", false) && len(d.move) > 1) {
+    if (opts.value("unstuck", false) && opts.value("camera_compensation", false) && !s.terrain.empty() &&
+        len(d.move) > 1) {
         travel -= camera;
         if (watchSince < 0 || len(me - watchOrigin + travel) > 38) {
             watchSince = t;
             watchOrigin = me;
             travel = {};
         }
-        if (t >= escapeUntil && t - watchSince >= opts.value("stuck_delay", 2.4) &&
-            s.blocked(me, me + norm(d.move, 95))) {
+        if (t >= escapeUntil && t - watchSince >= opts.value("stuck_delay", 2.4)) {
             auto side = norm(V(-d.move.y, d.move.x), 88);
             escape = {};
             for (V attempt : {side, -side, -norm(d.move, 80)})
@@ -581,7 +903,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         }
         if (t < escapeUntil && len(escape) > 1 && clearEscape(s, me, escape)) {
             d.move = escape;
-            d.reason = "no progress near barrier";
+            d.reason = "recovering from no movement";
         }
     } else
         watchSince = -1;
@@ -590,12 +912,23 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             d.move = outward;
             d.reason = "escaping poison gas";
             exploreUntil = detourUntil = 0;
+            headingAt = -1;
+            return d;
+        }
+    }
+    if (script.commands.empty() && terrainAware) {
+        if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
+            d.move = dodge;
+            d.reason = "dodging incoming fire";
+            exploreUntil = detourUntil = 0;
+            heading = norm(dodge, 1);
+            headingAt = t;
             return d;
         }
     }
     if (opts.value("pathfinding", false)) {
-        if (script.commands.empty() && !enemy && !occluded && !ally && !survive && len(d.move) > 1 &&
-            len(s.gas) < 1) {
+        if (script.commands.empty() && d.reason == "no visible target" && !occluded && !ally && !survive &&
+            len(d.move) > 1 && len(s.gas) < 1) {
             if (t < exploreUntil && len(exploration) > 1 && !s.blocked(me, me + norm(exploration, 96))) {
                 d.move = exploration;
                 d.reason = "exploring clear ground";
@@ -640,5 +973,24 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 break;
             }
     }
+    if (script.commands.empty() && terrainAware && len(d.move) > 1) {
+        const auto desired = norm(d.move, 1);
+        const double elapsed = t - headingAt;
+        if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && d.reason != "taking cover from multiple enemies" &&
+            d.reason != "recovering from no movement") {
+            const double angle = std::atan2(heading.cross(desired), heading.dot(desired));
+            const double turn = (15. + 500. * elapsed) * (CV_PI / 180.);
+            if (std::abs(angle) > turn) {
+                const double step = std::copysign(turn, angle);
+                const V smoothed(heading.x * std::cos(step) - heading.y * std::sin(step),
+                                 heading.x * std::sin(step) + heading.y * std::cos(step));
+                if (!s.blocked(me, me + smoothed * std::min(len(d.move), 95.)))
+                    d.move = smoothed * len(d.move);
+            }
+        }
+        heading = norm(d.move, 1);
+        headingAt = t;
+    } else
+        headingAt = -1;
     return d;
 }
