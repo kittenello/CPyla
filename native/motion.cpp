@@ -191,6 +191,51 @@ static V findCover(const Scene &scene, V from, V preferred, double range) {
     return best;
 }
 
+static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t) {
+    vector<V> threats;
+    for (const auto &u : tracks.last)
+        if ((u.kind == "enemy" || u.kind == "enemy_spawnable") && len(u.p - from) < 720 &&
+            (u.seen == t || scene.nearTile(u.p, Tile::bush, 45)))
+            threats.push_back(u.p);
+    if (threats.empty())
+        return {};
+    const auto danger = [&](V point) {
+        double risk = 0;
+        for (auto enemy : threats) {
+            const auto distance = len(enemy - point);
+            risk += 1.5 * std::max(0., 215 - distance);
+            if (!scene.blocked(enemy, point, true))
+                risk += std::max(0., 565 - distance);
+        }
+        return risk;
+    };
+    const auto initial = danger(from);
+    if (initial < 15)
+        return {};
+    const bool inBush = scene.nearTile(from, Tile::bush, 24);
+    double best = INFINITY;
+    V result;
+    for (int i = 0; i < 16; ++i) {
+        const auto angle = i * (CV_PI / 8);
+        const V step(std::cos(angle), std::sin(angle));
+        for (double distance : {115., 75.}) {
+            const V goal = from + step * distance;
+            if (!clearEscape(scene, from, goal - from))
+                continue;
+            const double risk = danger(goal);
+            const bool enteringBush = !inBush && (scene.nearTile(goal, Tile::bush, 48) ||
+                                                   scene.nearTile(from + step * 55, Tile::bush, 24));
+            const double cost = risk - 13 * step.dot(previous) + (enteringBush ? 65 : 0);
+            if (cost < best && risk < initial - 8) {
+                best = cost;
+                result = goal - from;
+            }
+            break;
+        }
+    }
+    return result;
+}
+
 V route(const Scene &s, V from, V desired) {
     const double distance = len(desired);
     if (distance < 1 || s.terrain.empty())
@@ -607,16 +652,56 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         ballHeldUntil = t + .22;
     const bool carrying = s.carryingBall ||
                           (t < ballHeldUntil && (s.ballGame || ball) && (!ball || ballDistance <= 150));
+    if (s.playerHealth && *s.playerHealth >= 0 && *s.playerHealth <= 1) {
+        healthSeen = t;
+        if (*s.playerHealth <= .42)
+            healing = true;
+        else if (*s.playerHealth >= .72)
+            healing = false;
+    } else if (t - healthSeen > 3.5)
+        healing = false;
+    if (!healing)
+        retreatDirection = {};
     if (carrying) {
         d = playBall(s, *p, t);
-        if (terrainAware && d.actions.empty()) {
+        const bool protectingGoal = s.ownGoal && len(*s.ownGoal - me) < 510;
+        if (!healing || !script.commands.empty() || !d.actions.empty() || protectingGoal) {
+            if (terrainAware && d.actions.empty()) {
+                if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
+                    d.move = dodge;
+                    d.reason = "dodging incoming fire";
+                }
+            }
+            target = 0;
+            headingAt = -1;
+            return d;
+        }
+    }
+    if (healing && script.commands.empty()) {
+        d.healing = true;
+        if (hold >= 0) {
+            d.actions = {"cancel_attack"};
+            hold = -1;
+        }
+        target = 0;
+        watchSince = headingAt = -1;
+        detourUntil = escapeUntil = exploreUntil = 0;
+        d.move = healingRetreat(s, tracks, me, retreatDirection, t);
+        d.reason = len(d.move) > 1 ? "retreating to heal" : "waiting for healing";
+        retreatDirection = norm(d.move, 1);
+        if (s.nearTile(me, Tile::gas, 24)) {
+            if (const auto outward = escapeGas(s, me); len(outward) > 1) {
+                d.move = outward;
+                d.reason = "escaping poison gas";
+                return d;
+            }
+        }
+        if (terrainAware) {
             if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                 d.move = dodge;
                 d.reason = "dodging incoming fire";
             }
         }
-        target = 0;
-        headingAt = -1;
         return d;
     }
     const bool pickingUpBall = ball && ballDistance <= 98 &&
