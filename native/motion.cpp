@@ -553,6 +553,11 @@ V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred,
 
 Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
     Decision d;
+    d.protectAttack = true;
+    if (hold >= 0) {
+        d.actions = {"cancel_attack"};
+        hold = -1;
+    }
     const V from = player.p;
     const V up(0, -1);
     const V forward = norm(V(std::clamp((960 - from.x) / 1300., -.42, .42), -1), 1);
@@ -665,8 +670,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (carrying) {
         d = playBall(s, *p, t);
         const bool protectingGoal = s.ownGoal && len(*s.ownGoal - me) < 510;
-        if (!healing || !script.commands.empty() || !d.actions.empty() || protectingGoal) {
-            if (terrainAware && d.actions.empty()) {
+        const bool kicking = std::ranges::find(d.actions, "kick_ball") != d.actions.end();
+        if (!healing || !script.commands.empty() || kicking || protectingGoal) {
+            if (terrainAware && !kicking) {
                 if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                     d.move = dodge;
                     d.reason = "dodging incoming fire";
@@ -679,6 +685,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     }
     if (healing && script.commands.empty()) {
         d.healing = true;
+        d.protectAttack = true;
         if (hold >= 0) {
             d.actions = {"cancel_attack"};
             hold = -1;
@@ -710,7 +717,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                           len(u.p - ball->p) + 24 < ballDistance;
                                });
     auto emit = [&](string a) { d.actions.push_back(a); };
-    const bool releaseExpiredHold = !pickingUpBall && hold >= 0 &&
+    d.protectAttack = pickingUpBall || t < ballHeldUntil || (kickAt >= 0 && t - kickAt < .42);
+    if (d.protectAttack && hold >= 0) {
+        emit("cancel_attack");
+        hold = -1;
+    }
+    const bool releaseExpiredHold = hold >= 0 &&
                                     t - hold >= charge + opts.value("hold_extra", 1.5);
     if (releaseExpiredHold) {
         emit("up");
@@ -788,12 +800,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double distance = len(delta);
     bool real = enemy && enemy->kind == "enemy";
     auto attack = [&] {
-        if (!shot || releaseExpiredHold || pickingUpBall)
+        if (!shot || releaseExpiredHold || d.protectAttack)
             return;
         if (charge > 0) {
             if (hold < 0) {
                 d.aim = norm(*shot, 95);
                 hold = t;
+                d.chargeLimit = charge + opts.value("hold_extra", 1.5);
                 emit("down");
             } else if (t - hold >= charge) {
                 d.aim = norm(*shot, 95);
@@ -819,18 +832,18 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = V(std::stoi(line.substr(pos + 1)), std::stoi(line.substr(comma + 1)));
             } else if (line == "attack()")
                 attack();
-            else if (!pickingUpBall && real && s.super && line == "use_super()")
+            else if (!d.protectAttack && real && s.super && line == "use_super()")
                 emit("super");
-            else if (real && s.hyper && line == "use_hypercharge()")
+            else if (!d.protectAttack && real && s.hyper && line == "use_hypercharge()")
                 emit("hypercharge");
-            else if (real && s.gadget && line == "use_gadget()")
+            else if (!d.protectAttack && real && s.gadget && line == "use_gadget()")
                 emit("gadget");
         }
     } else {
         if (enemy) {
             string type = info.value("super_type", "damage");
             const bool superIgnoresWalls = info.value("ignore_walls_for_supers", false);
-            if (!pickingUpBall && s.super && hold < 0 && real &&
+            if (!d.protectAttack && s.super && hold < 0 && real &&
                 (superAt < 0 || t - superAt >= opts.value("super_interval", 0.)) &&
                 (superIgnoresWalls || !s.blocked(me, enemy->p, true)) &&
                 (distance <= sr || type == "spawnable" || type == "other" ||
@@ -843,7 +856,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 superAt = t;
             }
             if (shot) {
-                if (real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
+                if (!d.protectAttack && real && s.gadget && hold < 0 && (!rush || t - gadgetAt > 3)) {
                     emit("gadget");
                     gadgetAt = t;
                 }

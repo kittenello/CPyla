@@ -110,6 +110,8 @@ struct Decision {
     string reason;
     bool waitedForAmmo = false;
     bool healing = false;
+    bool protectAttack = false;
+    double chargeLimit = 0;
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
     J json() const {
@@ -172,9 +174,14 @@ struct Event {
     bool kick = false;
 };
 struct Controls {
+    enum class Attack { none, shot, charging, cancelling, kick };
     J buttons;
     std::map<int, V> active;
     vector<Event> pending;
+    Attack attack = Attack::none;
+    double chargeDeadline = -1;
+    void cancelAttack(double t, bool immediate);
+    void guard(const Decision &d, double t);
     void apply(const Decision &, double);
     void release(double, bool keepMovement = false);
     void flush(double, const std::function<void(const Event &)> &);

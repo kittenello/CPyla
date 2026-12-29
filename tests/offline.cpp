@@ -14,6 +14,87 @@ void regressionTraces(const J &cfg) {
     std::cout << "short_gap: " << starts << " downs, " << stops << " ups\n";
     check(starts == 1 && stops == 1 && gap["touches"].back()["time"] == .25,
           "joystick interrupted by one missing player sample");
+    const auto pickup = replay("tests/replays/pickup_charge.json", cfg);
+    auto center = vec(cfg.at("buttons").at("attack"));
+    int backwards = 0, cancelled = 0;
+    for (const auto &event : pickup.at("touches")) {
+        if (event["id"] != 2 || event["action"] != 1)
+            continue;
+        backwards += vec(event["pos"]).y > center.y;
+        cancelled += len(vec(event["pos"]) - center) < 1 && event["time"] < 1.18;
+    }
+    std::cout << "pickup_charge: " << backwards << " backward releases, " << cancelled
+              << " neutral cancellations\n";
+    check(!backwards && cancelled == 1 && !pickup["frames"][2]["holding"].get<bool>(),
+          "unsafe ball pickup while charging");
+}
+void attackLifetime(const J &cfg) {
+    InputTimeline input(cfg.at("buttons"), .18);
+    const auto center = vec(cfg.at("buttons").at("attack"));
+    vector<Event> sent;
+    const EventSink record = [&](const Event &e) {
+        if (e.pointer == 2)
+            sent.push_back(e);
+    };
+    Decision held;
+    held.aim = {0, 95};
+    held.actions = {"down"};
+    held.chargeLimit = .4;
+    input.submit(held, 1, 0, 1, 0, record);
+    input.tick(1.02, 0, record);
+    Decision run;
+    run.move = {20, 80};
+    for (int i = 1; i <= 5; i++) {
+        double t = 1 + i * .09;
+        input.submit(run, t, 0, t, 0, record);
+    }
+    check(!input.controls.active.contains(2) && input.controls.active.contains(1) &&
+              sent.back().action == 1 && sent.back().point == center,
+          "lost up kept a charge alive during normal movement");
+    sent.clear();
+    input.submit(held, 1.5, 0, 1.5, 0, record);
+    input.tick(1.52, 0, record);
+    Decision kick;
+    kick.actions = {"up", "kick_ball", "attack", "super"};
+    kick.aim = {0, -95};
+    input.submit(kick, 1.53, 0, 1.53, 0, record);
+    input.submit(held, 1.56, 0, 1.56, 0, record);
+    input.tick(1.61, 0, record);
+    check(sent.size() == 4 && sent[0].action == 0 && sent[2].action == 2 &&
+              sent[2].point == center + kick.aim && sent[3].kick && sent[3].action == 1 &&
+              input.controls.active.empty() && input.controls.pending.empty(),
+          "charge and ball kick must share one directed gesture");
+    sent.clear();
+    Decision tap;
+    tap.aim = {0, 95};
+    tap.actions = {"attack"};
+    input.submit(tap, 2, 0, 2, 0, record);
+    Decision pickup;
+    pickup.protectAttack = true;
+    input.submit(pickup, 2.005, 0, 2.005, 0, record);
+    input.tick(2.04, 0, record);
+    check(sent.size() == 2 && sent.back().action == 1 && sent.back().point == center,
+          "a queued attack survived pickup");
+    sent.clear();
+    input.submit(kick, 3, 0, 3, 0, record);
+    input.clear(3.01, record);
+    check(!sent.back().kick && sent.back().point == center && input.controls.active.empty(),
+          "interrupted kick counted as applied");
+    input.submit(held, 4, 0, 4, 0, record);
+    input.tick(4.02, 0, record);
+    bool failed = false;
+    try {
+        input.clear(4.1, [&](const Event &e) {
+            if (e.action == 1)
+                throw runtime_error("sink dropped up");
+        });
+    } catch (const std::exception &) {
+        failed = true;
+    }
+    check(failed && input.controls.active.contains(2), "a failed send removed the active pointer");
+    input.clear(4.11, record);
+    check(input.controls.active.empty() && sent.back().action == 1 && sent.back().point == center,
+          "retry missing up");
 }
 void inputTiming(const J &cfg) {
     for (const double maxAge : {.18, .32}) {
@@ -132,5 +213,6 @@ void offlineTests() {
     replayContracts(cfg);
     regressionTraces(cfg);
     inputTiming(cfg);
+    attackLifetime(cfg);
     std::cout << "Replay contracts OK\n";
 }

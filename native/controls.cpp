@@ -1,6 +1,39 @@
 #include "core.hpp"
 
+void Controls::cancelAttack(double t, bool immediate) {
+    if (!immediate && attack == Attack::cancelling)
+        return;
+    std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+    chargeDeadline = -1;
+    attack = Attack::none;
+    if (!active.contains(2))
+        return;
+    const V origin = vec(buttons.at("attack"));
+    if (len(active.at(2) - origin) > 0)
+        pending.push_back({2, 2, origin, t, {}});
+    pending.push_back({2, 1, origin, t + (immediate ? 0 : .025), {}});
+    attack = Attack::cancelling;
+}
+
+void Controls::guard(const Decision &d, double t) {
+    const auto has = [&](const string &action) {
+        return std::ranges::find(d.actions, action) != d.actions.end();
+    };
+    if (has("kick_ball") && d.aim.y <= -20 && attack != Attack::kick) {
+        std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+        chargeDeadline = -1;
+    } else if (attack != Attack::kick &&
+               (d.protectAttack || has("kick_ball") || has("cancel_attack") || d.healing)) {
+        cancelAttack(t, false);
+    }
+}
+
 void Controls::apply(const Decision &d, double t) {
+    guard(d, t);
+    const bool reserved = d.protectAttack || d.healing || attack == Attack::kick ||
+                          std::ranges::any_of(d.actions, [](const string &a) {
+                              return a == "kick_ball" || a == "cancel_attack";
+                          });
     auto add = [&](int id, int a, V p, double due) {
         if (a == 2)
             std::erase_if(pending, [&](auto &e) { return e.pointer == id && e.action == 2; });
@@ -31,21 +64,18 @@ void Controls::apply(const Decision &d, double t) {
             pending.push_back({0, 1, {}, t, {}, 66});
             continue;
         }
-        if (a == "cancel_attack") {
-            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
-            if (active.contains(2)) {
-                const V origin = vec(buttons.at("attack"));
-                add(2, 2, origin, t);
-                add(2, 1, origin, t + .025);
-            }
+        if (a == "cancel_attack" || (reserved && (a == "attack" || a == "down" || a == "up" || a == "super")))
             continue;
-        }
         if (a == "kick_ball") {
-            if (d.aim.y > -20)
+            if (d.aim.y > -20 || attack == Attack::kick)
                 continue;
             const V origin = vec(buttons.at("attack"));
             const V aim = dragPoint(origin + d.aim);
-            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+            if (aim.y - origin.y > -20) {
+                cancelAttack(t, false);
+                continue;
+            }
+            attack = Attack::kick;
             if (!active.contains(2))
                 add(2, 0, origin, t);
             add(2, 2, aim, t);
@@ -54,7 +84,9 @@ void Controls::apply(const Decision &d, double t) {
             continue;
         }
         if (a == "up") {
-            if (active.contains(2)) {
+            if (active.contains(2) && attack == Attack::charging) {
+                attack = Attack::shot;
+                chargeDeadline = -1;
                 if (len(d.aim) > 0) {
                     const V aim = dragPoint(vec(buttons.at("attack")) + d.aim);
                     add(2, 2, aim, t);
@@ -71,6 +103,10 @@ void Controls::apply(const Decision &d, double t) {
         if (busy(id))
             continue;
         V p = vec(buttons.at(a));
+        if (id == 2) {
+            attack = hold ? Attack::charging : Attack::shot;
+            chargeDeadline = hold ? t + (d.chargeLimit > 0 ? d.chargeLimit : .5) : -1;
+        }
         add(id, 0, p, t);
         const V aim = a == "attack" ? d.aim : a == "super" ? d.superAim : V{};
         if (len(aim) > 0) {
@@ -83,11 +119,16 @@ void Controls::apply(const Decision &d, double t) {
 }
 void Controls::release(double t, bool keepMovement) {
     pending.clear();
+    cancelAttack(t, true);
     for (auto &[id, p] : active)
-        if (!keepMovement || id != 1)
+        if (id != 2 && (!keepMovement || id != 1))
             pending.push_back({id, 1, p, t, {}});
 }
 void Controls::flush(double t, const std::function<void(const Event &)> &send) {
+    if (chargeDeadline >= 0 && t >= chargeDeadline)
+        cancelAttack(t, true);
+    if (pending.empty())
+        return;
     std::stable_sort(pending.begin(), pending.end(), [](auto &a, auto &b) { return a.due < b.due; });
     while (!pending.empty() && pending.front().due <= t) {
         auto e = pending.front();
@@ -95,9 +136,13 @@ void Controls::flush(double t, const std::function<void(const Event &)> &send) {
         pending.erase(pending.begin());
         if (!e.text.empty() || e.keycode)
             continue;
-        if (e.action == 1)
+        if (e.action == 1) {
             active.erase(e.pointer);
-        else
+            if (e.pointer == 2) {
+                attack = Attack::none;
+                chargeDeadline = -1;
+            }
+        } else
             active[e.pointer] = e.point;
     }
 }
@@ -116,6 +161,8 @@ void InputTimeline::clear(double t, const EventSink &send) {
 
 double InputTimeline::nextWake() const {
     double due = controls.active.empty() ? INFINITY : deadline;
+    if (controls.chargeDeadline >= 0)
+        due = std::min(due, controls.chargeDeadline);
     for (const auto &event : controls.pending)
         due = std::min(due, event.due);
     return due;
@@ -140,13 +187,16 @@ bool InputTimeline::submit(const Decision &d, double received, uint64_t source, 
         generation = current;
         return false;
     }
-    tick(t, current, send);
     const double age = t - received;
     if (source != current || !std::isfinite(age) || age < 0 || age > maxAge + 1e-9 ||
         d.input == InputIntent::discard) {
+        tick(t, current, send);
         ++rejected;
         return false;
     }
+    if (current == generation && t < deadline && d.input == InputIntent::apply)
+        controls.guard(d, t);
+    tick(t, current, send);
     if (d.input == InputIntent::bridge) {
         controls.release(t, true);
         controls.flush(t, send);
