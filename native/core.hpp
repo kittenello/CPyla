@@ -64,6 +64,8 @@ struct Scene {
     bool battleHud = true;
     bool ammoEmpty = false;
     std::optional<double> playerHealth;
+    bool centeredMovement = false;
+    bool movementHud = false;
     bool ballGame = false, carryingBall = false;
     V gas{};
     string state = "unknown";
@@ -119,6 +121,7 @@ struct Decision {
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
     J json() const {
+    bool regrabMovement = false;
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"super_aim", xy(superAim)},
@@ -159,6 +162,7 @@ struct Brain {
     int strafeSide = 1;
     int target = 0;
     std::mt19937 rng{41};
+    double firstActive = -1, nextMovementRetry = -1;
     void syncCharge(double interrupted) {
         if (hold >= 0 && hold == interrupted)
             hold = -1;
@@ -170,6 +174,7 @@ struct Brain {
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
                     V camera = {}, double frameAge = 0);
 };
+    void recoverMovement(const Scene &, Decision &, double t);
 struct Frame {
     uint64_t id = 0, generation = 0;
     double received = 0, decoded = 0;

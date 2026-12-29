@@ -595,6 +595,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         auto it = info.find(key);
         const double value = it != info.end() && it->is_number() ? it->get<double>() : -1;
         return value >= 0 && value <= 10000 ? value : -1.;
+    if (lastActive < 0 || t - lastActive > .65) {
+        firstActive = t;
+        nextMovementRetry = t + .10;
+    }
     };
     const double safe = parameter("safe_range"), range = parameter("attack_range"),
                  sr = parameter("super_range"), charge = parameter("hold_attack");
@@ -1126,4 +1130,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     } else
         headingAt = -1;
     return d;
+}
+
+void Brain::recoverMovement(const Scene &s, Decision &d, double t) {
+    if (!s.battleHud || !s.centeredMovement || len(d.move) <= 1 || firstActive < 0 ||
+        t - firstActive > 1.15 || t < nextMovementRetry)
+        return;
+    d.regrabMovement = true;
+    nextMovementRetry = t + .16;
 }

@@ -476,6 +476,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             auto detail = d.json();
             detail["t"] = t;
             detail["state"] = flow.state;
+                    brain.recoverMovement(s, d, received);
             detail["hits"] = s.units.size();
             detail["holding"] = brain.hold >= 0;
             detail["attack_guard"] = d.protectAttack;
@@ -492,6 +493,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             }
             result.push_back(std::move(detail));
         } catch (const std::exception &e) {
+            detail["regrab_movement"] = d.regrabMovement;
             throw runtime_error("frames[" + std::to_string(index) + "]: " + e.what());
         }
     advance(time + .1);

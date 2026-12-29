@@ -316,6 +316,16 @@ bool superControl(const cv::Mat &rgb, V center) {
 }
 bool showdownResult(const cv::Mat &rgb) {
     cv::Mat scaled, title, button, mask, redWrap;
+bool centeredMovementKnob(const cv::Mat &rgb, V center) {
+    int ink = 0;
+    for (int y : {-13, 0, 13})
+        for (int x : {-13, 0, 13}) {
+            const auto pixel = hudPixel(rgb, cvRound(center.x + x), cvRound(center.y + y));
+            const int r = pixel[0], g = pixel[1], b = pixel[2];
+            ink += b >= 154 && b >= g + 43 && g >= r + 28 && r <= 85;
+        }
+    return ink >= 8;
+}
     cv::resize(rgb, scaled, {960, 540}, 0, 0, cv::INTER_AREA);
     cv::cvtColor(scaled(cv::Rect(5, 6, 235, 66)), title, cv::COLOR_RGB2HSV);
     const auto banner = title(cv::Rect(0, 0, 220, 8));
@@ -732,9 +742,13 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
     double start = now();
     if (ui) {
         const auto &buttons = v.cfg.at("buttons");
-        s.battleHud = superControl(rgb, vec(buttons.at("super"))) ||
-                      (joystickRing(rgb, vec(buttons.at("movement_joystick")), false) &&
-                       joystickRing(rgb, vec(buttons.at("attack")), true));
+        const auto movement = vec(buttons.at("movement_joystick"));
+        s.battleHud = superControl(rgb, vec(buttons.at("super")));
+        if (!s.battleHud) {
+            s.movementHud = joystickRing(rgb, movement, false);
+            s.battleHud = s.movementHud && joystickRing(rgb, vec(buttons.at("attack")), true);
+        }
+        s.centeredMovement = s.battleHud && centeredMovementKnob(rgb, movement);
         s.timing["hud_ms"] = (now() - start) * 1000;
     }
     cv::Mat screen;
@@ -1084,3 +1098,7 @@ J chooseModel(string id, fs::path candidate, bool rollback) {
         }
     throw runtime_error("Use an active id from models/registry.json");
 }
+                    if (s.state == "unknown" && s.movementHud) {
+                        if (const auto *player = s.get("player"); player && player->confidence >= .7)
+                            readPlayerHud(rgb, player->p, s);
+                    }

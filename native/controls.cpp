@@ -48,14 +48,26 @@ void Controls::apply(const Decision &d, double t) {
     const auto dragPoint = [](V p) { return V(std::clamp(p.x, 0., 1919.), std::clamp(p.y, 0., 1079.)); };
     if (len(d.move) > 1) {
         V origin = vec(buttons.at("movement_joystick"));
-        if (!busy(1))
-            add(1, 0, origin, t);
         const auto point = dragPoint(origin + norm(d.move));
-        const auto last = active.find(1);
-        if (last == active.end() || len(last->second - point) >= 2)
-            add(1, 2, point, t);
-    } else if (active.contains(1))
-        add(1, 1, active[1], t);
+        const bool starting = std::ranges::any_of(pending, [](const Event &e) {
+            return e.pointer == 1 && e.action == 0;
+        });
+        if (d.regrabMovement && active.contains(1) && !starting) {
+            add(1, 1, active.at(1), t);
+            add(1, 0, origin, t + .017);
+            add(1, 2, point, t + .029);
+        } else if (!starting) {
+            if (!busy(1))
+                add(1, 0, origin, t);
+            const auto last = active.find(1);
+            if (last == active.end() || len(last->second - point) >= 2)
+                add(1, 2, point, t);
+        }
+    } else {
+        std::erase_if(pending, [](const Event &e) { return e.pointer == 1; });
+        if (active.contains(1))
+            add(1, 1, active[1], t);
+    }
     if (d.menuTap && !busy(6)) {
         add(6, 0, *d.menuTap, t);
         add(6, 1, *d.menuTap, t + .028);

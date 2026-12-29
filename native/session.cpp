@@ -481,6 +481,9 @@ struct Session {
                         brain.syncCharge(f.interruptedCharge);
                         auto choice = brain.decide(s, f.received, script, name, catalog.at(name), native, shift,
                                                    now() - f.received);
+                        brain.recoverMovement(s, choice, f.received);
+                        if (choice.regrabMovement)
+                            stat["movement_reacquisitions"] = stat.value("movement_reacquisitions", 0) + 1;
                         stat["warning"] = "";
                         stat["camera_shift"] = xy(shift);
                         stat["projectile_observations"] = s.projectiles.size();
