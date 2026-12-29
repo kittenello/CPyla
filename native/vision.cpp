@@ -762,6 +762,7 @@ void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
     int center = 0;
     const auto hud = healthCrop(rgb, player, center);
     scene.ammoEmpty = !hud.empty() && emptyAmmoBar(hud, center);
+    scene.ammoUncertain = !scene.ammoEmpty;
     scene.healthConfidence = 1;
     scene.playerHealth =
         hud.empty() ? std::nullopt : healthFraction(hud, center, "player", nullptr, &scene.healthConfidence);

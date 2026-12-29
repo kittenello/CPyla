@@ -21,6 +21,66 @@ Scene duel(double distance) {
 void combatContracts() {
     const auto cfg = settings("cfg").at("native");
     const auto catalog = load("cfg/brawlers_info.json");
+    const auto full = settings("cfg");
+    auto turn = replay("tests/replays/turn_and_shield.json", full);
+    auto &aims = turn["frames"];
+    check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&
+              std::abs(vec(aims[7]["aim"]).y - vec(aims[8]["aim"]).y) < 1,
+          "do not lead a newly reversed, missing or camera-shifted target in the old direction");
+    check(aims[9]["target"] == aims[9]["perception"]["units"][2]["track"],
+          "direct shots cannot pass through an enemy spawnable");
+    auto volley = replay("tests/replays/ready_loop.json", full);
+    std::map<string, int> used;
+    for (auto &frame : volley["frames"])
+        for (auto &action : frame["actions"])
+            ++used[action.get<string>()];
+    check(used["gadget"] == 1 && used["hypercharge"] == 1 && used["super"] == 1 && used["attack"] == 6,
+          "ability readiness flicker should not consume every input");
+    auto ammo = replay("tests/replays/ammo.json", full);
+    const auto &events = ammo["frames"];
+    check(events[1]["actions"] == J::array({"attack"}) && events[2]["reload_limited"] == true &&
+              events[2]["actions"].empty() && events[3]["actions"] == J::array({"attack"}) &&
+              events[4]["waited_for_ammo"] == true && events[4]["actions"] == J::array({"gadget"}) &&
+              events[5]["actions"] == J::array({"super", "attack"}) &&
+              events[6]["actions"] == J::array({"attack"}) && events[7]["actions"] == J::array({"gadget"}),
+          "uncertain ammo, confirmed reload, ability category and healing");
+    auto custom = duel(180);
+    custom.gadget = custom.hyper = custom.super = true;
+    custom.gadgetType = "defense";
+    const Script commands{
+        "commands.pyla", {}, {"movement = (72, 0)", "use_gadget()", "use_hypercharge()", "attack()"}};
+    const auto command = Brain{}.decide(custom, 1, commands, "colt", catalog.at("colt"), cfg);
+    check(command.actions == vector<string>{"gadget", "hypercharge", "attack"} && command.move == V(72, 0),
+          "preserve explicit commands");
+    Tracker crossing;
+    auto pairScene = duel(300);
+    int movingDown = 0;
+    for (int i = 0; i < 4; i++) {
+        pairScene.units = {
+            {"player", me}, {"enemy", {1260., 480. + 40 * i}}, {"enemy", {1260., 600. - 40 * i}}};
+        if (i % 2)
+            std::swap(pairScene.units[1], pairScene.units[2]);
+        crossing.update(pairScene, 1 + i * .1, true, {});
+        int id = pairScene.units[1 + i % 2].id;
+        if (!i)
+            movingDown = id;
+        check(movingDown == id, "crossing targets exchanged tracks");
+    }
+    auto threat = duel(300);
+    threat.units.push_back({"enemy", me + V(0, 320)});
+    Brain defender;
+    auto original = defender.decide(threat, 1, smart, "colt", catalog.at("colt"), cfg);
+    threat.units.push_back({"teammate", me + V(15, 270)});
+    threat.units.back().health = .2;
+    auto nowUrgent = defender.decide(threat, 1.15, smart, "colt", catalog.at("colt"), cfg);
+    check(original.target != nowUrgent.target && nowUrgent.aim.y > 85,
+          "switch a locked target to protect a nearby wounded ally");
+    auto blocked = duel(300);
+    blocked.terrain.col(365).setTo(int(Tile::wall));
+    check(!has(Brain{}.decide(blocked, 1, smart, "colt", catalog.at("colt"), cfg), "attack") &&
+              has(Brain{}.decide(blocked, 1, smart, "barley", catalog.at("barley"), cfg), "attack"),
+          "respect the catalog when a wall blocks direct fire");
+    std::cout << "Combat: reversal, drop, summon, ally priority, ammo and ability limits OK\n";
     int mobile = 0, unsafe = 0, close = 0, ranged = 0, throws = 0, leftCover = 0, charged = 0, badStarts = 0;
     for (auto &[name, info] : catalog.items()) {
         const double range = info.at("attack_range"), safe = info.at("safe_range");

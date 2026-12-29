@@ -489,6 +489,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
     for (auto &u : s.units) {
         u.id = 0;
         u.velocity = {};
+        u.predictable = true;
         u.rememberedHealth.reset();
         u.healthSeen = u.health ? t : -1;
         u.danger = 0;
@@ -533,7 +534,10 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
         auto v = (u.p - l.p - shift) / (t - l.seen);
         if (len(v) > 1100)
             v = norm(v, 1100);
-        u.velocity = smooth && v.dot(l.velocity) > 0 ? v * .65 + l.velocity * .35 : v;
+        const bool reversed = len(v) > 65 && len(l.velocity) > 65 &&
+                              norm(v, 1).dot(norm(l.velocity, 1)) < -.5;
+        u.predictable = t - l.seen <= .21 && !reversed;
+        u.velocity = smooth && v.dot(l.velocity) > 0 && u.predictable ? v * .65 + l.velocity * .35 : v;
     }
     for (auto &u : s.units) {
         if (!u.id)
@@ -618,7 +622,18 @@ void Brain::suspend(double t, bool inMatch) {
     evadeUntil = 0;
 }
 
-
+static bool screened(const Scene &s, V from, V aim, const Object &target) {
+    const auto distance = len(aim);
+    const V direction = norm(aim, 1);
+    return std::ranges::any_of(s.units, [&](const Object &u) {
+        if (&u == &target || u.kind != "enemy_spawnable" || u.confidence < .65)
+            return false;
+        const auto offset = u.p - from;
+        const double along = offset.dot(direction);
+        const double width = u.box.width > 0 ? std::clamp(.4 * u.box.width, 16., 50.) : 26.;
+        return along > 0 && along + 12 < distance && std::abs(offset.cross(direction)) < width;
+    });
+}
 
 static bool clearApproach(const Scene &s, V from, const Object &target, double range, double reach) {
     const V offset = target.p - from;
@@ -725,6 +740,21 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 healing = false;
         }
     }
+    const auto abilityWindow = [&](const string &kind, bool fallback) {
+        if (kind == "healing")
+            return known && *s.playerHealth <= .60;
+        if (kind == "reload")
+            return s.ammoEmpty;
+        if (kind == "defense")
+            return std::ranges::any_of(s.units,
+                                       [](const auto &u) { return u.kind == "enemy" && u.danger >= .65; });
+        if (kind == "offense")
+            return !healing && !s.ammoEmpty;
+        return fallback;
+    };
+    const auto abilityReady = [&](double usedAt, double interval) {
+        return usedAt < 0 || t - usedAt >= interval;
+    };
     if (!healing)
         retreatDirection = {};
     if (s.hazardous(me, me)) {
@@ -768,6 +798,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (hold >= 0) {
             d.actions = {"cancel_attack"};
             hold = -1;
+        }
+        if (!carrying && s.gadget && s.gadgetType == "healing" && abilityWindow(s.gadgetType, false) &&
+            abilityReady(gadgetAt, 3.)) {
+            d.actions.push_back("gadget");
+            gadgetAt = t;
         }
         target = 0;
         watchSince = headingAt = -1;
@@ -816,10 +851,16 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (distance < 1 || !currentLineClear)
             return {};
         const auto direct = distance <= range ? std::optional<V>(offset) : std::nullopt;
-        if (!opts.value("predictive_aim", false) || lob || range <= 256 || distance <= 40 || charge > 0)
+        if (!opts.value("predictive_aim", false) || !unit.predictable || !s.cameraReliable || lob ||
+            range <= 256 || distance <= 40 || charge > 0)
             return direct;
-        const double speed =
-            opts.value("speeds", J::object()).value(name, opts.value("pixels_per_second", 1500.));
+        double speed = opts.value("pixels_per_second", 1500.);
+        if (info.value("attack_projectile_speed_unit", "") == "px/s" &&
+            parameter("attack_projectile_speed") > 0)
+            speed = parameter("attack_projectile_speed");
+        if (opts.contains("speeds") && opts["speeds"].contains(name) && opts["speeds"][name].is_number() &&
+            opts["speeds"][name].get<double>() > 0)
+            speed = opts["speeds"][name].get<double>();
         const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
         const bool cameraCompensated = opts.value("camera_compensation", false);
         const V atFiring = cameraCompensated ? offset - p->velocity * latency : offset;
@@ -827,7 +868,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (distance > range && (distance > range + 95 || offset.dot(velocity) >= 0))
             return {};
         auto aim = intercept(atFiring, velocity, speed, latency, range);
-        if (!aim || s.blocked(me, me + *aim, true))
+        if (!aim || s.blocked(me, me + *aim, true) || screened(s, me, *aim, unit))
             return {};
         return aim;
     };
@@ -871,7 +912,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             ballEnemy = &u;
             enemyToBall = toBall;
         }
-        const bool currentLineClear = lob || !s.blocked(me, u.p, true);
+        const bool currentLineClear = lob || (!s.blocked(me, u.p, true) && !screened(s, me, u.p - me, u));
         const auto aim = shotAt(u, currentLineClear);
         double cost = len(u.p - me) + (u.kind == "enemy_spawnable" ? 80 : 0);
         if (objectives && toBall <= 62)
@@ -943,29 +984,35 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
             return;
         }
-        if (attackAt >= 0 && t - attackAt < opts.value("shot_interval", 0.))
-            return;
         if (s.ammoEmpty) {
             d.waitedForAmmo = true;
+            return;
+        }
+        double interval = opts.value("shot_interval", 0.);
+        if (s.ammoUncertain && script.commands.empty())
+            interval = std::max(interval, .28);
+        if (attackAt >= 0 && t - attackAt + 1e-8 < interval) {
+            d.limitedByReload = s.ammoUncertain;
             return;
         }
         d.aim = norm(*shot, 95);
         attackAt = t;
         emit("attack");
     };
-    const auto type = info.contains("super_type") && info["super_type"].is_string()
-                          ? info["super_type"].get<string>()
-                          : "";
+    const auto type =
+        info.contains("super_type") && info["super_type"].is_string() ? info["super_type"].get<string>() : "";
     const bool mobile = type == "charge" || type == "dash";
-    const bool ignoresWalls = info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
+    const bool ignoresWalls =
+        info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
     const auto canSuper = [&] {
         if (d.protectAttack || uncertainBall || !s.super || hold >= 0 || !real || sr < 0 ||
-            (superAt >= 0 && t - superAt < opts.value("super_interval", 0.)))
+            !abilityReady(superAt,
+                          std::max(script.commands.empty() ? .9 : 0., opts.value("super_interval", 0.))))
             return false;
         if (mobile)
             return melee && terrainAware && nearbyFoes <= nearbyAllies + 1 &&
                    clearApproach(s, me, *enemy, range, sr);
-        if (!ignoresWalls && s.blocked(me, enemy->p, true))
+        if (!ignoresWalls && (s.blocked(me, enemy->p, true) || screened(s, me, delta, *enemy)))
             return false;
         return type == "spawnable" || type == "other" ||
                ((type == "damage" || type == "other_target") && distance <= sr);
@@ -993,8 +1040,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     } else {
         if (enemy) {
             if (canSuper()) {
-                if (s.hyper)
+                if (s.hyper && abilityReady(hyperAt, .95) && abilityWindow(s.hyperType, true)) {
                     emit("hypercharge");
+                    hyperAt = t;
+                }
                 useSuper();
             }
             if (shot) {
@@ -1002,8 +1051,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                       (s.playerHealth && *s.playerHealth < .62) ||
                                       (enemy->health && *enemy->health <= .30);
                 const bool goodGadgetWindow = !adaptiveCombat || pressure || distance <= .58 * range;
-                if (!d.protectAttack && real && s.gadget && !s.ammoEmpty && hold < 0 && goodGadgetWindow &&
-                    (!(adaptiveCombat || rush) || t - gadgetAt > 3)) {
+                if (!d.protectAttack && real && s.gadget && hold < 0 &&
+                    abilityWindow(s.gadgetType, goodGadgetWindow && !s.ammoEmpty) &&
+                    abilityReady(gadgetAt, (adaptiveCombat || rush) ? 3. : .95)) {
                     emit("gadget");
                     gadgetAt = t;
                 }
@@ -1055,6 +1105,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = releaseExpiredHold ? "charge timed out" : "protecting ball pickup";
             else if (d.waitedForAmmo)
                 d.reason = "waiting for ammo";
+            else if (d.limitedByReload)
+                d.reason = "uncertain ammo retry delay";
             else if (hold >= 0)
                 d.reason = "charging attack";
             else if (mobile && len(d.superAim) > 1)

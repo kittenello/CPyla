@@ -39,6 +39,7 @@ struct Object {
     bool ambiguousHealth = false;
     string identity;
     double danger = 0;
+    bool predictable = true;
 };
 enum class Tile : uint8_t {
     ground = 0,
@@ -82,6 +83,8 @@ struct Scene {
     bool centeredMovement = false;
     bool movementHud = false;
     bool ammoEmpty = false;
+    bool ammoUncertain = false;
+    string gadgetType, hyperType;
     std::optional<double> playerHealth;
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
@@ -144,6 +147,7 @@ struct Decision {
     vector<string> actions;
     string reason;
     bool waitedForAmmo = false;
+    bool limitedByReload = false;
     bool healing = false;
     bool protectAttack = false;
     bool cancelKick = false;
@@ -185,7 +189,7 @@ struct Brain {
     std::optional<V> scoringGoal;
     double scoringGoalSeen = -1;
     V kickAim{};
-    double hold = -1, attackAt = -1, gadgetAt = 0, watchSince = -1, escapeUntil = 0;
+    double hold = -1, attackAt = -1, gadgetAt = -1, hyperAt = -1, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
     V exploration{};

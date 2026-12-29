@@ -1,0 +1,15 @@
+{
+  "brawler":"colt","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,540]]},
+    {"t":0.1,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,540]]},
+    {"t":0.25,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,588]]},
+    {"t":0.4,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,540]]},
+    {"t":0.55,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,504]]},
+    {"t":0.65,"event":"drop"},
+    {"t":0.74,"event":"drop"},
+    {"t":0.82,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,550]]},
+    {"t":0.97,"state":"match","tiles":[],"units":[["player",972,533],["enemy",1272,543]],"camera_shift":[12,-7]},
+    {"t":1.12,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1260,550],["enemy_spawnable",1200,548]],"camera_shift":[-12,7]}
+  ]
+}

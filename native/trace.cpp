@@ -118,6 +118,28 @@ Scene observations(const J &f) {
     s.movementHud = flag(f, "movement_hud");
     s.centeredMovement = flag(f, "centered_movement");
     s.ammoEmpty = flag(f, "ammo_empty");
+    if (f.contains("ammo_state")) {
+        const auto ammo = f.at("ammo_state");
+        check(!f.contains("ammo_empty") && (ammo == "unknown" || ammo == "available" || ammo == "empty"),
+              "ammo_state requires unknown, available or empty instead of ammo_empty");
+        s.ammoEmpty = ammo == "empty";
+        s.ammoUncertain = ammo == "unknown";
+    }
+    if (f.contains("ability_types")) {
+        const auto &types = f.at("ability_types");
+        fields(types, {"source", "gadget", "hypercharge"});
+        check(types.contains("source") && types.at("source") == "confirmed",
+              "ability_types require confirmation");
+        const auto type = [&](const string &name) {
+            string value = types.value(name, "");
+            check(value.empty() || value == "offense" || value == "defense" || value == "healing" ||
+                      value == "reload",
+                  "unknown ability type");
+            return value;
+        };
+        s.gadgetType = type("gadget");
+        s.hyperType = type("hypercharge");
+    }
     if (f.contains("player_health") && !f.at("player_health").is_null())
         s.playerHealth = number(f.at("player_health"), 0, 1, "player_health");
     if (f.contains("health_confidence")) {
@@ -263,6 +285,8 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "health_confidence",
                    "identities",
                    "ammo_empty",
+                   "ammo_state",
+                   "ability_types",
                    "super_ready",
                    "gadget_ready",
                    "hypercharge_ready",
@@ -359,6 +383,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
         unit["health_seen_s"] = u.healthSeen >= 0 ? J(u.healthSeen) : J(nullptr);
         unit["identity"] = u.identity.empty() ? J(nullptr) : J(u.identity);
         unit["danger"] = u.danger;
+        unit["predictable"] = u.predictable;
         if (s.gemGame)
             unit["gem_carrier"] = u.gemCarrier;
         if (player && u.kind.starts_with("enemy")) {
@@ -399,6 +424,11 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"ball_game", s.ballGame},
                             {"carrying_ball", s.carryingBall},
                             {"ammo_empty", s.ammoEmpty},
+                            {"ammo_state", s.ammoEmpty       ? "empty"
+                                           : s.ammoUncertain ? "unknown"
+                                                             : "available"},
+                            {"gadget_type", s.gadgetType},
+                            {"hypercharge_type", s.hyperType},
                             {"player_health", s.playerHealth ? J(*s.playerHealth) : J(nullptr)},
                             {"health_confidence", s.playerHealth ? J(s.healthConfidence) : J(nullptr)},
                             {"gem_game", s.gemGame},
@@ -605,6 +635,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             detail["generation"] = generation;
             detail["age_ms"] = age * 1000;
             detail["waited_for_ammo"] = d.waitedForAmmo;
+            detail["reload_limited"] = d.limitedByReload;
             if (diagnostics)
                 diagnostic(detail, s, d, info, sample.shift);
             if (step) {
