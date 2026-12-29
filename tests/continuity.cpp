@@ -76,7 +76,7 @@ void continuityTests(const J &cfg) {
           "weak HUD may bridge only existing movement");
     auto blink = input["frames"][6];
     for (auto event : {"pause", "stop", "generation", "disconnect", "respawn", "exit", "cancel", "blink"})
-        for (double offset : {.01, .021}) {
+        for (double offset : {.01, .017, .021, .029}) {
             auto interrupted = input;
             auto &seq = interrupted["frames"];
             seq.erase(seq.begin() + 4, seq.end());
@@ -93,8 +93,11 @@ void continuityTests(const J &cfg) {
             seq.push_back(last);
             seq.push_back({{"t", .51}, {"event", "drop"}});
             const auto checked = replayTrace(interrupted, cfg);
-            for (auto &e : checked["touches"])
+            for (auto &e : checked["touches"]) {
                 check(e["time"] <= last["t"], "deferred movement leaked after " + string(event));
+                if (e["time"] == last["t"])
+                    check(e["action"] == 1, "coincident regrab before cancellation");
+            }
             check(checked["metrics"]["movement_presses"] == checked["metrics"]["movement_releases"],
                   "unbalanced regrab");
         }
@@ -110,5 +113,32 @@ void continuityTests(const J &cfg) {
           "bad HUD kept movement alive");
     input["frames"][6]["tiles"] = J::array({J::array({"water", 900, 420, 1020, 463})});
     check(replayTrace(input, cfg)["frames"][6]["joystick_held"] == false, "blind movement into water");
-    std::cout << "Regrab: 12 time/camera cases, 16 interrupted gestures and HUD gaps OK\n";
+    input["frames"][6]["tiles"] = J::array();
+    input["frames"][6]["hazards"] = J::array(
+        {J{{"kind", "mine"}, {"point", {960, 430}}, {"radius", 32}, {"confidence", .9}, {"ttl_ms", 300}}});
+    check(replayTrace(input, cfg)["frames"][6]["joystick_held"] == false, "blind movement into a new hazard");
+    for (bool delayed : {false, true}) {
+        InputTimeline sender(cfg.at("buttons"), .18);
+        vector<Event> sent;
+        EventSink record = [&](const Event &e) { sent.push_back(e); };
+        Decision move;
+        move.move = {0, -90};
+        sender.submit(move, 1, 0, 1, 0, record);
+        move.regrabMovement = true;
+        sender.submit(move, 1.14, 0, 1.14, 0, record);
+        if (!delayed) {
+            move.regrabMovement = false;
+            move.move = {90, 0};
+            sender.submit(move, 1.15, 0, 1.15, 0, record);
+            sender.tick(1.18, 0, record);
+            check(sent.back().action == 2 &&
+                      sent.back().point == vec(cfg.at("buttons").at("movement_joystick")) + V(100, 0),
+                  "regrab used obsolete direction");
+        } else {
+            sender.tick(1.6, 0, record);
+            check(sent.size() == 3 && sender.controls.active.empty() && sender.controls.pending.empty(),
+                  "late sender resurrected an expired joystick gesture");
+        }
+    }
+    std::cout << "Regrab: 12 time/camera cases, 32 interrupted gestures and HUD gaps OK\n";
 }

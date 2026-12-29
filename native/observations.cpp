@@ -9,7 +9,9 @@ Tile Scene::tileAt(V p) const {
 bool Scene::hazardous(V from, V to, double radius) const {
     const auto step = to - from;
     const auto length2 = step.dot(step);
-    for (const auto &zone : activeHazards) {
+    for (const auto &zone : activeHazards.empty() ? hazards : activeHazards) {
+        if (zone.confidence < .7)
+            continue;
         const auto delta = zone.point - from;
         const double ratio = length2 > 0 ? std::clamp(delta.dot(step) / length2, 0., 1.) : 0.;
         if (len(delta - step * ratio) <= zone.radius + radius)

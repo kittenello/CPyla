@@ -31,7 +31,7 @@ static bool solidTile(Tile c, bool shot, bool avoidGas) {
            (!shot && (c == Tile::ropeFence || c == Tile::water || c == Tile::damage || (avoidGas && c == Tile::gas)));
 }
 bool Scene::blocked(V from, V to, bool shot, double radius, bool avoidGas) const {
-    if (!shot && avoidGas && !activeHazards.empty() && hazardous(from, to, radius))
+    if (!shot && avoidGas && (!activeHazards.empty() || !hazards.empty()) && hazardous(from, to, radius))
         return true;
     if (terrain.empty())
         return false;

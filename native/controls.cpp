@@ -16,6 +16,14 @@ void Controls::cancelAttack(double t, bool immediate) {
 }
 
 void Controls::guard(const Decision &d, double t) {
+    if (len(d.move) <= 1)
+        std::erase_if(pending, [](const Event &e) { return e.pointer == 1; });
+    else
+        for (auto &e : pending)
+            if (e.pointer == 1 && e.action == 2) {
+                const V next = vec(buttons.at("movement_joystick")) + norm(d.move);
+                e.point = {std::clamp(next.x, 0., 1919.), std::clamp(next.y, 0., 1079.)};
+            }
     const auto has = [&](const string &action) {
         return std::ranges::find(d.actions, action) != d.actions.end();
     };
@@ -49,9 +57,8 @@ void Controls::apply(const Decision &d, double t) {
     if (len(d.move) > 1) {
         V origin = vec(buttons.at("movement_joystick"));
         const auto point = dragPoint(origin + norm(d.move));
-        const bool starting = std::ranges::any_of(pending, [](const Event &e) {
-            return e.pointer == 1 && e.action == 0;
-        });
+        const bool starting = std::ranges::any_of(
+            pending, [](const Event &e) { return e.pointer == 1 && (e.action == 0 || e.action == 2); });
         if (d.regrabMovement && active.contains(1) && !starting) {
             add(1, 1, active.at(1), t);
             add(1, 0, origin, t + .017);
@@ -64,7 +71,6 @@ void Controls::apply(const Decision &d, double t) {
                 add(1, 2, point, t);
         }
     } else {
-        std::erase_if(pending, [](const Event &e) { return e.pointer == 1; });
         if (active.contains(1))
             add(1, 1, active[1], t);
     }
@@ -164,9 +170,8 @@ void Controls::flush(double t, const std::function<void(const Event &)> &send) {
 }
 
 int inputAgeLimitMs(const J &options, const J &providers) {
-    const bool cpu = std::ranges::any_of(providers, [](const auto &model) {
-        return model.at("provider") == "cpu";
-    });
+    const bool cpu =
+        std::ranges::any_of(providers, [](const auto &model) { return model.at("provider") == "cpu"; });
     const auto age = options.value("max_age_ms", 180);
     return cpu && age == 180 ? options.value("cpu_max_age_ms", 320) : age;
 }
@@ -199,8 +204,9 @@ void InputTimeline::tick(double t, uint64_t current, const EventSink &send) {
     if (generation != current) {
         clear(t, send);
         generation = current;
-    } else if (t >= deadline && !controls.active.empty()) {
-        timeouts += controls.active.contains(1);
+    } else if (t >= deadline && (!controls.active.empty() || !controls.pending.empty())) {
+        timeouts += controls.active.contains(1) ||
+                    std::ranges::any_of(controls.pending, [](const Event &e) { return e.pointer == 1; });
         clear(t, send);
     } else {
         controls.flush(t, send);

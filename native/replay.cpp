@@ -280,19 +280,24 @@ Decision Flow::expire(Brain &brain, const Scene &scene, double t) const {
 void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) const {
     const bool lostPlayer = inMatch && scene.battleHud && !scene.get("player") &&
                             (scene.state == "match" || scene.state == "unknown");
-    const bool weakHud = inMatch && (scene.state == "unknown" || (scene.state == "match" && !scene.battleHud)) &&
+    const bool weakHud = inMatch &&
+                         (scene.state == "unknown" || (scene.state == "match" && !scene.battleHud)) &&
                          scene.movementHud && scene.get("player") && scene.playerHealth.has_value();
     const bool recentlySeen = brain.lastActive >= 0 && t >= brain.lastActive && t - brain.lastActive <= .15;
     const V from = scene.get("player") ? scene.get("player")->p : brain.lastPosition;
-    const bool safe = len(brain.lastDirection) > .5 && !scene.blocked(from, from + brain.lastDirection * 62) &&
-                      !(scene.carryingBall && scene.headsToGoal(from, brain.lastDirection * 62));
+    const bool carrying = scene.carryingBall || t < brain.ballHeldUntil;
+    const bool safe = len(brain.lastDirection) > .5 &&
+                      !scene.blocked(from, from + brain.lastDirection * 62) &&
+                      !(carrying && (scene.headsToGoal(from, brain.lastDirection * 62) ||
+                                     brain.crossesOwnGoal(from, brain.lastDirection)));
     brain.suspend(t, lostPlayer || (inMatch && state == "unknown"));
     if ((lostPlayer || weakHud) && recentlySeen && safe) {
         d.input = InputIntent::bridge;
         d.reason = weakHud ? "brief control occlusion" : "brief player occlusion";
     } else if (d.actions.empty() && !d.menuTap) {
         d.input = InputIntent::release;
-        d.reason = (lostPlayer || weakHud) && recentlySeen && !safe ? "unsafe movement during occlusion" : "release";
+        d.reason =
+            (lostPlayer || weakHud) && recentlySeen && !safe ? "unsafe movement during occlusion" : "release";
     }
 }
 
