@@ -1,0 +1,10 @@
+{
+  "brawler":"elprimo","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1380,540],["teammate",390,540]],"mode":"knockout"},
+    {"t":0.1,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1380,540],["teammate",390,540]],"mode":"knockout"},
+    {"t":0.35,"state":"match","tiles":[["gas",0,0,550,1079]],"units":[["player",960,540],["enemy",1380,540],["teammate",390,540],["teammate",640,40]],"mode":"knockout"},
+    {"t":0.51,"state":"match","tiles":[["gas",0,0,550,1079]],"units":[["player",960,540],["enemy",1380,540],["teammate",390,540],["enemy",1280,380]],"mode":"knockout"},
+    {"t":0.75,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1380,540],["teammate",390,540],["teammate",1090,585]],"mode":"knockout"}
+  ]
+}

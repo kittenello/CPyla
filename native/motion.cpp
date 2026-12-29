@@ -280,6 +280,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         return {};
     struct Exposure {
         double score = 0;
+        double covered = 0;
         int visible = 0;
     };
     const auto danger = [&](V point) {
@@ -287,7 +288,9 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         for (auto &enemy : threats) {
             double distance = len(enemy.point - point);
             result.score += enemy.weight * 1.5 * std::max(0., 215 - distance);
-            if (distance < 565 && !scene.blocked(enemy.point, point, true)) {
+            if (scene.blocked(enemy.point, point, true))
+                result.covered += enemy.weight;
+            else if (distance < 565) {
                 ++result.visible;
                 result.score += enemy.weight * (565 - distance);
             }
@@ -317,8 +320,8 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
     const auto cost = [&](V step, Exposure after) {
         const bool unknownBush = !inBush && (scene.nearTile(from + step, Tile::bush, 38) ||
                                              scene.nearTile(from + step * .5, Tile::bush, 24));
-        return after.score + .12 * len(step) + 95 * after.visible - 13 * norm(step, 1).dot(previous) +
-               (unknownBush ? 90. : 0.);
+        return after.score + .12 * len(step) + 95 * after.visible - 65 * after.covered -
+               13 * norm(step, 1).dot(previous) + (unknownBush ? 90. : 0.);
     };
     V result;
     double best = INFINITY;
@@ -1189,6 +1192,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
+        const bool showdown = s.mode.ends_with("showdown");
+        const bool contestedCube =
+            objectives && showdown && cube && len(cube->p - me) <= 390 &&
+            std::ranges::any_of(s.units, [&](const Object &u) {
+                return u.kind == "enemy" && u.confidence >= .65 && len(u.p - cube->p) < 280 &&
+                       len(u.p - cube->p) + 12 < len(u.p - me) && !s.blocked(u.p, cube->p, true);
+            });
         if (!plan.reason.empty()) {
             if (plan.defendAgainst) {
                 if (!shot)
@@ -1203,9 +1213,18 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     attack();
                 }
             }
-        } else if (objectives && cube && cube->confidence >= .65 &&
-            len(cube->p - me) <= 390 && (!enemy || distance > len(cube->p - me) + 180) &&
-            !s.blocked(me, cube->p)) {
+        } else if (contestedCube) {
+            bool trapped = false;
+            const auto back = healingRetreat(s, tracks, me, {}, t, false, trapped);
+            if (len(back) > 1) {
+                d.move = back;
+                d.reason = "seeking cover instead of contesting a cube";
+            } else if (d.move.dot(cube->p - me) > 0) {
+                d.move = {};
+                d.reason = "avoiding a contested cube";
+            }
+        } else if (objectives && cube && cube->confidence >= .65 && len(cube->p - me) <= 390 &&
+                   (!enemy || distance > len(cube->p - me) + 180) && !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
             d.reason = "collecting a nearby power cube";
         } else if (objectives && crate && !s.ballGame && !hostileNearby && !shot &&
@@ -1260,10 +1279,32 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "taking cover from multiple enemies";
             }
         }
-        if (objectives && knockout && ally && enemy && nearbyAllies == 0 && len(ally->p - me) < 730 &&
-            d.move.dot(enemy->p - me) > 0) {
-            const auto regroup = ally->p - me;
-            if (regroup.dot(enemy->p - me) <= 0) {
+        if (objectives && knockout && ally && enemy && (nearbyAllies == 0 || nearbyFoes > nearbyAllies + 1) &&
+            (d.move.dot(enemy->p - me) > 0 || nearbyFoes > nearbyAllies + 1)) {
+            V regroup;
+            double best = 730;
+            for (const auto &friendUnit : s.units) {
+                if (friendUnit.kind != "teammate" || friendUnit.confidence < .65 ||
+                    friendUnit.health.value_or(1.) < .35 || s.blocked(friendUnit.p, friendUnit.p))
+                    continue;
+                auto toward = friendUnit.p - me;
+                const double dist = len(toward);
+                if (dist < 110 || dist >= best || toward.dot(enemy->p - me) > 0)
+                    continue;
+                const auto step = norm(toward, dist - 80);
+                if (s.blocked(me, me + step) || std::ranges::any_of(s.units, [&](const Object &u) {
+                        if (u.kind != "enemy" || u.confidence < .65)
+                            return false;
+                        const auto projection = std::clamp((u.p - me).dot(step) / step.dot(step), 0., 1.);
+                        auto nearest = me + step * projection;
+                        return len(u.p - nearest) < std::min(235., len(u.p - me) - 12) &&
+                               !s.blocked(u.p, nearest, true);
+                    }))
+                    continue;
+                regroup = step;
+                best = dist;
+            }
+            if (len(regroup) > 1) {
                 d.move = regroup;
                 d.reason = "regrouping in knockout";
             }
@@ -1400,7 +1441,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
         if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() &&
-            d.reason != "taking cover from multiple enemies" &&
+            d.reason != "taking cover from multiple enemies" && d.reason != "regrouping in knockout" &&
+            d.reason != "seeking cover instead of contesting a cube" &&
             d.reason != "seeking cover for indirect fire" && d.reason != "falling back with the gem lead" &&
             d.reason != "covering the gem carrier" && d.reason != "going around obstacle" &&
             d.reason != "recovering from no movement") {

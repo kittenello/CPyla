@@ -1,0 +1,10 @@
+{
+  "brawler":"elprimo","style":"universal_smart_v5_Slarckvul_Eddition.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]],"mode":"solo_showdown"},
+    {"t":0.12,"state":"match","tiles":[],"units":[["player",960,540],["box",1100,540],["power_cube",1100,540]],"mode":"solo_showdown"},
+    {"t":0.33,"state":"match","tiles":[],"units":[["player",960,540],["box",1100,540]],"mode":"solo_showdown"},
+    {"t":0.53,"state":"match","tiles":[["wall",1060,660,1132,870]],"units":[["player",960,540],["power_cube",1100,540],["box",1100,540],["enemy",1310,540]],"mode":"solo_showdown"},
+    {"t":0.76,"state":"match","tiles":[["gas",1090,440,1200,680]],"units":[["player",960,540],["power_cube",1100,540]],"mode":"solo_showdown"}
+  ]
+}

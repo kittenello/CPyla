@@ -1,6 +1,27 @@
 #include "core.hpp"
 
 void modeTests(const J &cfg) {
+    const auto knockout = replay("tests/replays/knockout.json", cfg);
+    auto &team = knockout.at("frames");
+    check(team[1]["reason"] == "regrouping in knockout" && vec(team[1]["move"]).x < -350 &&
+              team[2]["reason"] == "regrouping in knockout" && vec(team[2]["move"]).y < -325 &&
+              team[3]["reason"] == "taking cover from multiple enemies" &&
+              team[4]["reason"] != "regrouping in knockout",
+          "prefer safe support, avoid gas, respect numerical advantage");
+    const auto solo = replay("tests/replays/showdown_pickups.json", cfg);
+    auto &drops = solo.at("frames");
+    Scene cover;
+    cover.terrain = cv::Mat1b::zeros(360, 640);
+    cv::rectangle(cover.terrain, {353, 220}, {377, 290}, int(Tile::wall), cv::FILLED);
+    const V sheltered = V(960, 540) + vec(drops[3]["move"]);
+    check(drops[1]["reason"] == "collecting a nearby power cube" && drops[1]["actions"].empty() &&
+              drops[2]["reason"] == "opening an isolated power cube box" &&
+              drops[2]["actions"] == J::array({"attack"}) &&
+              drops[3]["reason"] == "seeking cover instead of contesting a cube" &&
+              !cover.blocked({960, 540}, sheltered) && cover.blocked({1310, 540}, sheltered, true) &&
+              drops[4]["reason"] != "collecting a nearby power cube",
+          "choose cube, isolated crate and cover according to exposure");
+    std::cout << "Knockout and Showdown choices OK\n";
     const auto gems = replay("tests/replays/gem_blink.json", cfg);
     auto &g = gems.at("frames");
     check(g[1]["reason"] == "falling back with the gem lead" && vec(g[1]["move"]).y > 0 &&
