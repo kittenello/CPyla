@@ -1,0 +1,13 @@
+{
+  "brawler":"elprimo","style":"default_up.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.1,"state":"match","tiles":[["wall",1050,445,1100,630]],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.2,"state":"match","tiles":[["unknown",1080,445,1130,630]],"units":[["player",960,540],["enemy",1400,540]],"camera_shift":[30,0]},
+    {"t":0.3,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.4,"state":"match","tiles":[["gas",1060,380,1120,710]],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.5,"event":"goal"},
+    {"t":0.6,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.7,"state":"match","tiles":[["unknown",1050,445,1100,630]],"units":[["player",960,540],["enemy",1400,540]]}
+  ]
+}

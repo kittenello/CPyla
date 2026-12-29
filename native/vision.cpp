@@ -1245,7 +1245,9 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
 }
 
 // Robust translation from textured background patches in 320x180 grayscale images.
-V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene) {
+V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene, bool *reliable) {
+    if (reliable)
+        *reliable = false;
     if (before.empty() || before.size() != after.size())
         return {};
     vector<double> dx, dy;
@@ -1288,10 +1290,14 @@ V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene
     int agree = 0;
     for (size_t i = 0; i < dx.size(); i++)
         agree += len(V(dx[i], dy[i]) - shift) < 1.6;
-    return agree >= .65 * dx.size() ? shift * 6 : V{};
+    const bool matches = agree >= .65 * dx.size();
+    if (reliable)
+        *reliable = matches;
+    return matches ? shift * 6 : V{};
 }
 
-V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene) {
+V updateCamera(cv::Mat &background, const cv::Mat &rgb, Scene &scene) {
+    scene.cameraReliable = false;
     if (scene.state != "match") {
         background.release();
         return {};
@@ -1300,7 +1306,7 @@ V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene) {
     if (reduced.empty())
         cv::resize(rgb, reduced, {320, 180}, 0, 0, cv::INTER_AREA);
     cv::cvtColor(reduced, gray, cv::COLOR_RGB2GRAY);
-    const V shift = estimateCamera(background, gray, scene);
+    const V shift = estimateCamera(background, gray, scene, &scene.cameraReliable);
     background = std::move(gray);
     return shift;
 }

@@ -55,7 +55,13 @@ enum class Tile : uint8_t {
     slow = 11,
     damage = 12,
     fragile = 13,
-    gas = 14
+    gas = 14,
+    unknown = 255
+};
+struct Hazard {
+    V point;
+    double radius, confidence, lifetime, seen = 0;
+    string kind;
 };
 enum class ProjectileSide { unknown, enemy, ally };
 struct ProjectileObservation {
@@ -65,6 +71,10 @@ struct ProjectileObservation {
 struct Scene {
     vector<Object> units;
     vector<ProjectileObservation> projectiles;
+    vector<Hazard> hazards, activeHazards;
+    bool cameraReliable = true, partialTerrain = false;
+    string mapId;
+    int rememberedTiles = 0;
     cv::Mat1b terrain;
     cv::Mat preview;
     bool gadget = false, super = false, hyper = false;
@@ -82,6 +92,8 @@ struct Scene {
     std::optional<V> menuPoint, ownGoal, enemyGoal;
     J timing = J::object();
     bool nearTile(V point, Tile tile, double radius = 18) const;
+    Tile tileAt(V point) const;
+    bool hazardous(V a, V b, double radius = 22) const;
     bool headsToGoal(V from, V step) const;
     V gasDirection(V player) const;
     bool blocked(V a, V b, bool shot = false, double radius = 22, bool avoidGas = true) const;
@@ -103,8 +115,15 @@ cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);
-V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene);
-V updateCamera(cv::Mat &background, const cv::Mat &rgb, const Scene &scene);
+V estimateCamera(const cv::Mat &before, const cv::Mat &after, const Scene &scene, bool *reliable = nullptr);
+V updateCamera(cv::Mat &background, const cv::Mat &rgb, Scene &scene);
+struct LocalMap {
+    vector<Hazard> active;
+    cv::Mat1b previous;
+    double seen = -1;
+    string mapId;
+    void update(Scene &scene, V camera, double t);
+};
 struct Tracker {
     vector<Object> last;
     int next = 1;
@@ -153,6 +172,7 @@ struct Brain {
         bool fromAlly = false;
     };
     Tracker tracks;
+    LocalMap map;
     vector<ProjectileTrack> projectileTracks;
     double projectileAt = -1, evadeUntil = 0;
     V evadeDirection{};

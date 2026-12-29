@@ -53,6 +53,7 @@ void paintTerrain(Scene &s, const J &f) {
                                               {"slow", Tile::slow},
                                               {"damage", Tile::damage},
                                               {"fragile", Tile::fragile},
+                                              {"unknown", Tile::unknown},
                                               {"gas", Tile::gas}};
     s.terrain = cv::Mat1b::zeros(360, 640);
     for (string field : {"walls", "tiles"}) {
@@ -62,6 +63,7 @@ void paintTerrain(Scene &s, const J &f) {
             check(!offset || row.at(0).is_string(), "tile type must be a string");
             const auto kind = offset ? row[0].get<string>() : "wall";
             check(kinds.contains(kind), "unknown tile '" + kind + "'");
+            s.partialTerrain |= kind == "unknown";
             auto a = point(J::array({row[offset], row[offset + 1]}), field);
             auto b = point(J::array({row[offset + 2], row[offset + 3]}), field);
             check(a.x <= b.x && a.y <= b.y && a.x < 1920 && a.y < 1080,
@@ -76,6 +78,9 @@ Scene observations(const J &f) {
     check(!f.contains("state") || f.at("state").is_string(), "state must be a string");
     s.state = f.value("state", "unknown");
     s.mode = f.value("mode", "");
+    s.cameraReliable = flag(f, "camera_reliable", true);
+    s.mapId = f.value("map_id", "");
+    check(s.mapId.size() <= 96, "map_id too long");
     static const std::set<string> states{"unknown",
                                          "match",
                                          "lobby_menu",
@@ -169,6 +174,15 @@ Scene observations(const J &f) {
           "ball, goal and carrying_ball data require ball_game");
     if (f.contains("gas"))
         s.gas = point(f.at("gas"), "gas", true);
+    for (const auto &zone : arrayField(f, "hazards", 32)) {
+        fields(zone, {"kind", "point", "radius", "ttl_ms", "confidence"});
+        const auto kind = zone.value("kind", "");
+        check(kind == "mine" || kind == "area", "hazard kind must be mine or area");
+        s.hazards.push_back({point(zone.at("point"), "hazard point"),
+                             number(zone.at("radius"), 1, 960, "hazard radius"),
+                             number(zone.at("confidence"), 0, 1, "hazard confidence"),
+                             .001 * number(zone.at("ttl_ms"), 1, 60000, "hazard ttl_ms"), 0, kind});
+    }
     for (auto &shot : arrayField(f, "projectiles", 64)) {
         fields(shot, {"point", "axis", "side"});
         check(shot.contains("point") && shot.contains("axis"), "projectile requires point and axis");
@@ -207,8 +221,8 @@ Sample parseSample(const J &f, uint64_t generation) {
         fields(f, {"t", "generation", "event"});
         check(f.at("event").is_string(), "event must be a string");
         sample.event = f.at("event").get<string>();
-        static const std::set<string> events{"drop",   "pause", "resume",  "disconnect",
-                                             "freeze", "stop",  "respawn", "generation"};
+        static const std::set<string> events{"drop", "pause",   "resume",     "disconnect", "freeze",
+                                             "stop", "respawn", "generation", "goal",       "map_change"};
         check(events.contains(sample.event), "invalid event '" + sample.event + "'");
         return sample;
     }
@@ -238,6 +252,9 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "send_delay_ms",
                    "state",
                    "mode",
+                   "map_id",
+                   "camera_reliable",
+                   "hazards",
                    "battle_hud",
                    "centered_movement",
                    "movement_hud",
@@ -353,6 +370,13 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
     const auto countTile = [&](Tile tile) {
         return s.terrain.empty() ? 0 : cv::countNonZero(s.terrain == int(tile));
     };
+    J hazards = J::array();
+    for (auto &zone : s.activeHazards)
+        hazards.push_back({{"point", xy(zone.point)},
+                           {"radius", zone.radius},
+                           {"kind", zone.kind},
+                           {"confidence", zone.confidence},
+                           {"expires_s", zone.seen + zone.lifetime}});
     J shots = J::array();
     for (auto &shot : s.projectiles)
         shots.push_back({{"point", xy(shot.point)},
@@ -366,6 +390,10 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"movement_hud", s.movementHud},
                             {"centered_movement", s.centeredMovement},
                             {"hud_confirmed", s.state == "match" && s.battleHud},
+                            {"camera_reliable", s.cameraReliable},
+                            {"active_hazards", std::move(hazards)},
+                            {"remembered_tiles", s.rememberedTiles},
+                            {"unknown_pixels", countTile(Tile::unknown)},
                             {"units", std::move(units)},
                             {"projectiles", std::move(shots)},
                             {"ball_game", s.ballGame},

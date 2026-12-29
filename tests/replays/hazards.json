@@ -1,0 +1,12 @@
+{
+  "brawler":"elprimo","style":"default_up.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.06,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]],"hazards":[{"kind":"mine","point":[1100,540],"radius":64,"ttl_ms":300,"confidence":0.92},{"kind":"mine","point":[1100,540],"radius":64,"ttl_ms":300,"confidence":0.92},{"kind":"mine","point":[1125,540],"radius":64,"ttl_ms":300,"confidence":0.92},{"kind":"mine","point":[960,540],"radius":64,"ttl_ms":300,"confidence":0.2}]},
+    {"t":0.14,"state":"match","tiles":[],"units":[["player",975,540],["enemy",1415,540]],"camera_shift":[15,0]},
+    {"t":0.22,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]],"camera_shift":[-15,0]},
+    {"t":0.38,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]]},
+    {"t":0.46,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]],"hazards":[{"kind":"area","point":[958,540],"radius":64,"ttl_ms":300,"confidence":0.92}]},
+    {"t":0.53,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1400,540]],"camera_reliable":false}
+  ]
+}

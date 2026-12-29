@@ -27,10 +27,12 @@ bool Scene::nearTile(V point, Tile tile, double radius) const {
     return !crop.empty() && cv::countNonZero(terrain(crop) == int(tile)) > 0;
 }
 static bool solidTile(Tile c, bool shot, bool avoidGas) {
-    return c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds ||
+    return c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds || c == Tile::unknown ||
            (!shot && (c == Tile::ropeFence || c == Tile::water || c == Tile::damage || (avoidGas && c == Tile::gas)));
 }
 bool Scene::blocked(V from, V to, bool shot, double radius, bool avoidGas) const {
+    if (!shot && avoidGas && !activeHazards.empty() && hazardous(from, to, radius))
+        return true;
     if (terrain.empty())
         return false;
     double sx = terrain.cols / 1920., sy = terrain.rows / 1080.;
@@ -110,7 +112,12 @@ V Scene::gasDirection(V player) const {
 }
 
 static V escapeGas(const Scene &scene, V from) {
-    const V outward = len(scene.gas) > 1 ? norm(scene.gas, 1) : V(0, 1);
+    V outward = norm(scene.gas, 1);
+    if (auto zone = std::ranges::min_element(scene.activeHazards, {},
+                                             [&](const Hazard &z) { return len(from - z.point) - z.radius; });
+        zone != scene.activeHazards.end() && len(from - zone->point) <= zone->radius + 22)
+        outward += norm(from - zone->point, 1);
+    outward = len(outward) > .01 ? norm(outward, 1) : V(0, 1);
     for (double distance : {72., 120., 192., 288., 384.}) {
         for (int i = 0; i < 16; ++i) {
             double angle = ((i + 1) / 2) * (i % 2 ? 1 : -1) * (CV_PI / 8);
@@ -118,6 +125,12 @@ static V escapeGas(const Scene &scene, V from) {
                         outward.x * std::sin(angle) + outward.y * std::cos(angle));
             const auto goal = from + direction * distance;
             if (scene.carryingBall && scene.headsToGoal(from, direction * distance))
+                continue;
+            if (std::ranges::any_of(scene.activeHazards, [&](const Hazard &zone) {
+                    V delta = zone.point - from;
+                    double along = std::clamp(delta.dot(direction), 0., distance);
+                    return along > 0 && len(delta - direction * along) <= zone.radius + 22;
+                }))
                 continue;
             if (!scene.blocked(goal, goal) && clearEscape(scene, from, direction * distance, false))
                 return direction * std::min(distance, 100.);
@@ -354,7 +367,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
 V route(const Scene &s, V from, V desired) {
     const double distance = len(desired);
     if (distance < 1 || s.terrain.empty())
-        return desired;
+        return s.hazardous(from, from + desired) ? V{} : desired;
     if (!s.blocked(from, from + desired))
         return desired;
     if (s.blocked(from, from))
@@ -363,6 +376,8 @@ V route(const Scene &s, V from, V desired) {
     const int left = cvFloor(from.x / stride), top = cvFloor(from.y / stride);
     const int width = 1 + left + cvFloor((1920 - from.x) / stride);
     const int height = 1 + top + cvFloor((1080 - from.y) / stride);
+    if (width <= 0 || height <= 0 || width * height > 7000)
+        return {};
     const int start = top * width + left;
     const V goal = from + norm(desired, std::max(distance, 155.));
     const bool goalClear = !s.blocked(goal, goal);
@@ -375,6 +390,9 @@ V route(const Scene &s, V from, V desired) {
         for (int x = 0; x < s.terrain.cols; ++x)
             row[x] = solidTile(Tile(tile[x]), false, true) ? 255 : 0;
     }
+    for (const auto &zone : s.activeHazards)
+        cv::ellipse(obstacles, {cvRound(zone.point.x * sx), cvRound(zone.point.y * sy)},
+                    {cvCeil(zone.radius * sx), cvCeil(zone.radius * sy)}, 0, 0, 360, 255, cv::FILLED);
     cv::Mat1b footprint = cv::Mat1b::zeros(2 * radius + 1, 2 * radius + 1);
     for (int y = -radius; y <= radius; ++y) {
         const int half = int(std::sqrt(double(radius) * radius - double(y) * y));
@@ -402,7 +420,8 @@ V route(const Scene &s, V from, V desired) {
     open.emplace(h(start), start);
     int best = start;
     bool reached = false, room = false;
-    while (!open.empty()) {
+    int budget = width * height * 3;
+    while (!open.empty() && budget-- > 0) {
         auto [cost, i] = open.top();
         open.pop();
         if (cost > dist[i] + h(i) + 1e-5)
@@ -625,6 +644,20 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         suspend(t, true);
         return d;
     }
+    if (!s.mapId.empty() && !map.mapId.empty() && s.mapId != map.mapId)
+        *this = {};
+    if (!s.cameraReliable || len(camera) > 320) {
+        camera = {};
+        s.cameraReliable = false;
+        detourUntil = exploreUntil = escapeUntil = evadeUntil = 0;
+        projectileTracks.clear();
+        projectileAt = watchSince = headingAt = -1;
+        tracks.last.clear();
+        target = 0;
+        ballGoal.reset();
+        scoringGoal.reset();
+    }
+    map.update(s, camera, t);
     if (lastActive < 0 || t - lastActive > .65) {
         firstActive = t;
         nextMovementRetry = t + .10;
@@ -694,6 +727,18 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     }
     if (!healing)
         retreatDirection = {};
+    if (s.hazardous(me, me)) {
+        d.move = escapeGas(s, me);
+        d.reason = len(d.move) > 1 ? "leaving a danger area" : "no safe route";
+        d.protectAttack = true;
+        d.healing = healing;
+        if (hold >= 0)
+            d.actions = {"cancel_attack"};
+        hold = -1;
+        detourUntil = exploreUntil = escapeUntil = 0;
+        headingAt = -1;
+        return d;
+    }
     if (carrying) {
         d = playBall(s, *p, t);
         scoringGoal = s.carryingBall ? s.enemyGoal : std::nullopt;

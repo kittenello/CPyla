@@ -180,6 +180,48 @@ void navigationContracts() {
     const auto settingsData = settings("cfg");
     const auto &cfg = settingsData.at("native");
     const auto fighter = load("cfg/brawlers_info.json").at("shelly");
+    const auto danger = replay("tests/replays/hazards.json", settingsData);
+    const auto &moves = danger["frames"];
+    check(moves[1]["perception"]["active_hazards"].size() == 2 && std::abs(vec(moves[1]["move"]).y) > 50 &&
+              moves[2]["perception"]["active_hazards"][0]["point"] == J::array({1115, 540}) &&
+              moves[4]["perception"]["active_hazards"].empty() &&
+              moves[5]["reason"] == "leaving a danger area" &&
+              moves[6]["perception"]["active_hazards"].empty(),
+          "hazard age, confidence, translation and escape");
+    auto compact = load("tests/replays/hazards.json");
+    auto &zones = compact["frames"][1]["hazards"];
+    zones.erase(zones.begin() + 1, zones.end());
+    auto single = replayTrace(compact, settingsData);
+    zones.push_back(zones[0]);
+    check(compareReplay(single, replayTrace(compact, settingsData))["equal"] == true,
+          "overlapping copies changed the selected lane");
+    const auto memory = replay("tests/replays/map_overlap.json", settingsData);
+    const auto &plan = memory["frames"];
+    check(plan[2]["perception"]["remembered_tiles"] > 0 && plan[2]["perception"]["unknown_pixels"] == 0 &&
+              plan[3]["perception"]["remembered_tiles"] == 0 &&
+              plan[3]["reason"] != "going around obstacle" && plan[4]["reason"] == "going around obstacle" &&
+              plan[7]["perception"]["remembered_tiles"] == 0 && plan[7]["perception"]["unknown_pixels"] > 0,
+          "only overlapping static geometry can cover a single missing observation");
+    for (string event : {"goal", "respawn", "map_change", "generation"}) {
+        auto test = load("tests/replays/map_overlap.json");
+        auto &seq = test["frames"];
+        seq.erase(seq.begin() + 3, seq.end());
+        auto missing = seq[2];
+        seq[2] = {{"t", .15}, {"event", event}};
+        seq.push_back(missing);
+        missing["t"] = .3;
+        seq.push_back(missing);
+        check(replayTrace(test, settingsData)["frames"].back()["perception"]["remembered_tiles"] == 0,
+              "previous wall leaked across " + event);
+    }
+    Scene unknown = arena();
+    check(unknown.tileAt({-1, 450}) == Tile::unknown && unknown.tileAt({1920, 20}) == Tile::unknown,
+          "outside the visible map must be unknown");
+    auto torn = load("tests/replays/map_overlap.json");
+    torn["frames"][2]["camera_reliable"] = false;
+    check(replayTrace(torn, settingsData)["frames"][2]["perception"]["remembered_tiles"] == 0,
+          "discard map memory on poor camera match");
+    std::cout << "Map overlap, changed terrain, temporary danger and resets OK\n";
     volleys(cfg, fighter);
     auto playback = replay("tests/replays/volley.json", settingsData);
     check(playback["metrics"]["reversals_over_120_deg"] == 0 && playback["frames"][3]["reason"] == evading &&
