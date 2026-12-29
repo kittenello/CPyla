@@ -293,6 +293,27 @@ bool superControl(const cv::Mat &rgb, V center) {
     }
     return (blueRim >= 16 && blueSkull >= 18) || (goldRim >= 17 && whiteSkull >= 12);
 }
+std::optional<V> lobbyPlayButton(const cv::Mat &rgb) {
+    cv::Mat resized, hsv, mask, labels, stats, centers;
+    cv::resize(rgb, resized, {960, 540}, 0, 0, cv::INTER_AREA);
+    const cv::Rect region(645, 410, 310, 124);
+    cv::cvtColor(resized(region), hsv, cv::COLOR_RGB2HSV);
+    cv::inRange(hsv, cv::Scalar(19, 145, 165), cv::Scalar(36, 255, 255), mask);
+    cv::connectedComponentsWithStats(mask, labels, stats, centers);
+    int largest = 0;
+    std::optional<V> button;
+    for (int i = 1; i < stats.rows; ++i) {
+        const auto *part = stats.ptr<int>(i);
+        const int x = part[cv::CC_STAT_LEFT], y = part[cv::CC_STAT_TOP], width = part[cv::CC_STAT_WIDTH],
+                  height = part[cv::CC_STAT_HEIGHT], area = part[cv::CC_STAT_AREA];
+        if (width < 90 || height < 27 || width < 2.2 * height || width > 5.2 * height ||
+            x + width < region.width * .78 || area < .55 * width * height || area <= largest)
+            continue;
+        largest = area;
+        button = V(2 * (region.x + x) + width, 2 * (region.y + y) + height);
+    }
+    return button;
+}
 struct Pattern {
     string name;
     cv::Rect roi;
@@ -340,13 +361,18 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         auto &c = cfg["lobby"]["template_matching"].at(key);
         cv::Rect roi(c[0], c[1], c[2], c[3]);
         if (key == "lobby_menu")
-            roi |= cv::Rect(roi.x - 12, 0, roi.width + 24, roi.height + roi.y);
+            roi |= cv::Rect(1690, 0, 230, 156);
         const auto image = picture("images/" + file + ".png");
         cv::Mat scaled;
         cv::resize(image, scaled, {}, .5, .5, cv::INTER_AREA);
         cv::cvtColor(scaled, scaled, cv::COLOR_RGB2GRAY);
-        impl->patterns.push_back(
-            {label, cv::Rect(roi.x / 2, roi.y / 2, roi.width / 2, roi.height / 2), std::move(scaled)});
+        const cv::Rect reduced(roi.x / 2, roi.y / 2, roi.width / 2, roi.height / 2);
+        if (key == "lobby_menu") {
+            cv::Mat larger;
+            cv::resize(scaled, larger, {}, 1.1, 1.1, cv::INTER_LINEAR);
+            impl->patterns.push_back({label, reduced, std::move(larger)});
+        }
+        impl->patterns.push_back({label, reduced, std::move(scaled)});
     };
     for (string n : {"victory", "defeat", "draw", "1st", "2nd", "3rd", "3rd_alt", "4th"})
         add("match_result", "end_results/" + n, n);
@@ -374,6 +400,8 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             cv::cvtColor(screen, screen, cv::COLOR_RGB2GRAY);
         }
         string best;
+        std::optional<V> playButton;
+        bool lookedForPlay = false;
         double threshold = std::max(beforeInference ? .88 : .82, b.value("state_detection_confidence", .75));
         for (const auto &pat : v.patterns) {
             if (beforeInference && pat.name != "lobby_menu" && pat.name != "brawl_pass_house" &&
@@ -389,9 +417,19 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
             cv::Point match;
             cv::minMaxLoc(result, nullptr, &score, nullptr, &match);
             if (score > threshold) {
+                if (pat.name == "lobby_menu") {
+                    if (!lookedForPlay) {
+                        playButton = lobbyPlayButton(rgb);
+                        lookedForPlay = true;
+                    }
+                    if (!playButton)
+                        continue;
+                }
                 best = pat.name;
                 threshold = score;
-                s.menuPoint = V(2 * (rect.x + match.x) + pat.img.cols, 2 * (rect.y + match.y) + pat.img.rows);
+                s.menuPoint = pat.name == "lobby_menu"
+                                  ? playButton
+                                  : V(2 * (rect.x + match.x) + pat.img.cols, 2 * (rect.y + match.y) + pat.img.rows);
             }
         }
         return best;

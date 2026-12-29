@@ -208,6 +208,12 @@ int main() try {
     flow.process(screen, 8, data, cfg, true);
     check(flow.process(screen, 9, data, cfg, true).actions == vector<string>{"brawler_search"},
           "Resume selection when the roster is already open");
+    flow = {};
+    data["queue"][0]["automatically_pick"] = false;
+    screen.state = "lobby_menu";
+    screen.menuPoint = V(1670, 956);
+    check(!flow.process(screen, 10, data, cfg, true).menuTap, "Lobby requires confirmation before starting");
+    check(flow.process(screen, 11, data, cfg, true).menuTap == screen.menuPoint, "Start at the detected play button");
     std::cout << "Contracts OK\n";
     return 0;
 } catch (std::exception &e) {

@@ -69,7 +69,10 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     auto &queue = data.at("queue");
     auto tap = [&](string key) {
         if (allowMenu && t - lastClick >= 1.25) {
-            d.actions = {key};
+            if (state == "lobby_menu" && key == "proceed" && s.menuPoint)
+                d.menuTap = s.menuPoint;
+            else
+                d.actions = {key};
             d.reason = state;
             lastClick = t;
             return true;
