@@ -87,6 +87,7 @@ int wmain(int argc, wchar_t **argv) try {
     fs::path install;
     bool restore = false;
     bool test = false, bench = false, step = false, gpu = false;
+    int loops = 0;
     auto origin = fs::current_path();
     if (fs::exists(home() / "cfg") || !fs::exists("cfg"))
         fs::current_path(home());
@@ -98,7 +99,7 @@ int wmain(int argc, wchar_t **argv) try {
         };
         if (flag == "--help" || flag == "-h") {
             std::cout << R"(cpyla-engine.exe [--headless | --no-webapp] [--config CFG_DIRECTORY]
-  --self-test | --benchmark [--provider cpu|gpu|cuda|tensorrt]
+  --self-test | --benchmark [--loops N] [--provider cpu|gpu|cuda|tensorrt]
   --install-model ID MODEL.onnx | --restore-model ID (engine stopped)
   --decode FILE.h264p [--nvdec] | --replay FILE.json [--step] [--compare RESULT.json]
   --command devices|status|start|pause|resume|stop|queue|history|logs|exit [--device SERIAL]
@@ -110,7 +111,13 @@ Start the engine once, then use --command or --request from another console.
             test = true;
         else if (flag == "--benchmark")
             bench = true;
-        else if (flag == "--step")
+        else if (flag == "--loops") {
+            const auto count = arg();
+            check(!count.empty() && count.size() <= 5 && count.find_first_not_of("0123456789") == string::npos,
+                  "Expected --loops 1..10000");
+            loops = std::stoi(count);
+            check(loops > 0 && loops <= 10000, "Expected --loops 1..10000");
+        } else if (flag == "--step")
             step = true;
         else if (flag == "--nvdec")
             gpu = true;
@@ -144,9 +151,12 @@ Start the engine once, then use --command or --request from another console.
                       flag == "--serve",
                   "Unknown option: " + flag);
     }
+    check(!loops || bench, "--loops requires --benchmark");
+    check(!step || !trace.empty(), "--step requires --replay");
     check(reference.empty() || !trace.empty(), "--compare requires --replay");
-    check(trace.empty() || (command.empty() && path.empty() && model.empty() && packetFile.empty() && !test && !bench),
-          "Replay is an independent offline command");
+    const int offline = int(!trace.empty()) + int(test) + int(bench);
+    check(!offline || (offline == 1 && command.empty() && path.empty() && model.empty() && packetFile.empty()),
+          "Choose a single offline command");
     J out;
     if (!model.empty()) {
         auto lock = uniqueProcess("engine");
@@ -179,7 +189,7 @@ Start the engine once, then use --command or --request from another console.
         auto config = settings(cfg);
         if (provider != "")
             config["general"]["cpu_or_gpu"] = provider;
-        out = test ? selfTest(config) : bench ? benchmark(config) : replay(trace, config, step);
+        out = test ? selfTest(config) : bench ? benchmark(config, loops ? loops : 100) : replay(trace, config, step);
         if (!reference.empty()) {
             auto comparison = compareReplay(J::parse(read(reference, 128 << 20)), out);
             out["ok"] = comparison.at("equal");

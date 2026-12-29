@@ -1048,6 +1048,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             return d;
         }
     }
+    const auto pathStart = now();
     if (opts.value("pathfinding", false)) {
         if (script.commands.empty() && d.reason == "no visible target" && !occluded && !ally && !survive &&
             len(d.move) > 1 && len(s.gas) < 1) {
@@ -1098,6 +1099,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 break;
             }
     }
+    s.timing["path_ms"] = (now() - pathStart) * 1000;
     if (script.commands.empty() && terrainAware && len(d.move) > 1) {
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;

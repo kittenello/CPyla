@@ -1,5 +1,4 @@
 #include "core.hpp"
-#include <psapi.h>
 J settings(fs::path cfg) {
     J out = J::object();
     for (auto [section, name] : std::map<string, string>{{"general", "general_config"},
@@ -258,56 +257,7 @@ void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) co
         d.reason = "release";
     }
 }
-J benchmark(const J &cfg, int loops) {
-    auto rgb = picture("docs/debug_view.png");
-    auto copy = cfg;
-    copy["bot"]["entity_detection_confidence"] = .5;
-    auto start = now();
-    Vision v(copy);
-    auto first = v.run(rgb, 0, false);
-    double cold = (now() - start) * 1000;
-    J counts = J::object();
-    for (auto &u : first.units)
-        counts[u.kind] = counts.value(u.kind, 0) + 1;
-    for (int k = 0; k < 10; ++k)
-        v.run(rgb, k, false);
-    J runs = J::array();
-    std::map<string, vector<double>> stages;
-    for (int r = 0; r < 3; r++) {
-        vector<double> samples;
-        for (int k = 0; k < loops; k++) {
-            double a = now();
-            auto s = v.run(rgb, k, false);
-            samples.push_back((now() - a) * 1000);
-            for (auto &[key, ms] : s.timing.items())
-                stages[key].push_back(ms.get<double>());
-        }
-        std::sort(samples.begin(), samples.end());
-        J q = J::array();
-        for (int p : {50, 95, 99})
-            q.push_back(samples[std::max(0, int(samples.size() * p / 100) - 1)]);
-        runs.push_back(q);
-    }
-    J times = J::object();
-    for (auto &[k, vv] : stages) {
-        std::sort(vv.begin(), vv.end());
-        times[k] = vv[vv.size() / 2];
-    }
-    PROCESS_MEMORY_COUNTERS pm{};
-    GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof(pm));
-    DWORD handles = 0;
-    GetProcessHandleCount(GetCurrentProcess(), &handles);
-    return {{"source", "docs/debug_view.png"},
-            {"provider", v.providers},
-            {"cold_ms", cold},
-            {"counts", counts},
-            {"loops", loops},
-            {"runs", runs},
-            {"median_ms", times},
-            {"handles", handles},
-            {"peak_mib", pm.PeakWorkingSetSize / 1048576.},
-            {"rss_mib", pm.WorkingSetSize / 1048576.}};
-}
+
 J selfTest(const J &cfg) {
     Vision v(cfg);
     auto s = v.run(picture("docs/debug_view.png"), 0);

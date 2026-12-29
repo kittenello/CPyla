@@ -150,6 +150,14 @@ void Controls::flush(double t, const std::function<void(const Event &)> &send) {
     }
 }
 
+int inputAgeLimitMs(const J &options, const J &providers) {
+    const bool cpu = std::ranges::any_of(providers, [](const auto &model) {
+        return model.at("provider") == "cpu";
+    });
+    const auto age = options.value("max_age_ms", 180);
+    return cpu && age == 180 ? options.value("cpu_max_age_ms", 320) : age;
+}
+
 InputTimeline::InputTimeline(const J &buttons, double age, uint64_t initial)
     : controls{buttons}, maxAge(age), generation(initial) {
     check(std::isfinite(age) && age > 0 && age <= .5, "invalid input age budget");

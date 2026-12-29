@@ -869,7 +869,7 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         if (terrain != v.nets.end())
             terrainInference = std::async(std::launch::async, [&infer, net = *terrain] { return infer(*net, true); });
     }
-    double post = 0;
+    double post = 0, terrainPost = 0;
     for (auto &n : v.nets) {
         bool terrain = n->meta["handler"] == "terrain";
         if (ui && n->meta["id"] != "mainInGameModel" && !s.get("player"))
@@ -933,10 +933,16 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
                 s.terrain.setTo(int(tile), (neighbors >= 3) & (uncertain == int(tile)));
             }
         }
-        post += now() - after;
+        const auto elapsed = now() - after;
+        if (terrain)
+            terrainPost = elapsed;
+        post += elapsed;
     }
     s.timing["post_ms"] = post * 1000;
+    s.timing["terrain_post_ms"] = terrainPost * 1000;
+    s.timing["units_post_ms"] = (post - terrainPost) * 1000;
     if (auto p = s.get("player")) {
+        const double abilityStart = now();
         s.state = "match";
         auto ready = [&](string key, cv::Scalar lo, cv::Scalar hi) {
             const auto &c = v.cfg["lobby"]["pixel_counter_crop_area"].at(key);
@@ -970,16 +976,23 @@ Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
         s.gadget = recent && v.previousAbilities[2] && raw[2];
         v.previousAbilities = raw;
         v.previousBattleFrame = t;
+        s.timing["abilities_ms"] = (now() - abilityStart) * 1000;
         if (ui) {
+            const double before = now();
             readBallHud(rgb, s);
+            const double ball = now();
             readPlayerHud(rgb, p->p, s);
+            s.timing["player_hud_ms"] = (now() - ball) * 1000;
+            s.timing["ball_hud_ms"] = (ball - before) * 1000;
         }
         if (ui && v.cfg.at("native").value("pathfinding", false) && !s.terrain.empty()) {
             const double before = now();
             s.projectiles = readProjectiles(rgb, s, p->p);
             s.timing["projectiles_ms"] = (now() - before) * 1000;
         }
+        const double gasStart = now();
         s.gas = s.gasDirection(p->p);
+        s.timing["gas_ms"] = (now() - gasStart) * 1000;
     } else {
         clearAbilities();
         if (terrainInference.valid())

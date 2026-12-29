@@ -357,11 +357,7 @@ struct Session {
             try {
                 Vision v(cfg);
                 auto &native = cfg.at("native");
-                const bool cpu = std::ranges::any_of(v.providers, [](const auto &model) {
-                    return model.at("provider") == "cpu";
-                });
-                if (cpu && native.at("max_age_ms") == 180)
-                    native["max_age_ms"] = native.value("cpu_max_age_ms", 320);
+                native["max_age_ms"] = inputAgeLimitMs(native, v.providers);
                 {
                     lock_guard lock(mx);
                     stat["models"] = v.providers;

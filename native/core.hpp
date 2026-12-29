@@ -196,6 +196,7 @@ struct Controls {
     void flush(double, const std::function<void(const Event &)> &);
 };
 using EventSink = std::function<void(const Event &)>;
+int inputAgeLimitMs(const J &options, const J &providers);
 struct InputTimeline {
     Controls controls;
     const double maxAge;
