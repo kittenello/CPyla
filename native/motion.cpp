@@ -906,19 +906,20 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const Object *enemy = nullptr, *ally = nullptr, *cube = nullptr, *crate = nullptr;
     bool hostileNearby = false;
     const bool objectives = opts.value("objectives", false) && script.commands.empty() && !s.terrain.empty();
-    const auto plan = objectives ? planObjective(s,me,range,lob) : ObjectivePlan{};
+    const auto plan = objectives ? planObjective(s, me, range, lob) : ObjectivePlan{};
     const Object *ballAlly = nullptr, *ballEnemy = nullptr;
     double allyToBall = INFINITY, enemyToBall = INFINITY;
-    const bool knockout = s.mode == "knockout";
+    const bool knockout = objectives && s.mode == "knockout";
     const bool adaptiveCombat = script.commands.empty() && terrainAware && (rush || survive || team);
     int nearbyFoes = 0, nearbyAllies = 0;
-    if (adaptiveCombat) {
+    if (adaptiveCombat || knockout || (objectives && s.gemGame)) {
         for (const auto &unit : s.units) {
             if (unit.confidence < .65 || len(unit.p - me) > 475)
                 continue;
             if (unit.kind == "enemy" && !s.blocked(me, unit.p, true))
                 ++nearbyFoes;
-            else if (unit.kind == "teammate" && unit.health.value_or(1) >= .35)
+            else if (unit.kind == "teammate" && unit.health.value_or(1) >= .35 &&
+                     (!knockout || !s.blocked(unit.p, unit.p)))
                 ++nearbyAllies;
         }
     }
@@ -1267,7 +1268,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "moving to the loose ball";
             }
         }
-        if (adaptiveCombat && nearbyFoes > nearbyAllies + 1) {
+        if ((adaptiveCombat || knockout) && nearbyFoes > nearbyAllies + 1) {
             auto cover = findCover(s, me, d.move, std::max(range, 450.));
             if (len(cover) < 1 && enemy && d.move.dot(enemy->p - me) > 0) {
                 const V away = norm(me - enemy->p);
@@ -1279,7 +1280,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "taking cover from multiple enemies";
             }
         }
-        if (objectives && knockout && ally && enemy && (nearbyAllies == 0 || nearbyFoes > nearbyAllies + 1) &&
+        if (knockout && ally && enemy && (nearbyAllies == 0 || nearbyFoes > nearbyAllies + 1) &&
             (d.move.dot(enemy->p - me) > 0 || nearbyFoes > nearbyAllies + 1)) {
             V regroup;
             double best = 730;

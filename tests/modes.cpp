@@ -8,6 +8,16 @@ void modeTests(const J &cfg) {
               team[3]["reason"] == "taking cover from multiple enemies" &&
               team[4]["reason"] != "regrouping in knockout",
           "prefer safe support, avoid gas, respect numerical advantage");
+    auto basic = load("tests/replays/knockout.json");
+    basic["style"] = "default_up.pyla";
+    const auto normal = replayTrace(basic, cfg);
+    check(normal["frames"][3]["reason"] == "taking cover from multiple enemies" &&
+              vec(normal["frames"][3]["move"]).x < 0 &&
+              normal["frames"][4]["reason"] != "regrouping in knockout",
+          "basic movement must count both teams before choosing cover or regrouping");
+    basic["frames"][4]["tiles"] = J::array({J::array({"gas", 1050, 555, 1160, 635})});
+    check(replayTrace(basic, cfg)["frames"][4]["reason"] == "regrouping in knockout",
+          "a nearby ally in gas cannot justify staying separated from safe support");
     const auto solo = replay("tests/replays/showdown_pickups.json", cfg);
     auto &drops = solo.at("frames");
     Scene cover;
