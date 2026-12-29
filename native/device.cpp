@@ -189,6 +189,13 @@ J devices(int port) {
 }
 vector<uint8_t> packet(const Event &e, Transform tr) {
     vector<uint8_t> v;
+    if (e.keycode) {
+        v = {0, uint8_t(e.action)};
+        put(v, e.keycode, 4);
+        put(v, 0, 4);
+        put(v, 0, 4);
+        return v;
+    }
     if (!e.text.empty()) {
         check(e.text.size() < 256, "Search text");
         v.push_back(1);
@@ -219,11 +226,15 @@ void Controls::apply(const Decision &d, double t) {
     auto busy = [&](int id) {
         return active.contains(id) || std::ranges::any_of(pending, [=](auto &e) { return e.pointer == id; });
     };
+    const auto dragPoint = [](V p) { return V(std::clamp(p.x, 0., 1919.), std::clamp(p.y, 0., 1079.)); };
     if (len(d.move) > 1) {
         V origin = vec(buttons.at("movement_joystick"));
         if (!busy(1))
             add(1, 0, origin, t);
-        add(1, 2, origin + norm(d.move), t);
+        const auto point = dragPoint(origin + norm(d.move));
+        const auto last = active.find(1);
+        if (last == active.end() || len(last->second - point) >= 2)
+            add(1, 2, point, t);
     } else if (active.contains(1))
         add(1, 1, active[1], t);
     if (d.menuTap && !busy(6)) {
@@ -233,12 +244,35 @@ void Controls::apply(const Decision &d, double t) {
     for (auto a : d.actions) {
         if (a.starts_with("text:")) {
             pending.push_back({0, 0, {}, t, a.substr(5)});
+            pending.push_back({0, 0, {}, t, {}, 66});
+            pending.push_back({0, 1, {}, t, {}, 66});
+            continue;
+        }
+        if (a == "cancel_attack") {
+            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+            if (active.contains(2)) {
+                const V origin = vec(buttons.at("attack"));
+                add(2, 2, origin, t);
+                add(2, 1, origin, t + .025);
+            }
+            continue;
+        }
+        if (a == "kick_ball") {
+            if (d.aim.y > -20)
+                continue;
+            const V origin = vec(buttons.at("attack"));
+            const V aim = dragPoint(origin + d.aim);
+            std::erase_if(pending, [](const Event &e) { return e.pointer == 2; });
+            if (!active.contains(2))
+                add(2, 0, origin, t);
+            add(2, 2, aim, t);
+            add(2, 1, aim, t + .065);
             continue;
         }
         if (a == "up") {
             if (active.contains(2)) {
                 if (len(d.aim) > 0) {
-                    const V aim = vec(buttons.at("attack")) + d.aim;
+                    const V aim = dragPoint(vec(buttons.at("attack")) + d.aim);
                     add(2, 2, aim, t);
                     add(2, 1, aim, t + .009);
                 } else
@@ -254,8 +288,9 @@ void Controls::apply(const Decision &d, double t) {
             continue;
         V p = vec(buttons.at(a));
         add(id, 0, p, t);
-        if (a == "attack" && len(d.aim) > 0) {
-            p += d.aim;
+        const V aim = a == "attack" ? d.aim : a == "super" ? d.superAim : V{};
+        if (len(aim) > 0) {
+            p = dragPoint(p + aim);
             add(id, 2, p, t + .009);
         }
         if (!hold)
@@ -273,7 +308,7 @@ void Controls::flush(double t, const std::function<void(const Event &)> &send) {
         auto e = pending.front();
         send(e);
         pending.erase(pending.begin());
-        if (!e.text.empty())
+        if (!e.text.empty() || e.keycode)
             continue;
         if (e.action == 1)
             active.erase(e.pointer);
@@ -372,6 +407,8 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::optional<std::pair<Decision, Frame>> action;
             std::exception_ptr failure;
             std::atomic<int> dropped = 0, stale = 0;
+            std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
+            std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0;
             std::atomic<double> inputAge = 0;
             std::deque<double> decisions, deliveries;
             std::mutex statsLock;
@@ -438,9 +475,22 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             });
             std::jthread sender([&](std::stop_token finish) {
                 Controls c{cfg.at("buttons")};
-                double valid = 0;
+                const double maxAge = options.value("max_age_ms", 180) / 1000.;
+                double valid = 0, kickUntil = 0;
                 uint64_t last = gen;
-                auto send = [&](const Event &e) { control.sendAll(packet(e, tr)); };
+                auto send = [&](const Event &e) {
+                    control.sendAll(packet(e, tr));
+                    if (e.pointer == 1) {
+                        if (e.action == 0)
+                            ++moveStarts;
+                        else if (e.action == 1)
+                            ++moveStops;
+                    }
+                    if (e.pointer == 2 && e.action == 0)
+                        ++attackPresses;
+                    if (e.pointer == 3 && e.action == 2)
+                        ++aimedSupers;
+                };
                 try {
                     while (!finish.stop_requested() && !stop.stop_requested()) {
                         std::unique_lock lock(mx);
@@ -451,35 +501,48 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         cv.notify_all();
                         lock.unlock();
                         double t = now();
-                        if (generation != last || t > valid) {
+                        const auto current = generation.load();
+                        if (current != last) {
                             c.release(t);
                             c.flush(t, send);
-                            last = generation;
+                            valid = kickUntil = 0;
+                            last = current;
                         }
                         if (cmd) {
                             auto &[d, f] = *cmd;
-                            double expiry = f.received + options.value("max_age_ms", 180) / 1000.;
-                            if (f.generation != generation || expiry < t) {
+                            const double expiry = f.received + maxAge;
+                            if (f.generation != current || (d.reason != "release" && expiry < t)) {
                                 stale++;
-                                continue;
-                            }
-                            valid = expiry;
-                            last = f.generation;
-                            if (d.reason == "release")
+                            } else if (d.reason == "release") {
                                 c.release(t);
-                            else
+                                c.flush(t, send);
+                                valid = kickUntil = 0;
+                            } else {
+                                if (d.aim.y <= -20 && std::ranges::find(d.actions, "kick_ball") != d.actions.end()) {
+                                    kickUntil = t + .075;
+                                    ++ballKicks;
+                                }
+                                const double movementHold = std::clamp(std::max(.9 * maxAge, 2 * (t - f.received)),
+                                                                       .145, .285);
+                                valid = std::max({expiry, kickUntil, t + (len(d.move) > 1 ? movementHold : .035)});
                                 c.apply(d, t);
-                            bool issued = std::ranges::any_of(c.pending, [t](auto &e) { return e.due <= t; });
-                            c.flush(t, send);
-                            if (issued && d.reason != "release") {
-                                inputAge = (now() - f.received) * 1000;
-                                lock_guard g(statsLock);
-                                deliveries.push_back(inputAge.load());
-                                if (deliveries.size() > 600)
-                                    deliveries.pop_front();
+                                const bool issued = std::ranges::any_of(c.pending, [t](auto &e) { return e.due <= t; });
+                                c.flush(t, send);
+                                if (issued) {
+                                    inputAge = (now() - f.received) * 1000;
+                                    lock_guard g(statsLock);
+                                    deliveries.push_back(inputAge.load());
+                                    if (deliveries.size() > 600)
+                                        deliveries.pop_front();
+                                }
                             }
-                        } else
-                            c.flush(t, send);
+                        }
+                        if (t > valid && !c.active.empty()) {
+                            if (c.active.contains(1))
+                                ++moveTimeouts;
+                            c.release(t);
+                        }
+                        c.flush(t, send);
                     }
                     c.release(now());
                     c.flush(now(), send);
@@ -537,6 +600,12 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             {"input_age_ms", inputAge.load()},
                             {"dropped", dropped.load()},
                             {"stale", stale.load()},
+                            {"movement_presses", moveStarts.load()},
+                            {"movement_releases", moveStops.load()},
+                            {"movement_timeouts", moveTimeouts.load()},
+                            {"attack_presses", attackPresses.load()},
+                            {"aimed_supers", aimedSupers.load()},
+                            {"ball_kicks", ballKicks.load()},
                             {"size", {tr.width, tr.height}},
                             {"retries", attempt}});
                     lastReport = now();

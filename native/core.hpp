@@ -95,14 +95,17 @@ struct Script {
 };
 Script parseStyle(string filename, string content);
 struct Decision {
-    V move{}, aim{};
+    V move{}, aim{}, superAim{};
     int target = 0;
     vector<string> actions;
     string reason;
+    bool waitedForAmmo = false;
+    bool healing = false;
     std::optional<V> menuTap;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
+                 {"super_aim", xy(superAim)},
                  {"target", target},
                  {"actions", actions},
                  {"reason", reason},
@@ -133,6 +136,7 @@ struct Event {
     V point;
     double due;
     string text;
+    int keycode = 0;
 };
 struct Controls {
     J buttons;
