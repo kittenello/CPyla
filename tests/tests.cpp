@@ -176,6 +176,12 @@ int main() try {
     check(data["queue"].empty() && data["history"][0]["trophy_after"] == 1005 &&
               data["history"][0]["trophy_delta"] == 10 && data["history"][0]["trophy_source"] == "estimated",
           "Estimated trophy goal");
+    check(flow.process(screen, 5, data, cfg, true).actions == vector<string>{"proceed"},
+          "Retry the results button after the final queued goal");
+    screen.state = "trophies_screen";
+    flow.process(screen, 6, data, cfg, true);
+    check(flow.process(screen, 7, data, cfg, true).actions == vector<string>{"proceed"},
+          "Leave the trophy screen after the final queued goal");
     flow = {};
     data["queue"] = J::array({J{{"brawler", "elprimo"}, {"automatically_pick", true}}});
     double t = 10;
@@ -191,6 +197,17 @@ int main() try {
     check(transition("powerpoint") == vector<string>{"select_brawler"}, "Confirm brawler");
     transition("lobby_menu");
     check(flow.picked == "elprimo", "Return to lobby after selection");
+    flow = {};
+    screen.state = "close_popup";
+    screen.menuPoint = V(1834, 176);
+    check(!flow.process(screen, 1, data, cfg, true).menuTap, "Transient popup cannot trigger input");
+    check(flow.process(screen, 2, data, cfg, true).menuTap == screen.menuPoint, "Tap the detected popup close control");
+    check(!flow.process(screen, 4, data, cfg, false).menuTap, "Disabled menu control cannot close a popup");
+    flow = {};
+    screen.state = "brawler_menu_search";
+    flow.process(screen, 8, data, cfg, true);
+    check(flow.process(screen, 9, data, cfg, true).actions == vector<string>{"brawler_search"},
+          "Resume selection when the roster is already open");
     std::cout << "Contracts OK\n";
     return 0;
 } catch (std::exception &e) {

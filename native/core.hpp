@@ -147,7 +147,7 @@ J replay(fs::path, const J &, bool step = false);
 J settings(fs::path cfg);
 J selfTest(const J &);
 struct Flow {
-    string state = "unknown", candidate, lastResult, picked;
+    string state = "unknown", candidate, lastResult, picked, selecting, resultAction;
     int count = 0, pick = 0;
     double lastClick = -10, matchStart = 0, restUntil = 0;
     bool inMatch = false;

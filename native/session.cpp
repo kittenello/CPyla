@@ -363,7 +363,7 @@ struct Session {
                 Brain brain;
                 Flow flow;
                 uint64_t prev = 0;
-                double start = now(), lastChange = start, missing = start;
+                double start = now(), lastChange = start, missing = start, queueCompletedAt = -1;
                 cv::Mat last, background;
                 Device device{serial, gen};
                 auto report = [&](const J &patch) {
@@ -421,12 +421,23 @@ struct Session {
                         } else
                             background.release();
                         lock_guard lock(mx);
-                        if (data["queue"].empty())
-                            return finish("queue complete");
+                        bool allowMenu = cfg["native"].value("menu", false);
+                        if (data["queue"].empty()) {
+                            if (!allowMenu || queueCompletedAt < 0 || f.received - queueCompletedAt > 18)
+                                return finish("queue complete");
+                            auto exitDecision = flow.process(s, f.received, data, cfg, true);
+                            if (flow.state == "lobby_menu")
+                                return finish("queue complete");
+                            stat["screen"] = flow.state;
+                            stat["decision"] = exitDecision.json();
+                            return exitDecision;
+                        }
                         string name = data["queue"][0]["brawler"];
                         auto n = data["history"].size();
                         bool was = flow.inMatch;
-                        auto d = flow.process(s, f.received, data, cfg, cfg["native"].value("menu", false));
+                        auto d = flow.process(s, f.received, data, cfg, allowMenu);
+                        if (data["queue"].empty())
+                            queueCompletedAt = f.received;
                         stat["received"] = f.received;
                         stat["reason"] = d.reason;
                         stat["screen"] = flow.state;

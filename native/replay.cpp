@@ -67,18 +67,6 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     state = observed;
     auto &queue = data.at("queue");
-    if (queue.empty())
-        return d;
-    auto &item = queue.at(0);
-    string name = item.at("brawler");
-    if (state == "match") {
-        if (!inMatch) {
-            matchStart = t;
-            inMatch = true;
-            lastResult.clear();
-        }
-        return {};
-    }
     auto tap = [&](string key) {
         if (allowMenu && t - lastClick >= 1.25) {
             d.actions = {key};
@@ -88,8 +76,36 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
         }
         return false;
     };
-    if (state == "victory" || state == "defeat" || state == "draw" || state == "1st" || state == "2nd" ||
-        state == "3rd" || state == "3rd_alt" || state == "4th") {
+    const bool resultScreen = state == "victory" || state == "defeat" || state == "draw" || state == "1st" ||
+                              state == "2nd" || state == "3rd" || state == "3rd_alt" || state == "4th";
+    if (!resultScreen)
+        resultAction.clear();
+    if (resultScreen && !inMatch) {
+        if (state == lastResult && !resultAction.empty())
+            tap(resultAction);
+        return d;
+    }
+    if (!lastResult.empty() && (state == "star_drop" || state == "daily_wins" || state == "trophies_screen")) {
+        tap(state == "daily_wins" ? "middle" : "proceed");
+        return d;
+    }
+    if (queue.empty())
+        return d;
+    auto &item = queue.at(0);
+    string name = item.at("brawler");
+    if (name != selecting) {
+        selecting = name;
+        pick = selectionAttempts = 0;
+    }
+    if (state == "match") {
+        if (!inMatch) {
+            matchStart = t;
+            inMatch = true;
+            lastResult.clear();
+        }
+        return {};
+    }
+    if (resultScreen) {
         if (inMatch) {
             inMatch = false;
             lastResult = state;
@@ -142,7 +158,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 restUntil = std::max(restUntil, t + pause);
                 again = false;
             }
-            tap(again ? "play_again" : "proceed");
+            resultAction = again ? "play_again" : "proceed";
+            tap(resultAction);
         }
         return d;
     }
@@ -168,7 +185,12 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             }
         } else if (t - lastClick > 4)
             tap("proceed");
-    } else if (state == "brawler_menu_search" || state == "brawler_menu_heart") {
+    } else if ((state == "brawler_menu_search" || state == "brawler_menu_heart") &&
+               item.value("automatically_pick", false) && picked != name) {
+        if (pick == 0 && selectionAttempts < 3) {
+            ++selectionAttempts;
+            pick = 1;
+        }
         if (pick == 1 && tap("brawler_search"))
             pick = 2;
         else if (pick == 2) {
@@ -181,14 +203,14 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     } else if (state == "powerpoint" && pick == 5) {
         if (tap("select_brawler"))
             pick = 4;
+    } else if (!inMatch && (state == "close_popup" || state == "go_back_arrow" || state == "brawl_pass_house") &&
+               s.menuPoint && allowMenu && t - lastClick >= 1.25 && (!pick || t - lastClick > 8)) {
+        pick = 0;
+        d.menuTap = s.menuPoint;
+        d.reason = "returning to lobby from " + state;
+        lastClick = t;
     } else if (state == "friend_menu_icon")
         tap("exit_friend_menu");
-    else if (state == "star_drop" && !lastResult.empty())
-        tap("proceed");
-    else if (state == "daily_wins" && !lastResult.empty())
-        tap("middle");
-    else if (state == "trophies_screen" && !lastResult.empty() && tap("proceed"))
-        lastResult.clear();
     else if (state == "showdown_exit" && inMatch && cfg["debug"].value("press_showdown_exit", true))
         tap("exit_showdown");
     return d;
