@@ -137,7 +137,7 @@ void Controls::release(double t, bool keepMovement) {
     pending.clear();
     cancelAttack(t, true);
     for (auto &[id, p] : active)
-        if (id != 2 && (!keepMovement || id != 1))
+        if (id != 2 && (!keepMovement || id != 1 || len(p - vec(buttons.at("movement_joystick"))) < 2))
             pending.push_back({id, 1, p, t, {}});
 }
 void Controls::flush(double t, const std::function<void(const Event &)> &send) {

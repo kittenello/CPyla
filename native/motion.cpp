@@ -598,6 +598,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (lastActive < 0 || t - lastActive > .65) {
         firstActive = t;
         nextMovementRetry = t + .10;
+        motionSince = -1;
+        motionAccepted = false;
     }
     lastActive = t;
     tracks.update(s, t, opts.value("tracking", true), camera);
@@ -1231,8 +1233,28 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     return d;
 }
 
-void Brain::recoverMovement(const Scene &s, Decision &d, double t) {
-    if (!s.battleHud || !s.centeredMovement || len(d.move) <= 1 || firstActive < 0 ||
+void Brain::recoverMovement(const Scene &s, Decision &d, double t, V camera) {
+    const auto *player = s.get("player");
+    if (!player || !s.battleHud || len(d.move) <= 1) {
+        motionSince = -1;
+        lastDirection = {};
+        return;
+    }
+    lastPosition = player->p;
+    lastDirection = norm(d.move, 1);
+    if (motionSince < 0) {
+        motionOrigin = player->p;
+        motionSince = t;
+        return;
+    }
+    motionOrigin += camera;
+    if (len(player->p - motionOrigin) >= 8) {
+        motionAccepted = true;
+        motionOrigin = player->p;
+        motionSince = t;
+    }
+    d.stationary = t - motionSince >= .1 - 1e-6;
+    if (!d.stationary || motionAccepted || !s.centeredMovement || firstActive < 0 ||
         t - firstActive > 1.15 || t < nextMovementRetry)
         return;
     d.regrabMovement = true;

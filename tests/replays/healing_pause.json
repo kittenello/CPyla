@@ -1,0 +1,12 @@
+{
+  "brawler":"shelly","style":"default_up.pyla","diagnostics":true,"frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]]},
+    {"t":0.08,"state":"match","tiles":[],"units":[["player",960,540],["enemy",1220,540]],"player_health":0.32,"destination":[610,540],"safe_step":[-42,0]},
+    {"t":0.16,"state":"match","tiles":[],"units":[["player",960,540]],"player_health":0.32,"destination":[610,540],"safe_step":[-42,0]},
+    {"t":0.24,"state":"match","tiles":[],"units":[["player",960,540]],"player_health":0.32,"destination":[610,540],"safe_step":[-42,0]},
+    {"t":0.32,"state":"match","tiles":[],"units":[["player",960,540]],"player_health":0.32,"destination":[610,540],"safe_step":[-42,0]},
+    {"t":0.4,"state":"match","tiles":[["water",840,400,884,670],["wall",884,410,1020,499],["gas",884,582,1020,940]],"units":[["player",960,540],["enemy",1220,540]],"player_health":0.32,"destination":[610,540],"safe_step":[-42,0]},
+    {"t":0.48,"state":"match","tiles":[["wall",740,360,1180,720],["ground",928,509,992,573]],"units":[["player",960,540],["enemy",1220,540]],"player_health":0.32,"destination":[610,540]},
+    {"t":1.04,"state":"match","tiles":[],"units":[["player",960,540]],"player_health":0.32,"destination":[610,540]}
+  ]
+}

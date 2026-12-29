@@ -122,6 +122,7 @@ struct Decision {
     bool protectAttack = false;
     bool cancelKick = false;
     bool regrabMovement = false;
+    bool stationary = false;
     double chargeLimit = 0;
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
@@ -163,6 +164,9 @@ struct Brain {
     V exploration{};
     double exploreUntil = 0, lastActive = -1;
     double firstActive = -1, nextMovementRetry = -1;
+    double motionSince = -1;
+    V motionOrigin{}, lastPosition{}, lastDirection{};
+    bool motionAccepted = false;
     V heading{};
     double headingAt = -1;
     CombatMotion combatMotion = CombatMotion::strafe;
@@ -174,7 +178,7 @@ struct Brain {
             hold = -1;
     }
     void suspend(double t, bool inMatch);
-    void recoverMovement(const Scene &, Decision &, double t);
+    void recoverMovement(const Scene &, Decision &, double t, V camera = {});
     V evadeProjectiles(const Scene &, const Object &player, V preferred, double t, V camera, double frameAge);
     Decision playBall(const Scene &, const Object &player, double t);
     bool crossesOwnGoal(V from, V direction) const;

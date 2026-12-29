@@ -75,6 +75,7 @@ J benchmark(const J &cfg, int loops) {
         const auto shift = updateCamera(background, rgb, s);
         const double camera = now();
         auto decision = brain.decide(s, t, style, "shelly", fighter, options, shift, camera - begin);
+        brain.recoverMovement(s, decision, t, shift);
         const double decided = now();
         input.submit(decision, begin, 0, decided, 0, sink);
         const double done = now();

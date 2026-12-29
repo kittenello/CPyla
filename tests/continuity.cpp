@@ -1,0 +1,89 @@
+#include "core.hpp"
+
+namespace {
+J drag(const J &cfg, double dt, bool accepted, bool camera) {
+    auto input = load("tests/replays/respawn_drag.json");
+    auto &frames = input.at("frames");
+    const auto sample = frames[1];
+    frames = J::array({frames[0]});
+    for (int i = 0; i < 13; ++i) {
+        auto f = sample;
+        const double t = dt * i;
+        const double moved = std::max(0., t - (accepted ? 0. : .19)) * 200;
+        const double shift = std::max(0., t - dt - (accepted ? 0. : .19)) * 200;
+        f["t"] = .1 + t;
+        if (camera)
+            f["camera_shift"] = {0, moved - shift};
+        else
+            f["units"][0][2] = 540 - moved;
+        f["destination"] = {960, 90 + (camera ? moved : 0.)};
+        frames.push_back(f);
+    }
+    frames.push_back({{"t", .1 + dt * 13}, {"event", "stop"}});
+    return replayTrace(input, cfg);
+}
+} // namespace
+
+void continuityTests(const J &cfg) {
+    for (const double dt : {.04, .08, .135})
+        for (bool camera : {false, true})
+            for (bool accepted : {false, true}) {
+                auto out = drag(cfg, dt, accepted, camera);
+                const auto &m = out["metrics"];
+                check(m["movement_retries"] == (accepted ? 0 : 1) &&
+                          m["movement_presses"] == (accepted ? 1 : 2) &&
+                          m["movement_releases"] == m["movement_presses"] && m["unnecessary_releases"] == 0 &&
+                          m["observed_progress_px"] > 45 && m["reversals_over_120_deg"] == 0,
+                      "drag recovery dt=" + std::to_string(dt) + " " + m.dump());
+                if (!accepted) {
+                    auto &e = out["touches"];
+                    check(e[2]["action"] == 1 && e[3]["action"] == 0 && e[4]["action"] == 2 &&
+                              e[2]["time"] < e[3]["time"] && e[3]["time"] < e[4]["time"],
+                          "regrab must release, press, then drag");
+                }
+            }
+    auto input = load("tests/replays/respawn_drag.json");
+    auto out = replayTrace(input, cfg);
+    const auto &f = out["frames"];
+    check(f[3]["movement_status"] == "reacquiring" && f[3]["joystick_pending"] == true &&
+              f[6]["movement_status"] == "hud gap" && f[6]["joystick_held"] == true &&
+              f[6]["actions"].empty() && f[6]["touch_range"][0] == f[6]["touch_range"][1],
+          "weak HUD may bridge only existing movement");
+    auto blink = input["frames"][6];
+    for (auto event : {"pause", "stop", "generation", "disconnect", "respawn", "exit", "cancel", "blink"})
+        for (double offset : {.01, .021}) {
+            auto interrupted = input;
+            auto &seq = interrupted["frames"];
+            seq.erase(seq.begin() + 4, seq.end());
+            J last = {{"event", event}};
+            if (string(event) == "exit")
+                last = {{"state", "lobby_menu"}};
+            if (string(event) == "cancel") {
+                last = seq[1];
+                last["player_health"] = .31;
+            }
+            if (string(event) == "blink")
+                last = blink;
+            last["t"] = .19 + offset;
+            seq.push_back(last);
+            seq.push_back({{"t", .51}, {"event", "drop"}});
+            const auto checked = replayTrace(interrupted, cfg);
+            for (auto &e : checked["touches"])
+                check(e["time"] <= last["t"], "deferred movement leaked after " + string(event));
+            check(checked["metrics"]["movement_presses"] == checked["metrics"]["movement_releases"],
+                  "unbalanced regrab");
+        }
+    auto repeated = input;
+    auto &seq = repeated["frames"];
+    seq.erase(seq.begin() + 7, seq.end());
+    for (auto t : {.46, .52, .62}) {
+        blink["t"] = t;
+        seq.push_back(blink);
+    }
+    auto faded = replayTrace(repeated, cfg);
+    check(faded["frames"][8]["joystick_held"] == false && faded["frames"].back()["joystick_pending"] == false,
+          "bad HUD kept movement alive");
+    input["frames"][6]["tiles"] = J::array({J::array({"water", 900, 420, 1020, 463})});
+    check(replayTrace(input, cfg)["frames"][6]["joystick_held"] == false, "blind movement into water");
+    std::cout << "Regrab: 12 time/camera cases, 16 interrupted gestures and HUD gaps OK\n";
+}

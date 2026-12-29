@@ -1,0 +1,14 @@
+{
+  "brawler":"shelly","style":"default_up.pyla","diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","tiles":[],"units":[["player",960,540]]},
+    {"t":0.05,"state":"match","tiles":[],"units":[["player",960,540]],"centered_movement":true},
+    {"t":0.12,"state":"match","tiles":[],"units":[["player",960,540]],"centered_movement":true},
+    {"t":0.19,"state":"match","tiles":[],"units":[["player",960,540]],"centered_movement":true},
+    {"t":0.26,"state":"match","tiles":[],"units":[["player",960,522]]},
+    {"t":0.34,"state":"match","tiles":[],"units":[["player",960,500]],"centered_movement":true},
+    {"t":0.4,"state":"unknown","battle_hud":false,"movement_hud":true,"units":[["player",960,490],["enemy",1220,540]],"player_health":0.77,"super_ready":true},
+    {"t":0.48,"state":"match","tiles":[],"units":[["player",960,478]]},
+    {"t":0.55,"event":"stop"}
+  ]
+}

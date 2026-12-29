@@ -110,6 +110,8 @@ Scene observations(const J &f) {
                                          "buffie"};
     check(states.contains(s.state), "unknown screen '" + s.state + "'");
     s.battleHud = flag(f, "battle_hud", s.state == "match");
+    s.movementHud = flag(f, "movement_hud");
+    s.centeredMovement = flag(f, "centered_movement");
     s.ammoEmpty = flag(f, "ammo_empty");
     if (f.contains("player_health") && !f.at("player_health").is_null())
         s.playerHealth = number(f.at("player_health"), 0, 1, "player_health");
@@ -122,7 +124,8 @@ Scene observations(const J &f) {
                                         "enemy_spawnable", "ignored_spawnable", "ball",  "box",
                                         "power_cube",      "teammate_indicator"};
     for (auto &u : arrayField(f, "units", 128)) {
-        check(u.is_array() && u.size() >= 3 && u.size() <= 5, "units must contain [kind,x,y,confidence?,health?]");
+        check(u.is_array() && u.size() >= 3 && u.size() <= 5,
+              "units must contain [kind,x,y,confidence?,health?]");
         check(u.at(0).is_string(), "unit kind must be a string");
         string kind = u.at(0);
         check(kinds.contains(kind), "unknown unit '" + kind + "'");
@@ -171,7 +174,7 @@ struct Sample {
     double time, delay, sendDelay;
     uint64_t generation;
     std::optional<uint64_t> frame;
-    std::optional<V> destination;
+    std::optional<V> destination, safeStep;
     V shift{};
     string event;
     fs::path image;
@@ -216,8 +219,12 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "generation",
                    "delay_ms",
                    "send_delay_ms",
-                   "state", "mode",
+                   "state",
+                   "mode",
                    "battle_hud",
+                   "centered_movement",
+                   "movement_hud",
+                   "safe_step",
                    "player_health",
                    "ammo_empty",
                    "super_ready",
@@ -227,7 +234,8 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "ball",
                    "ball_game",
                    "carrying_ball",
-                   "own_goal", "enemy_goal",
+                   "own_goal",
+                   "enemy_goal",
                    "projectiles",
                    "gas",
                    "tiles",
@@ -236,10 +244,18 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "camera_shift",
                    "destination"});
         sample.scene = observations(f);
+        if (f.contains("safe_step")) {
+            sample.safeStep = point(f.at("safe_step"), "safe_step", true);
+            auto player = sample.scene.get("player");
+            check(player && !sample.scene.terrain.empty() && len(*sample.safeStep) > 1 &&
+                      !sample.scene.blocked(player->p, player->p + *sample.safeStep),
+                  "safe_step requires a passable segment from a visible player");
+        }
     }
     return sample;
 }
 struct MotionStats {
+    int labelled = 0, avoidable = 0, unnecessary = 0, heldStill = 0, retries = 0;
     int turns = 0, reversals = 0, changes = 0, moves = 0;
     double seconds = 0, progress = 0;
     V last{};
@@ -251,6 +267,10 @@ struct MotionStats {
         distance.reset();
     }
     void add(const Decision &d, const Scene &scene, const Sample &sample, double dt) {
+        if (sample.safeStep) {
+            ++labelled;
+            avoidable += len(d.move) <= 1;
+        }
         if (len(d.move) > 1) {
             auto next = norm(d.move, 1);
             ++moves;
@@ -276,6 +296,11 @@ struct MotionStats {
     }
     J json() const {
         return {{"moving_frames", moves},
+                {"safe_route_frames", labelled},
+                {"avoidable_pauses", avoidable},
+                {"stationary_held_frames", heldStill},
+                {"movement_retries", retries},
+                {"unnecessary_releases", unnecessary},
                 {"turns_over_30_deg", turns},
                 {"reversals_over_120_deg", reversals},
                 {"turns_per_second", seconds > 0 ? turns / seconds : 0.},
@@ -311,6 +336,8 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
     detail["perception"] = {{"screen", s.state},
                             {"mode", s.mode},
                             {"controls_observed", s.battleHud},
+                            {"movement_hud", s.movementHud},
+                            {"centered_movement", s.centeredMovement},
                             {"hud_confirmed", s.state == "match" && s.battleHud},
                             {"units", std::move(units)},
                             {"projectiles", std::move(shots)},
@@ -416,6 +443,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             const double received = t - age;
             Decision d;
             auto &s = sample.scene;
+            const auto touchesBefore = events.size();
             advance(t);
             brain.syncCharge(timeline.interruptedCharge);
             if (sample.generation > generation) {
@@ -476,13 +504,20 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 }
                 if (flow.state == "match" && s.get("player")) {
                     d = brain.decide(s, received, script, name, info, opts, sample.shift, sample.delay);
-                    brain.recoverMovement(s, d, received);
+                    brain.recoverMovement(s, d, received, sample.shift);
                     stats.add(d, s, sample, dt);
                 } else {
                     flow.interrupt(brain, s, received, d);
                     stats.reset();
                 }
+                const int prevUps = ups;
                 timeline.submit(d, received, generation, t, generation, record);
+                if (len(d.move) > 1 && ups > prevUps) {
+                    if (d.regrabMovement && d.stationary)
+                        ++stats.retries;
+                    else
+                        ++stats.unnecessary;
+                }
             }
             timeline.tick(t, generation, record);
             brain.syncCharge(timeline.interruptedCharge);
@@ -494,6 +529,22 @@ J replayTrace(const J &content, const J &cfg, bool step) {
             detail["attack_guard"] = d.protectAttack;
             detail["cancel_kick"] = d.cancelKick;
             detail["regrab_movement"] = d.regrabMovement;
+            const bool held = timeline.controls.active.contains(1);
+            const bool pending =
+                std::ranges::any_of(timeline.controls.pending, [](const Event &e) { return e.pointer == 1; });
+            stats.heldStill += held && d.stationary;
+            detail["joystick_held"] = held;
+            detail["joystick_pending"] = pending;
+            detail["touch_range"] = J::array({touchesBefore, events.size()});
+            detail["movement_status"] = d.regrabMovement && pending      ? "reacquiring"
+                                        : d.input == InputIntent::bridge ? "hud gap"
+                                        : d.reason.starts_with("stale") || d.reason == "old frame" ? "expired"
+                                        : d.reason == "no safe route"                              ? "blocked"
+                                        : d.healing && len(d.move) <= 1 ? "healing pause"
+                                        : held && d.stationary          ? "stationary with joystick"
+                                        : held                          ? "joystick held"
+                                        : pending                       ? "pending"
+                                                                        : "released";
             detail["healing"] = d.healing;
             detail["generation"] = generation;
             detail["age_ms"] = age * 1000;
@@ -516,6 +567,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     metrics["touches"] = events.size();
     metrics["movement_presses"] = downs;
     metrics["movement_releases"] = ups;
+    metrics["unnecessary_release_fraction"] = ups ? double(stats.unnecessary) / ups : 0.;
     metrics["movement_timeouts"] = timeline.timeouts;
     metrics["ball_kicks"] = kicks;
     metrics["ball_clearances"] = clearances;
@@ -567,7 +619,8 @@ J compareReplay(const J &reference, const J &actual) {
                         mismatch = true;
                         break;
                     }
-                for (auto key : {"attack_guard", "cancel_kick", "waited_for_ammo"})
+                for (auto key : {"attack_guard", "cancel_kick", "waited_for_ammo", "regrab_movement",
+                                 "movement_status", "joystick_held", "joystick_pending"})
                     if (left[i].contains(key) && right[i].contains(key) &&
                         !equivalent(left[i].at(key), right[i].at(key)))
                         mismatch = true;
