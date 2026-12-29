@@ -130,6 +130,7 @@ J benchmark(const J &cfg, int loops) {
     GetProcessHandleCount(GetCurrentProcess(), &handles);
     return {{"source", "docs/debug_view.png"},
             {"provider", vision.providers},
+            {"selection",vision.selection},
             {"ui", true},
             {"live", false},
             {"cold_ms", cold},

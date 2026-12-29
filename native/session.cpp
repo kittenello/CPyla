@@ -361,11 +361,13 @@ struct Session {
                 {
                     lock_guard lock(mx);
                     stat["models"] = v.providers;
+                    stat["provider_selection"] = v.selection;
                     stat["effective_max_age_ms"] = native.at("max_age_ms");
                 }
                 Brain brain;
                 Flow flow;
                 uint64_t prev = 0;
+                bool fallbackReported = false;
                 double start = now(), lastChange = start, missing = start, queueCompletedAt = -1;
                 cv::Mat last, background;
                 Device device{serial, gen};
@@ -408,6 +410,10 @@ struct Session {
                         if (now() - lastChange > cfg["timers"].value("frozen_screen_restart", 60.))
                             throw runtime_error("Static video");
                         auto s = v.run(rgb, f.received);
+                        if (!fallbackReported && v.selection.contains("runtime_fallback")) {
+                            report({{"models",v.providers},{"provider_selection",v.selection}});
+                            fallbackReported = true;
+                        }
                         if (gen != prev || paused || stop.stop_requested())
                             return release;
                         if ((now() - f.received) * 1000 > cfg["native"].value("max_age_ms", 180)) {

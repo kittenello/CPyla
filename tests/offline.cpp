@@ -260,6 +260,7 @@ void ballContracts();
 void terrainContracts();
 void continuityTests(const J &cfg);
 void modeTests(const J &cfg);
+void providerTests();
 void offlineTests() {
     const auto buttons = settings("cfg").at("buttons");
     Controls spawn{buttons};
@@ -296,5 +297,6 @@ void offlineTests() {
     terrainContracts();
     continuityTests(cfg);
     modeTests(cfg);
+    providerTests();
     std::cout << "Replay contracts OK\n";
 }

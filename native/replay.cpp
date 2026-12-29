@@ -321,6 +321,8 @@ J selfTest(const J &cfg) {
     check(trace.at("history").size() == 1 && !trace["touches"].empty(), "Replay failed");
     return {{"ok", true},
             {"models", v.providers},
+            {"provider_selection", v.selection},
+            {"replay_provider_selection", trace.at("provider_selection")},
             {"detections", counts},
             {"timing_ms", s.timing},
             {"replay_actions", trace["touches"].size()},

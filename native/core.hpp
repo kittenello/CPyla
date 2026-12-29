@@ -128,9 +128,11 @@ ObjectivePlan planObjective(const Scene &scene, V from, double range, bool indir
 struct Vision {
     struct Impl;
     std::shared_ptr<Impl> impl;
-    J providers = J::object();
+    J providers = J::object(), selection = J::object();
     explicit Vision(const J &settings);
     Scene run(const cv::Mat &rgb, double t, bool ui = true);
+  private:
+    Scene runFrame(const cv::Mat &rgb, double t, bool ui);
 };
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);

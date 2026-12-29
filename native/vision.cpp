@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include "spawn_health.hpp"
 #include "terrain.hpp"
+#include "providers.hpp"
 #include <future>
 #include <onnxruntime_cxx_api.h>
 
@@ -89,7 +90,7 @@ struct Net {
             session = Ort::Session(env, bytes.data(), bytes.size(), opt);
             provider = p;
         };
-        if (ep == "auto" || ep == "gpu")
+        if (ep == "gpu")
             ep = "DirectML";
         try {
             create(ep);
@@ -881,15 +882,51 @@ struct Vision::Impl {
     vector<Pattern> patterns;
     vector<ModeIcon> modeIcons;
     string lobbyMode;
+    string calibrationKey;
     J cfg;
     std::array<bool, 3> previousAbilities{};
     double previousBattleFrame = -1;
 };
+static ProviderSelector providerSelector;
+
 Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
     impl->cfg = cfg;
     auto ep = cfg["general"].value("cpu_or_gpu", "auto");
     bool player = false, terrain = false;
     auto reg = load("models/registry.json");
+    vector<std::shared_ptr<Net>> warmed;
+    if (ep == "auto") {
+        const auto available = Ort::GetAvailableProviders();
+        const auto active = local() / "models" / "active.json";
+        DWORD_PTR mask = 0, systemMask = 0;
+        GetProcessAffinityMask(GetCurrentProcess(), &mask, &systemMask);
+        const J signature = J::array({reg, fs::exists(active) ? load(active) : J(nullptr), available, mask,
+                                      cfg.at("native"), cfg.at("bot"), cfg.at("buttons"), cfg.at("lobby"),
+                                      cfg.at("general").value("used_threads", J("auto"))});
+        impl->calibrationKey = hash256(signature.dump());
+        cv::Mat sample;
+        selection = providerSelector.select(ep, impl->calibrationKey, available, [&](const string &name) {
+            if (sample.empty())
+                sample = picture("docs/debug_view.png");
+            auto options = cfg;
+            options["general"]["cpu_or_gpu"] = name;
+            auto probe = std::make_shared<Vision>(options);
+            warmed.insert(warmed.end(), probe->impl->nets.begin(), probe->impl->nets.end());
+            return ProviderProbe{probe->providers, [probe, sample, i = 0]() mutable {
+                                     const double start = now();
+                                     auto scene = probe->runFrame(sample, ++i * .1, true);
+                                     const double ms = (now() - start) * 1000;
+                                     check(scene.battleHud && scene.get("player") && !scene.terrain.empty(),
+                                           "incomplete match observation during calibration");
+                                     return ms;
+                                 }};
+        });
+        ep = selection.at("selected").get<string>();
+    } else {
+        check(ep == "cpu" || ep == "gpu" || ep == "DirectML" || ep == "cuda" || ep == "tensorrt",
+              "unknown provider: " + ep);
+        selection = providerSelector.select(ep, {}, {}, {});
+    }
     for (auto &m : reg) {
         string id = m.at("id");
         if (m.at("handler") == "unused")
@@ -911,6 +948,17 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
         }
     }
     check(player && terrain, "Missing mandatory registry entry");
+    const int cpuModels =
+        std::ranges::count_if(impl->nets, [](const auto &net) { return net->provider == "cpu"; });
+    selection["cpu_models"] = cpuModels;
+    selection["mixed"] = cpuModels > 0 && cpuModels < impl->nets.size();
+    if (ep != "cpu" && cpuModels == impl->nets.size()) {
+        selection["fallback"] = "accelerator unavailable";
+        selection["selected"] = "cpu";
+        if (!impl->calibrationKey.empty())
+            providerSelector.invalidate(impl->calibrationKey);
+    }
+    warmed.clear();
     auto first = std::ranges::find_if(impl->nets,
                                       [](const auto &net) { return net->meta["id"] == "mainInGameModel"; });
     std::rotate(impl->nets.begin(), first, std::next(first));
@@ -966,6 +1014,25 @@ Vision::Vision(const J &cfg) : impl(std::make_shared<Impl>()) {
     }
 }
 Scene Vision::run(const cv::Mat &rgb, double t, bool ui) {
+    try {
+        return runFrame(rgb, t, ui);
+    } catch (const Ort::Exception &error) {
+        if (selection.at("selected") == "cpu")
+            throw;
+        if (!impl->calibrationKey.empty())
+            providerSelector.invalidate(impl->calibrationKey);
+        auto cpu = impl->cfg;
+        cpu["general"]["cpu_or_gpu"] = "cpu";
+        Vision fallback(cpu);
+        fallback.impl->lobbyMode = impl->lobbyMode;
+        fallback.selection["requested"] = selection.at("requested");
+        fallback.selection["runtime_fallback"] = error.what();
+        *this = std::move(fallback);
+        return runFrame(rgb, t, ui);
+    }
+}
+
+Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
     auto &v = *impl;
     auto &b = v.cfg.at("bot");
     Scene s;

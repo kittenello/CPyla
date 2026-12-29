@@ -731,8 +731,11 @@ J replayTrace(const J &content, const J &cfg, bool step) {
     metrics["movement_timeouts"] = timeline.timeouts;
     metrics["ball_kicks"] = kicks;
     metrics["ball_clearances"] = clearances;
-    return {{"frames", std::move(result)},   {"touches", std::move(events)}, {"metrics", metrics},
-            {"history", data.at("history")}, {"queue", data.at("queue")},    {"live", false}};
+    J out = {{"frames", std::move(result)},   {"touches", std::move(events)}, {"metrics", metrics},
+             {"history", data.at("history")}, {"queue", data.at("queue")},    {"live", false}};
+    if (vision)
+        out["provider_selection"] = vision->selection;
+    return out;
 }
 J replay(fs::path file, const J &cfg, bool step) {
     try {
