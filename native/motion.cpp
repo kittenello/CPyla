@@ -216,13 +216,13 @@ static V findCover(const Scene &scene, V from, V preferred, double range) {
     return best;
 }
 
-static bool headsToGoal(const Scene &scene, V from, V step) {
-    if (scene.ownGoal) {
-        const auto toGoal = *scene.ownGoal - from;
+bool Scene::headsToGoal(V from, V step) const {
+    if (ownGoal) {
+        const auto toGoal = *ownGoal - from;
         if (toGoal.dot(step) > 0 && len(step - toGoal) + 1 < len(toGoal))
             return true;
     }
-    return scene.ballGame && from.y >= 660 && step.y > 1;
+    return ballGame && from.y >= 660 && step.y > 1;
 }
 
 static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V previous, double t,
@@ -263,7 +263,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
     if (initial.score < 15)
         return {};
     const auto safeStep = [&](V step) {
-        if (carrying && headsToGoal(scene, from, step))
+        if (carrying && scene.headsToGoal(from, step))
             return false;
         auto at = from + step;
         if (at.x < 22 || at.x >= 1898 || at.y < 22 || at.y >= 1058)
@@ -528,114 +528,6 @@ void Brain::suspend(double t, bool inMatch) {
     evadeUntil = 0;
 }
 
-V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred, double t, V camera, double frameAge) {
-    const double dt = t - projectileAt;
-    const bool continuous = projectileAt >= 0 && dt >= .015 && dt <= .24;
-    vector<bool> used(projectileTracks.size());
-    vector<ProjectileTrack> next;
-    for (const auto &sample : scene.projectiles) {
-        ProjectileTrack track{sample};
-        size_t best = projectileTracks.size();
-        double cost = INFINITY;
-        if (continuous) {
-            for (size_t i = 0; i < projectileTracks.size(); ++i) {
-                const auto &prior = projectileTracks[i];
-                const V offset = sample.point - prior.sample.point - camera;
-                const double speed = len(offset) / dt;
-                if (used[i] || speed < 265 || speed > 1900)
-                    continue;
-                const V direction = norm(offset, 1);
-                if (std::abs(sample.axis.dot(direction)) < .66 ||
-                    std::abs(prior.sample.axis.dot(direction)) < .66 ||
-                    (prior.observations > 1 && norm(prior.velocity, 1).dot(direction) < .88))
-                    continue;
-                const double error = prior.observations > 1 ? len(prior.velocity * dt - offset) : len(offset) * .2;
-                if (error < cost && error <= 45) {
-                    cost = error;
-                    best = i;
-                }
-            }
-        }
-        if (best < projectileTracks.size()) {
-            used[best] = true;
-            const auto &prior = projectileTracks[best];
-            const V velocity = (sample.point - prior.sample.point - camera) / dt;
-            track.velocity = prior.observations > 1 ? .7 * velocity + .3 * prior.velocity : velocity;
-            track.observations = std::min(prior.observations + 1, 8);
-            const V direction = norm(track.velocity, 1);
-            double enemyOrigin = INFINITY, allyOrigin = INFINITY;
-            for (const auto &u : scene.units) {
-                if (u.kind != "enemy" && u.kind != "teammate")
-                    continue;
-                const V offset = u.p - sample.point;
-                const double along = offset.dot(direction);
-                const double across = std::abs(offset.cross(direction));
-                if (along > 10 || along < -760 || across >= 85)
-                    continue;
-                double &origin = u.kind == "enemy" ? enemyOrigin : allyOrigin;
-                origin = std::min(origin, across + .06 * std::abs(along));
-            }
-            track.fromEnemy = prior.fromEnemy || enemyOrigin + 15 < allyOrigin;
-            track.fromAlly = prior.fromAlly || allyOrigin + 15 < enemyOrigin;
-        }
-        next.push_back(track);
-    }
-    projectileAt = t;
-    projectileTracks = std::move(next);
-
-    const double lag = std::clamp(frameAge + .018, .018, .22);
-    vector<std::pair<V, V>> threats;
-    for (const auto &track : projectileTracks) {
-        if (track.observations < 3 || (!track.fromEnemy && (track.fromAlly || track.observations < 5)))
-            continue;
-        const V atDelivery = track.sample.point + track.velocity * lag;
-        const V relative = atDelivery - player.p - player.velocity * lag;
-        if (len(relative) > 400 || relative.dot(track.velocity) >= 0 ||
-            scene.blocked(track.sample.point, player.p, true))
-            continue;
-        threats.emplace_back(relative, track.velocity);
-    }
-    const auto danger = [&](V movement) {
-        double risk = 0;
-        const V running = norm(movement, 305);
-        for (const auto &[distance, velocity] : threats) {
-            const V relative = velocity - running;
-            const double speedSquared = relative.dot(relative);
-            if (speedSquared < 1)
-                continue;
-            const double closest = -distance.dot(relative) / speedSquared;
-            if (closest >= 0 && closest <= .48)
-                risk = std::max(risk, (56 - len(distance + relative * closest)) * (1 - closest));
-        }
-        return risk;
-    };
-    const double initial = danger(preferred);
-    if (initial < 9) {
-        if (t < evadeUntil && len(evadeDirection) > 1 && !scene.blocked(player.p, player.p + evadeDirection) &&
-            danger(evadeDirection) < 9)
-            return evadeDirection;
-        return {};
-    }
-    V dodge;
-    double best = initial - 6;
-    for (int i = 0; i < 12; ++i) {
-        const double angle = i * (CV_PI / 6);
-        const V step = V(std::cos(angle), std::sin(angle)) * 96;
-        if (scene.blocked(player.p, player.p + step))
-            continue;
-        const double risk = danger(step) - 3 * norm(step, 1).dot(norm(preferred, 1)) -
-                            (t < evadeUntil ? 2 * norm(step, 1).dot(norm(evadeDirection, 1)) : 0);
-        if (risk < best) {
-            best = risk;
-            dodge = step;
-        }
-    }
-    if (len(dodge) > 1) {
-        evadeUntil = t + .17;
-        evadeDirection = dodge;
-    }
-    return dodge;
-}
 
 Decision Brain::playBall(const Scene &scene, const Object &player, double t) {
     Decision d;

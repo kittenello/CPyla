@@ -1,0 +1,11 @@
+{
+  "brawler":"shelly", "style":"default_up.pyla", "diagnostics":true,
+  "frames":[
+    {"t":0,"state":"match","units":[["player",960,540]]},
+    {"t":0.06,"state":"match","camera_shift":[0,0],"delay_ms":40,"units":[["player",960,540],["enemy",960,190]],"tiles":[],"projectiles":[{"point":[960,240],"axis":[0,-1],"side":"enemy"},{"point":[876,324],"axis":[1,0],"side":"ally"},{"point":[1005,240],"axis":[0,1],"side":"enemy"}]},
+    {"t":0.12,"state":"match","camera_shift":[12,0],"delay_ms":40,"units":[["player",972,540],["enemy",972,190]],"tiles":[],"projectiles":[{"point":[1017,282],"axis":[0,1],"side":"enemy"},{"point":[930,324],"axis":[1,0],"side":"ally"},{"point":[972,282],"axis":[0,-1],"side":"enemy"}]},
+    {"t":0.18,"state":"match","camera_shift":[12,0],"delay_ms":40,"units":[["player",984,540],["enemy",984,190]],"tiles":[],"projectiles":[{"point":[984,324],"axis":[0,-1],"side":"enemy"},{"point":[984,324],"axis":[1,0],"side":"ally"},{"point":[1029,324],"axis":[0,1],"side":"enemy"}]},
+    {"t":0.24,"state":"match","camera_shift":[12,0],"delay_ms":40,"units":[["player",996,540],["enemy",996,190]],"tiles":[],"projectiles":[{"point":[1041,366],"axis":[0,1],"side":"enemy"},{"point":[1038,324],"axis":[1,0],"side":"ally"},{"point":[996,366],"axis":[0,-1],"side":"enemy"}]},
+    {"t":0.3,"state":"match","camera_shift":[12,0],"delay_ms":40,"units":[["player",1008,540],["enemy",1008,190]],"tiles":[],"projectiles":[{"point":[1008,408],"axis":[0,-1],"side":"enemy"},{"point":[1092,324],"axis":[1,0],"side":"ally"},{"point":[1053,408],"axis":[0,1],"side":"enemy"}]}
+  ]
+}
