@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include <cstring>
 V Transform::screen(V p) const {
     double a = p.x / 1920, b = p.y / 1080;
     for (int k = 0; k < rotation; k++) {
@@ -24,7 +25,10 @@ bool Scene::nearTile(V point, Tile tile, double radius) const {
     const cv::Rect area(cv::Point(cvFloor((point.x - radius) * sx), cvFloor((point.y - radius) * sy)),
                         cv::Point(cvCeil((point.x + radius) * sx) + 1, cvCeil((point.y + radius) * sy) + 1));
     const auto crop = area & cv::Rect(0, 0, terrain.cols, terrain.rows);
-    return !crop.empty() && cv::countNonZero(terrain(crop) == int(tile)) > 0;
+    for (int y = crop.y; y < crop.y + crop.height; ++y)
+        if (std::memchr(terrain.ptr(y) + crop.x, int(tile), crop.width))
+            return true;
+    return false;
 }
 static bool solidTile(Tile c, bool shot, bool avoidGas) {
     return c == Tile::wall || c == Tile::indestructibleWall || c == Tile::outOfBounds || c == Tile::unknown ||
@@ -491,6 +495,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         size_t i, j;
     };
     vector<Pair> pairs;
+    pairs.reserve(std::min<size_t>(64, s.units.size() * last.size()));
     for (auto &u : s.units) {
         u.cubeAt = u.cubes >= 0 ? t : -1;
         u.id = 0;
@@ -551,8 +556,9 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         auto v = (u.p - l.p - shift) / (t - l.seen);
         if (len(v) > 1100)
             v = norm(v, 1100);
-        const bool reversed = len(v) > 65 && len(l.velocity) > 65 &&
-                              norm(v, 1).dot(norm(l.velocity, 1)) < -.5;
+        const bool reversed =
+            len(v) > 65 && len(l.velocity) > 65 &&
+            norm(v, 1).dot(norm(l.velocity, 1)) < (s.mode.ends_with("showdown") ? .25 : -.5);
         u.predictable = t - l.seen <= .21 && !reversed;
         u.velocity = smooth && v.dot(l.velocity) > 0 && u.predictable ? v * .65 + l.velocity * .35 : v;
     }
@@ -951,30 +957,47 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         d.protectAttack = true;
         hold = -1;
     }
+    const bool predictive =
+        opts.value("predictive_aim", false) && s.cameraReliable && !lob && range > 256 && charge <= 0;
+    const bool compensated = opts.value("camera_compensation", false);
+    const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
+    double projectileSpeed = 0;
     const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
         const auto offset = unit.p - me;
         const auto distance = len(offset);
         if (distance < 1 || !currentLineClear)
             return {};
         const auto direct = distance <= range ? std::optional<V>(offset) : std::nullopt;
-        if (!opts.value("predictive_aim", false) || !unit.predictable || !s.cameraReliable || lob ||
-            range <= 256 || distance <= 40 || charge > 0)
+        if (!predictive || distance <= 40)
             return direct;
-        double speed = opts.value("pixels_per_second", 1500.);
-        if (info.value("attack_projectile_speed_unit", "") == "px/s" &&
-            parameter("attack_projectile_speed") > 0)
-            speed = parameter("attack_projectile_speed");
-        if (opts.contains("speeds") && opts["speeds"].contains(name) && opts["speeds"][name].is_number() &&
-            opts["speeds"][name].get<double>() > 0)
-            speed = opts["speeds"][name].get<double>();
-        const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
-        const bool cameraCompensated = opts.value("camera_compensation", false);
-        const V atFiring = cameraCompensated ? offset - p->velocity * latency : offset;
-        const V velocity = cameraCompensated ? unit.velocity : unit.velocity - p->velocity;
+        if (!unit.predictable) {
+            if (s.mode.ends_with("showdown") && script.commands.empty() && distance > range * .67 &&
+                len(unit.velocity) > 100 && unit.health.value_or(1) > .25)
+                return {};
+            return direct;
+        }
+        if (!projectileSpeed) {
+            double speed = opts.value("pixels_per_second", 1500.);
+            if (info.value("attack_projectile_speed_unit", "") == "px/s" &&
+                parameter("attack_projectile_speed") > 0)
+                speed = parameter("attack_projectile_speed");
+            if (opts.contains("speeds") && opts["speeds"].contains(name) &&
+                opts["speeds"][name].is_number() && opts["speeds"][name].get<double>() > 0)
+                speed = opts["speeds"][name].get<double>();
+            projectileSpeed = speed;
+        }
+        const V origin = compensated ? p->velocity * latency : V{};
+        const V atFiring = offset - origin;
+        const V velocity = compensated ? unit.velocity : unit.velocity - p->velocity;
         if (distance > range && (distance > range + 95 || offset.dot(velocity) >= 0))
             return {};
-        auto aim = intercept(atFiring, velocity, speed, latency, range);
-        if (!aim || s.blocked(me, me + *aim, true) || screened(s, me, *aim, unit))
+        auto aim = intercept(atFiring, velocity, projectileSpeed, latency, range);
+        if (!aim)
+            return {};
+        const auto impact = me + origin + *aim;
+        if (s.mode.ends_with("showdown") && len(impact - unit.p) > 12 && s.blocked(unit.p, impact, true))
+            return {};
+        if (s.blocked(me + origin, impact, true) || screened(s, me + origin, *aim, unit))
             return {};
         return aim;
     };
