@@ -71,6 +71,66 @@ void combatContracts() {
         const auto stale = brain.decide(scene, 1.55, smart, "colt", colt, cfg);
         check(stale.reason != "watching predicted corner exit", "expire the hidden target");
     }
+    {
+        auto decide = [&](Brain &brain, Scene &scene, double t, const string &name) {
+            scene.mode = "solo_showdown";
+            return brain.decide(scene, t, smart, name, catalog.at(name), cfg);
+        };
+        Brain brain;
+        auto scene = duel(280);
+        scene.units[1].health = .78;
+        check(has(decide(brain, scene, 1., "colt"), "attack"), "start damage observation");
+        scene.units[1].health = .50;
+        check(decide(brain, scene, 1.23, "colt").estimatedAttacks == 0, "one drop is insufficient");
+        scene.units[1].health = .22;
+        scene.super = scene.hyper = scene.gadget = true;
+        const auto finish = decide(brain, scene, 1.46, "colt");
+        check(finish.estimatedAttacks == 1 && std::abs(finish.damageFraction - .28) < .001 &&
+                  finish.actions == vector<string>{"attack"},
+              "save abilities for an observed one-attack finish");
+        scene.units[1].shielded = true;
+        check(decide(brain, scene, 1.65, "colt").estimatedAttacks == 0, "shield invalidates damage estimate");
+        Brain contested;
+        scene = duel(280);
+        scene.units[1].health = .8;
+        decide(contested, scene, 1., "colt");
+        scene.units[1].health = .5;
+        decide(contested, scene, 1.23, "colt");
+        scene.units.push_back({"teammate", {1120, 440}});
+        scene.units[1].health = .2;
+        check(!decide(contested, scene, 1.46, "colt").estimatedAttacks, "do not attribute ally damage");
+        Brain shell;
+        scene = duel(390);
+        scene.super = scene.hyper = true;
+        check(!has(decide(shell, scene, 1., "shelly"), "super"), "save shelly super at range");
+        scene.units[1].p = {1150, 540};
+        auto burst = decide(shell, scene, 1.2, "shelly");
+        check(has(burst, "super") && has(burst, "hypercharge"), "close shelly burst");
+        Brain sniper;
+        scene = duel(390);
+        check(decide(sniper, scene, 1., "piper").move.x < 0, "piper keeps distance");
+        Brain support;
+        scene = duel(410);
+        scene.super = true;
+        scene.mode = "duo_showdown";
+        scene.units[1].kind = "teammate";
+        scene.units[1].health = .30;
+        const auto heal = support.decide(scene, 1., smart, "poco", catalog.at("poco"), cfg);
+        check(has(heal, "super") && heal.superAim.x > 90, "aim poco healing at wounded teammate");
+        Brain critical;
+        scene.playerHealth = .24;
+        auto rescue = critical.decide(scene, 1., smart, "poco", catalog.at("poco"), cfg);
+        Controls controls{full.at("buttons")};
+        controls.apply(rescue, 1.);
+        check(rescue.healing &&
+                  std::ranges::any_of(controls.pending,
+                                      [](const Event &e) { return e.pointer == 3 && e.action == 0; }),
+              "healing retreat allows poco support input");
+        Brain leap;
+        scene = duel(385);
+        scene.super = scene.ammoEmpty = true;
+        check(!has(decide(leap, scene, 1., "edgar"), "super"), "do not jump with empty ammo");
+    }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
     check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&
