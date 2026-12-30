@@ -29,6 +29,19 @@ void modeTests(const J &cfg) {
     mate.health = .2;
     check(battle("duo_showdown", {player, mate, foe}).reason == "supporting wounded teammate",
           "rescue partner");
+    Scene closing;
+    closing.mode = "solo_showdown";
+    closing.terrain = cv::Mat1b::zeros(360, 640);
+    closing.units = {player};
+    cv::rectangle(closing.terrain, {213, 120}, {250, 240}, int(Tile::gas), cv::FILLED);
+    cv::rectangle(closing.terrain, {344, 165}, {372, 195}, int(Tile::bush), cv::FILLED);
+    closing.gas = {1, 0};
+    Brain survivor;
+    auto hide = survivor.decide(closing, 1., Script{"universal_smart"}, "elprimo",
+                                load("cfg/brawlers_info.json").at("elprimo"), cfg.at("native"));
+    check(hide.reason == "holding safe showdown ground" && hide.move.x > 0 &&
+              !closing.blocked(player.p, player.p + hide.move),
+          "solo late circle cover");
     const auto knockout = replay("tests/replays/knockout.json", cfg);
     auto &team = knockout.at("frames");
     check(team[1]["reason"] == "regrouping in knockout" && vec(team[1]["move"]).x < -350 &&

@@ -1438,8 +1438,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (objectives && showdown && !contestedCube && (adaptiveCombat || follower)) {
             const bool stronger = real && enemy->cubes >= (p->cubes < 0 ? 5 : p->cubes + 3);
             const bool waiting = (duo || trio) && t < protectUntil;
+            const bool lastCircle = s.mode == "solo_showdown" && !enemy && !cube && !crate &&
+                                    s.nearTile(me, Tile::gas, 340) && !s.nearTile(me, Tile::gas, 90) &&
+                                    !occluded;
             const bool exposed = real && distance < 540 && !s.blocked(me, enemy->p, true);
-            if (waiting || (stronger && exposed && nearbyAllies == 0) ||
+            if (waiting || lastCircle || (stronger && exposed && nearbyAllies == 0) ||
                 (s.mode == "solo_showdown" && nearbyFoes >= 2 && exposed)) {
                 V best;
                 double score = -1e9;
@@ -1450,7 +1453,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         continue;
                     double value = (s.nearTile(goal, Tile::bush) ? 38 : 0) - .08 * len(step);
                     if (s.nearTile(goal, Tile::wall, 65))
-                        value += 18;
+                        value += lob ? 36 : 18;
+                    if (lastCircle) {
+                        if (s.nearTile(goal, Tile::gas, 105))
+                            continue;
+                        const V forward = norm(s.gas, 1);
+                        value += 16 * forward.dot(norm(step, 1));
+                        if (melee && s.nearTile(goal, Tile::bush))
+                            value += 28;
+                        if (longRange && len(forward) > 0 && !s.blocked(goal, goal + forward * 280, true))
+                            value += 20;
+                    }
                     for (auto &u : s.units)
                         if (u.kind == "enemy" && len(u.p - me) < 730) {
                             value += std::min(550., len(goal - u.p)) - std::min(550., len(me - u.p));
@@ -1463,7 +1476,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     }
                 }
                 d.move = best;
-                d.reason = waiting ? "waiting in cover for respawn" : "surviving showdown pressure";
+                d.reason = waiting      ? "waiting in cover for respawn"
+                           : lastCircle ? "holding safe showdown ground"
+                                        : "surviving showdown pressure";
                 escapeUntil = headingAt = -1;
             } else if ((duo || trio) && nearbyFoes <= nearbyAllies + 1) {
                 const Object *help = nullptr, *second = nullptr;
@@ -1608,8 +1623,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
         if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() &&
-            d.reason != "waiting in cover for respawn" && d.reason != "surviving showdown pressure" &&
-            d.reason != "taking cover from multiple enemies" && d.reason != "regrouping in knockout" &&
+            d.reason != "holding safe showdown ground" && d.reason != "waiting in cover for respawn" &&
+            d.reason != "surviving showdown pressure" && d.reason != "taking cover from multiple enemies" &&
+            d.reason != "regrouping in knockout" &&
             d.reason != "seeking cover instead of contesting a cube" &&
             d.reason != "seeking cover for indirect fire" && d.reason != "falling back with the gem lead" &&
             d.reason != "covering the gem carrier" && d.reason != "going around obstacle" &&
