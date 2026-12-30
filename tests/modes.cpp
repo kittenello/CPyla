@@ -56,6 +56,68 @@ void modeTests(const J &cfg) {
         return brain.decide(scene, 1.1, strategy, "colt", info, cfg.at("native"));
     };
     Object player{"player", {960, 540}}, mate{"teammate", {1250, 540}}, foe{"enemy", {1300, 540}};
+    {
+        auto evaluate = [&](Scene scene) {
+            scene.mode = scene.remaining == 2 ? "duo_showdown" : "solo_showdown";
+            scene.terrain = cv::Mat1b::zeros(360, 640);
+            return Brain{}.decide(scene, 1., Script{"universal_smart"}, "colt",
+                                  load("cfg/brawlers_info.json").at("colt"), cfg.at("native"));
+        };
+        Scene duel;
+        duel.units = {player, foe};
+        duel.ammoEmpty = true;
+        const auto retreat = evaluate(duel);
+        check(retreat.move.x < 0 && retreat.reason == "surviving showdown pressure" && len(retreat.aim) == 0,
+              "withdraw on empty ammo");
+        duel.ammoEmpty = false;
+        duel.units[1].cubes = 7;
+        duel.units[1].health = .2;
+        check(evaluate(duel).reason != "surviving showdown pressure", "safe finish despite cube gap");
+        duel.units.push_back({"enemy", {660, 540}});
+        auto crossfire = evaluate(duel);
+        check(crossfire.reason == "surviving showdown pressure" && std::abs(crossfire.move.y) > 70,
+              "escape between opponents");
+        duel.units = {player, {"enemy", {1210, 540}}, {"enemy", {960, 930}}};
+        duel.units.back().health = .2;
+        duel.remaining = 2;
+        check(evaluate(duel).aim.y > 80, "prioritize wounded target in final duel");
+        Scene split;
+        split.units = {player, {"teammate", {610, 540}}, {"power_cube", {1260, 540}}};
+        check(battle("duo_showdown", split.units).move.x < 0, "do not split for a cube");
+        Scene edge;
+        edge.mode = "solo_showdown";
+        edge.units = {player, {"power_cube", {1060, 540}}};
+        edge.terrain = cv::Mat1b::zeros(360, 640);
+        cv::rectangle(edge.terrain, {380, 0}, {639, 359}, int(Tile::gas), cv::FILLED);
+        const auto avoid = Brain{}.decide(edge, 1., Script{"universal_smart"}, "colt",
+                                          load("cfg/brawlers_info.json").at("colt"), cfg.at("native"));
+        check(avoid.move.x < 0 && avoid.reason == "moving ahead of gas",
+              "avoid approaching poison for a pickup");
+        Scene hud;
+        hud.mode = "duo_showdown";
+        cv::Mat screen = cv::Mat::zeros(900, 1600, CV_8UC3);
+        readShowdownHud(screen, hud);
+        check(hud.remaining == -1, "unreadable count stays unknown");
+        cv::rectangle(screen, {244, 40, 6, 6}, cv::Scalar::all(255), cv::FILLED);
+        cv::rectangle(screen, {244, 55, 6, 6}, cv::Scalar::all(255), cv::FILLED);
+        const string two = "11110111110001100110011101111111111";
+        for (int i = 0; i < 35; ++i)
+            if (two[i] == '1')
+                cv::rectangle(screen, {260 + i % 5 * 4, 31 + i / 5 * 5, 4, 5}, cv::Scalar::all(255),
+                              cv::FILLED);
+        readShowdownHud(screen, hud);
+        check(hud.remaining == 2, "read a final showdown");
+        Tracker tracker;
+        Scene turn;
+        turn.mode = "solo_showdown";
+        turn.units = {foe};
+        tracker.update(turn, 1., true, {});
+        turn.units[0].p.x += 24;
+        tracker.update(turn, 1.1, true, {});
+        turn.units[0].p.y += 24;
+        tracker.update(turn, 1.2, true, {});
+        check(!turn.units[0].predictable, "wait for a stable heading after a sharp turn");
+    }
     foe.cubes = 6;
     player.cubes = 1;
     check(battle("solo_showdown", {player, foe}).reason == "surviving showdown pressure",
