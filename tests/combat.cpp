@@ -25,6 +25,83 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(390);
+        auto &foe = scene.units[1];
+        foe.id = 2;
+        foe.reach = 360;
+        CombatForecast model;
+        Decision d;
+        d.move = {0, 100};
+        for (int i = 0; i < 6; ++i)
+            model.observe(scene, scene.units[0], 1. + i * .1, d);
+        model.choose(scene, scene.units[0], foe, 540, 1.5, d);
+        check(d.reason == "baiting a shot" && d.move.x > 0, "feint near known range");
+        foe.lastVolley = 1.6;
+        model.observe(scene, scene.units[0], 1.6, d);
+        model.choose(scene, scene.units[0], foe, 540, 1.6, d);
+        check(d.reason == "withdrawing after feint" && d.move.x < 0, "withdraw on volley");
+        foe.velocity = {-190, 0};
+        for (int i = 0; i < 4; ++i)
+            model.observe(scene, scene.units[0], 1.7 + i * .1, d);
+        model.choose(scene, scene.units[0], foe, 540, 2., d);
+        check(d.enemyStyle == "aggressive", "consistent closing pressure");
+        foe.velocity = {190, 0};
+        for (int i = 0; i < 6; ++i)
+            model.observe(scene, scene.units[0], 2.1 + i * .1, d);
+        model.choose(scene, scene.units[0], foe, 540, 2.6, d);
+        check(d.enemyStyle == "passive", "opponent switches to retreat");
+        foe.velocity = {};
+        for (int i = 0; i < 3; ++i) {
+            double t = 2.7 + .3 * i;
+            model.observe(scene, scene.units[0], t, d);
+            model.fired(foe, me, t);
+            foe.velocity = {0, 170};
+            model.observe(scene, scene.units[0], t + .16, d);
+            foe.velocity = {};
+        }
+        check(model.correction(foe, .32) > 10, "learn repeated lateral dodges after shots");
+        model.observe(scene, scene.units[0], 4.3, d);
+        check(model.correction(foe, .32) == 0, "forget expired opponent");
+    }
+    {
+        auto scene = duel(480);
+        scene.units.push_back({"enemy", {1430, 655}});
+        scene.units[1].id = 2;
+        scene.units[2].id = 3;
+        CombatForecast model;
+        Decision d;
+        d.move = {100, 0};
+        for (int i = 0; i < 5; ++i)
+            model.observe(scene, scene.units[0], 1. + i * .1, d);
+        model.choose(scene, scene.units[0], scene.units[1], 546, 1.4, d);
+        check(d.pathsEvaluated == 9 && d.predictedAttackers == 2 && d.move.x < 50 &&
+                  !scene.blocked(me, me + d.move),
+              "avoid projected crossfire");
+        scene.units[2].reloading = true;
+        scene.units[2].refillAt = 3.;
+        d = {};
+        d.move = {100, 0};
+        model.choose(scene, scene.units[0], scene.units[1], 546, 1.4, d);
+        check(d.predictedAttackers == 1 && d.move.x == 100, "exclude reloading attacker");
+    }
+    {
+        Brain brain;
+        auto scene = duel(280);
+        scene.mode = "solo_showdown";
+        Decision d;
+        for (int i = 0; i < 3; ++i) {
+            scene.playerHealth = .95 - .16 * i;
+            scene.units[1].health = .9 - .22 * i;
+            d = brain.decide(scene, 1. + i * .2, smart, "colt", catalog.at("colt"), cfg);
+        }
+        check(d.survivalSeconds > .7 && d.survivalSeconds < .9 && d.killSeconds > .55 && d.killSeconds < .8,
+              "estimate survival and finish times from observed damage");
+        scene.playerHealth = .89;
+        scene.units[1].shielded = true;
+        d = brain.decide(scene, 1.6, smart, "colt", catalog.at("colt"), cfg);
+        check(d.survivalSeconds < 0 && d.killSeconds < 0, "healing and shielding invalidate estimates");
+    }
+    {
         cv::Mat image = cv::Mat::zeros(90, 160, CV_8UC3);
         RecentBattleFrame frame{image(cv::Rect(5, 5, 140, 80)), 1.};
         auto copy = frame.pixels.clone();
@@ -172,6 +249,21 @@ void combatContracts() {
         check(has(play("bull", weak), "super"), "charge isolated vulnerable target");
         weak.units.push_back({"enemy", {1630, 670}});
         check(!has(play("bull", weak), "super"), "avoid unsafe landing");
+    }
+    {
+        Brain brain;
+        auto scene = duel(395);
+        scene.mode = "solo_showdown";
+        Decision d;
+        for (int i = 0; i < 11; ++i) {
+            scene.units[1].p.y = 540 + 30 * ((i + 1) / 2);
+            d = brain.decide(scene, 1. + i * .16, smart, "colt", catalog.at("colt"), cfg);
+        }
+        check(d.aimCorrection > 10 && has(d, "attack"),
+              "apply learned dodge correction during stationary gaps");
+        scene.cameraReliable = false;
+        d = brain.decide(scene, 2.8, smart, "colt", catalog.at("colt"), cfg);
+        check(d.aimCorrection == 0 && brain.forecast.opponents.empty(), "discard unreliable camera history");
     }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
