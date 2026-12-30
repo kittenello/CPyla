@@ -695,6 +695,7 @@ void Brain::suspend(double t, bool inMatch) {
     weakLowAt = -1;
     damageHistory = {};
     forecast = {};
+    strategy = {};
     hold = -1;
     watchSince = -1;
     headingAt = -1;
@@ -992,10 +993,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     }
     const bool forecasting = script.commands.empty() && terrainAware && (rush || survive || team) &&
                              s.mode.ends_with("showdown") && s.cameraReliable && opts.value("tracking", true);
-    if (forecasting)
+    if (forecasting) {
         forecast.observe(s, *p, t, d);
-    else
+        strategy.observe(s, *p, camera, t, range, d);
+    } else {
         forecast = {};
+        strategy = {};
+    }
     const bool predictive =
         opts.value("predictive_aim", false) && s.cameraReliable && !lob && range > 256 && charge <= 0;
     const bool compensated = opts.value("camera_compensation", false);
@@ -1110,6 +1114,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
         if (adaptiveCombat && aim && u.kind == "enemy") {
+            if (forecasting && strategy.focusedAllyTarget == u.id)
+                cost -= 145;
             if (!u.shielded && showdown && u.confidence >= .75 && !u.ambiguousHealth && u.health &&
                 *u.health <= .28) {
                 cost -= finals ? 90 : 58;
@@ -1234,6 +1240,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 projectileSpeed > 0 ? latency + len(*shot) / projectileSpeed : hits.interval;
             d.killSeconds = impact + (d.estimatedAttacks - 1) * hits.interval;
         }
+    }
+    if (forecasting && real) {
+        strategy.evaluate(s, *p, *enemy, range, t, lob, forecast, d);
+        if (d.strategy == "retreat" && d.escapeRoutes <= 1 && distance > range * .8 &&
+            s.nearTile(me, Tile::bush, 25) && hold < 0 && !enemy->reloading && d.estimatedAttacks != 1)
+            shot.reset();
     }
     const bool economical = d.estimatedAttacks == 1 && shot && !s.ammoEmpty &&
                             (enemy->predictable || (distance <= .65 * range && len(enemy->velocity) < 60));
@@ -1371,6 +1383,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 mobilityAim = escapeDirection();
                 return len(mobilityAim) > 1;
             case Plan::engage:
+                if (d.strategy == "retreat" || d.escapeRoutes == 0)
+                    return false;
                 if (!healthy || s.ammoEmpty || enemy->shielded || stronger || nearbyFoes > nearbyAllies + 1)
                     return false;
                 if (!melee) {
@@ -1947,14 +1961,23 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         continue;
                     if (&u != ally)
                         second = &u;
-                    if (u.health && *u.health <= .4 && (!help || *u.health < *help->health))
+                    const bool withdrawing =
+                        forecasting && real && u.predictable && u.velocity.dot(norm(enemy->p - u.p, 1)) < -80;
+                    if (u.health && *u.health <= (withdrawing ? .60 : .40) &&
+                        (!help || *u.health < *help->health))
                         help = &u;
                 }
-                if (help && real && len(help->p - enemy->p) < 380 && len(help->p - me) > 145) {
-                    const V support = norm(help->p - me, 100);
-                    if (clearEscape(s, me, support) && len(enemy->p - me - support) > std::min(160., safe)) {
-                        d.move = support;
-                        d.reason = "supporting wounded teammate";
+                if (help && real && len(help->p - enemy->p) < 380 &&
+                    (len(help->p - me) > 145 || (forecasting && d.role == "frontline"))) {
+                    if (forecasting)
+                        strategy.rescue(s, *p, *help, *enemy, range, d);
+                    else {
+                        const V support = norm(help->p - me, 100);
+                        if (clearEscape(s, me, support) &&
+                            len(enemy->p - me - support) > std::min(160., safe)) {
+                            d.move = support;
+                            d.reason = "supporting wounded teammate";
+                        }
                     }
                 } else if (!enemy && ally && cube && d.reason == "collecting a nearby power cube" &&
                            len(ally->p - cube->p) + 45 < len(me - cube->p)) {
@@ -2002,6 +2025,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         superAt != t && gadgetAt != t && len(d.move) > 1 && t >= escapeUntil) {
         const auto prior = d.reason;
         forecast.choose(s, *p, *enemy, range, t, d);
+        if (d.reason != prior)
+            headingAt = detourUntil = -1;
+    }
+    if (forecasting && hold < 0 && !d.protectAttack && superAt != t && t >= escapeUntil &&
+        (!enemy || (real && !immune && !lob))) {
+        const auto prior = d.reason;
+        strategy.move(s, *p, enemy, cube, range, t, d);
         if (d.reason != prior)
             headingAt = detourUntil = -1;
     }

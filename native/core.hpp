@@ -93,6 +93,7 @@ struct Scene {
     bool cameraReliable = true, partialTerrain = false;
     string mapId;
     int rememberedTiles = 0;
+    std::map<string, int> planBias;
     cv::Mat1b terrain;
     cv::Mat preview;
     bool gadget = false, super = false, hyper = false;
@@ -205,13 +206,20 @@ struct Decision {
     int estimatedAttacks = 0;
     int predictedAttackers = 0, pathsEvaluated = 0;
     double survivalSeconds = -1, killSeconds = -1, aimCorrection = 0;
-    string enemyStyle;
+    string enemyStyle, strategy, role, matchup;
+    int escapeRoutes = -1;
+    double localDanger = 0;
     double damageFraction = 0;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"super_aim", xy(superAim)},
                  {"target", target},
+                 {"strategy", strategy},
+                 {"role", role},
+                 {"matchup", matchup},
+                 {"escape_routes", escapeRoutes},
+                 {"local_danger", localDanger},
                  {"predicted_attackers", predictedAttackers},
                  {"paths_evaluated", pathsEvaluated},
                  {"survival_s", survivalSeconds >= 0 ? J(survivalSeconds) : J(nullptr)},
@@ -240,7 +248,27 @@ struct CombatForecast {
     double correction(const Object &, double) const;
     void choose(const Scene &, const Object &, const Object &, double, double, Decision &);
 };
+struct BattleStrategy {
+    struct Contact {
+        V position{}, velocity{};
+        double seen = -1, reach = 0;
+        string identity;
+    };
+    std::map<int, Contact> contacts;
+    std::array<float, 32 * 18> danger{};
+    V shift{}, plannedMove{};
+    double heatAt = -1, plannedAt = -1, maneuverAt = -10, hiddenAt = -1, lastSeen = -1;
+    int focus = 0, maneuverTarget = 0, flank = 1, focusedAllyTarget = 0, routes = -1;
+    string plan, maneuver;
+    void observe(const Scene &, const Object &, V, double, double, Decision &);
+    double risk(V) const;
+    void evaluate(const Scene &, const Object &, const Object &, double, double, bool, const CombatForecast &,
+                  Decision &);
+    void move(const Scene &, const Object &, const Object *, const Object *, double, double, Decision &);
+    bool rescue(const Scene &, const Object &, const Object &, const Object &, double, Decision &) const;
+};
 struct Brain {
+    BattleStrategy strategy;
     CombatForecast forecast;
     enum class CombatMotion { strafe, approach, retreat };
     struct ProjectileTrack {
@@ -423,6 +451,14 @@ struct MatchReview {
         bool low, empty, surrounded, gas, close;
     };
     vector<Sample> samples;
+    struct Outcome {
+        string key;
+        double time = -1, health = 0, enemyHealth = 0;
+        int target = 0;
+    } pending;
+    std::map<string, int> bias;
+    J outcomes = J::object();
+    void assess(const Scene &, const Decision &, double);
     void observe(const Scene &, double, const J &, const string &);
     void record(J &, double) const;
 };

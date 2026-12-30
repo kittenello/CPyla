@@ -14,7 +14,7 @@ add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WIN
 include_directories("${D}" native)
 add_library(common STATIC native/common.cpp)
 target_link_libraries(common PUBLIC bcrypt ws2_32)
-add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/forecast.cpp native/projectiles.cpp native/ball.cpp
+add_library(cpyla_core STATIC native/vision.cpp native/motion.cpp native/forecast.cpp native/strategy.cpp native/projectiles.cpp native/ball.cpp
   native/controls.cpp native/device.cpp native/session.cpp native/replay.cpp native/trace.cpp
   native/cards.cpp native/benchmark.cpp native/observations.cpp native/objectives.cpp native/providers.cpp)
 target_include_directories(cpyla_core PUBLIC "${CV}/include" "${D}/ort/build/native/include" "${FF}/include")
