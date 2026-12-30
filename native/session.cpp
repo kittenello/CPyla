@@ -543,6 +543,7 @@ struct Session {
                         bool was = flow.inMatch;
                         auto d = flow.process(s, f.received, data, cfg, allowMenu);
                         s.caution = flow.review.caution;
+                        s.planBias = flow.review.bias;
                         stat["showdown_caution"] = s.caution;
                         if (flow.placementUpdated)
                             save();
@@ -593,6 +594,7 @@ struct Session {
                         auto choice = brain.decide(s, f.received, script, name, catalog.at(name), native, shift,
                                                    now() - f.received);
                         brain.recoverMovement(s, choice, f.received, shift);
+                        flow.review.assess(s, choice, f.received);
                         stat["movement_stationary"] = choice.stationary;
                         if (choice.regrabMovement)
                             stat["movement_reacquisitions"] = stat.value("movement_reacquisitions", 0) + 1;

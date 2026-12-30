@@ -682,6 +682,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 const auto prior = data.at("history").size();
                 d = flow.process(s, received, data, cfg, true);
                 s.caution = flow.review.caution;
+                s.planBias = flow.review.bias;
                 if (data["history"].size() > prior) {
                     auto &entry = data["history"].back();
                     entry["date_time"] = nullptr;
@@ -691,6 +692,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                 if (flow.state == "match" && s.get("player")) {
                     d = brain.decide(s, received, script, name, info, opts, sample.shift, sample.delay);
                     brain.recoverMovement(s, d, received, sample.shift);
+                    flow.review.assess(s, d, received);
                     stats.add(d, s, sample, dt);
                 } else {
                     flow.interrupt(brain, s, received, d);

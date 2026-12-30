@@ -72,7 +72,10 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
         mode = s.mode;
         mapId = s.mapId;
         samples.clear();
-        int matches = 0, losses = 0;
+        bias.clear();
+        outcomes = J::object();
+        pending = {};
+        int matches = 0, losses = 0, reviewed = 0;
         for (auto it = history.rbegin(); it != history.rend() && matches < 8; ++it) {
             const auto &entry = *it;
             if (!entry.contains("review") || !entry["review"].is_object() ||
@@ -81,6 +84,13 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
             const auto &review = entry["review"];
             if (review.value("mode", "") != mode || review.value("map", "") != mapId)
                 continue;
+            if (reviewed < 8 && review.contains("decisions") && review["decisions"].is_object()) {
+                ++reviewed;
+                for (const auto &[key, score] : review["decisions"].items()) {
+                    if (score.is_number_integer() && key.size() < 80)
+                        bias[key] += std::clamp(score.get<int>(), -1, 1);
+                }
+            }
             const int place = entry.value("place", 0);
             const int cutoff = mode == "solo_showdown" ? 4 : 2;
             if (entry.value("result", "") == "victory" || (place > 0 && place <= cutoff))
@@ -109,11 +119,54 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
                        s.nearTile(player->p, Tile::gas, 20), close});
 }
 
+void MatchReview::assess(const Scene &s, const Decision &d, double t) {
+    if (!s.mode.ends_with("showdown") || !s.cameraReliable || !s.playerHealth || s.healthConfidence < .8 ||
+        d.healing || !d.target) {
+        pending = {};
+        return;
+    }
+    const auto target =
+        std::ranges::find_if(s.units, [&](const Object &u) { return u.id == d.target && u.kind == "enemy"; });
+    if (target == s.units.end() || !target->health || target->ambiguousHealth || target->shielded ||
+        target->invulnerable || target->confidence < .75) {
+        pending = {};
+        return;
+    }
+    if (pending.target != d.target || t < pending.time || t - pending.time > 1.5)
+        pending = {};
+    if (pending.time >= 0) {
+        if (t - pending.time < .85)
+            return;
+        const double dealt = std::max(0., pending.enemyHealth - *target->health);
+        const double taken = std::max(0., pending.health - *s.playerHealth);
+        if (std::abs(dealt - taken) >= .08 && outcomes.size() < 64) {
+            const int delta = dealt > taken ? 1 : -1;
+            outcomes[pending.key] = std::clamp(outcomes.value(pending.key, 0) + delta, -8, 8);
+        }
+        pending = {};
+    }
+    if (d.strategy.empty() || d.reason == "dodging incoming fire" ||
+        d.reason == "recovering from no movement")
+        return;
+    const auto *player = s.get("player");
+    if (!player)
+        return;
+    const V direction = norm(target->p - player->p, 1);
+    const double forward = norm(d.move, 1).dot(direction);
+    string action = d.strategy;
+    if (action == "hold" || action == "attack" || action == "retreat" || action == "flank")
+        action = forward > .55 ? "attack" : forward < -.55 ? "retreat" : len(d.move) > 1 ? "flank" : "hold";
+    pending = {(d.matchup.empty() ? "unknown" : d.matchup) + "/" + action, t, *s.playerHealth,
+               *target->health, d.target};
+}
+
 void MatchReview::record(J &entry, double t) const {
     if (mode.empty())
         return;
     auto &review = entry["review"];
     review = {{"mode", mode}, {"map", mapId}, {"caution", caution}};
+    if (!outcomes.empty())
+        review["decisions"] = outcomes;
     if (samples.size() < 3 || t - samples.back().time > 5)
         return;
     const auto sustained = [&](auto field) {
