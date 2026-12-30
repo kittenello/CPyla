@@ -118,6 +118,53 @@ void modeTests(const J &cfg) {
         tracker.update(turn, 1.2, true, {});
         check(!turn.units[0].predictable, "wait for a stable heading after a sharp turn");
     }
+    {
+        Scene end;
+        end.mode = "solo_showdown";
+        end.units = {player, foe};
+        end.ammoEmpty = true;
+        end.playerHealth = .22;
+        J history = J::array();
+        for (int i = 0; i < 3; ++i) {
+            MatchReview match;
+            for (double t : {1., 1.2, 1.4})
+                match.observe(end, t, history, "colt");
+            check(match.caution == 0, "avoid adapting from a tiny sample");
+            J entry = {{"brawler", "colt"}, {"result", "defeat"}};
+            match.record(entry, 2.);
+            check(entry["review"]["exposure"] == true, "detect repeated exposure without ammo");
+            history.push_back(entry);
+            J stale;
+            match.record(stale, 8.);
+            check(!stale["review"].contains("exposure"), "no learning from missing final frames");
+        }
+        MatchReview learned;
+        learned.observe(end, 1., history, "colt");
+        check(learned.caution == 3, "bounded caution after three exposed defeats");
+        MatchReview other;
+        other.observe(end, 1., history, "pam");
+        check(other.caution == 0, "keep brawlers separate");
+        end.mode = "duo_showdown";
+        learned.observe(end, 2., history, "colt");
+        check(learned.caution == 0, "keep modes separate");
+        end.mode = "solo_showdown";
+        for (auto &row : history)
+            row["result"] = "unconfirmed";
+        learned.observe(end, 3., history, "colt");
+        check(learned.caution == 0, "unknown results do not teach losses");
+        end.mode = "trio_showdown";
+        for (auto &row : history) {
+            row["review"]["mode"] = end.mode;
+            row["place"] = 4;
+        }
+        learned.observe(end, 4., history, "colt");
+        check(learned.caution == 3, "confirmed last place in trio counts as a loss");
+        end.mode = "solo_showdown";
+        for (auto &row : history)
+            row["review"]["mode"] = end.mode;
+        learned.observe(end, 5., history, "colt");
+        check(learned.caution == 0, "fourth in solo is not a loss");
+    }
     foe.cubes = 6;
     player.cubes = 1;
     check(battle("solo_showdown", {player, foe}).reason == "surviving showdown pressure",

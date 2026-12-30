@@ -1234,6 +1234,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         outer = std::max(outer, std::min(.98 * range, inner + 34));
                     }
                 }
+                if (showdown && adaptiveCombat && real && !lob && !melee && s.caution > 0 &&
+                    !enemy->reloading && enemy->health.value_or(1) > .28) {
+                    const double extra = range * .035 * s.caution;
+                    inner = std::max(inner, std::min(inner + extra, range * .78));
+                    outer = std::max(outer, std::min(outer + extra, range * .93));
+                }
                 const V side(-delta.y, delta.x);
                 if (terrainAware) {
                     if (target != previousTarget) {
@@ -1500,9 +1506,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 advantage += .16 * std::min(nearbyAllies, 2);
             }
             const bool outnumbered = nearbyFoes > nearbyAllies + 1;
-            const bool poorTrade =
-                exposed && !finish &&
-                (advantage < (finals ? -.42 : -.30) || (stronger && nearbyAllies == 0) || outnumbered);
+            const bool poorTrade = exposed && !finish &&
+                                   (advantage < (finals ? -.42 : -.30) + .05 * s.caution ||
+                                    (stronger && nearbyAllies == 0) || outnumbered);
             if (waiting || lastCircle || poorTrade) {
                 struct Threat {
                     V position, future;
