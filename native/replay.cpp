@@ -84,6 +84,16 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     state = observed;
     auto &queue = data.at("queue");
+    if (state == "lineup") {
+        if (allowMenu && !inMatch && !queue.empty() && (s.lineup == 10 || s.lineup == 12) &&
+            s.identified == 0 && t - cardTap > 8 && s.menuPoint) {
+            d.menuTap = s.menuPoint;
+            d.input = InputIntent::apply;
+            d.reason = "reveal brawler names";
+            cardTap = t;
+        }
+        return d;
+    }
     auto tap = [&](string key) {
         if (allowMenu && t - lastClick >= 1.25) {
             if (((state == "lobby_menu" && key == "proceed") || key == "clear_brawler_search") && s.menuPoint)

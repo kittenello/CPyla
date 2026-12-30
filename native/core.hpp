@@ -45,6 +45,7 @@ struct Object {
     double reach = 0, lastVolley = -1, ammoEstimate = 3, refillAt = -1;
     bool reloading = false;
     string appearance;
+    std::optional<V> healthBar;
     int matches = 0;
 };
 enum class Tile : uint8_t {
@@ -95,6 +96,7 @@ struct Scene {
     cv::Mat preview;
     bool gadget = false, super = false, hyper = false;
     bool battleHud = true;
+    int lineup = 0, identified = 0;
     bool centeredMovement = false;
     bool movementHud = false;
     bool ammoEmpty = false;
@@ -133,6 +135,14 @@ struct ObjectivePlan {
     string reason;
 };
 ObjectivePlan planObjective(const Scene &scene, V from, double range, bool indirect);
+struct Lineup {
+    vector<cv::Mat> names;
+    vector<string> roster;
+    double last = -1;
+    int reads = 0;
+    bool inspect(const cv::Mat &rgb, Scene &scene, double t);
+    void identify(const cv::Mat &rgb, Scene &scene) const;
+};
 struct Vision {
     struct Impl;
     std::shared_ptr<Impl> impl;
@@ -376,6 +386,7 @@ struct Flow {
     double lastBattle = -1;
     bool inMatch = false;
     bool placementUpdated = false;
+    double cardTap = -100;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
     Decision expire(Brain &brain, const Scene &scene, double t) const;

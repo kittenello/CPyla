@@ -1004,6 +1004,7 @@ void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
         }
         if (!unit.ambiguousHealth)
             unit.health = hp;
+        unit.healthBar = bar;
     }
 }
 
@@ -1082,6 +1083,7 @@ struct Vision::Impl {
     vector<Pattern> patterns;
     vector<ModeIcon> modeIcons;
     string lobbyMode;
+    Lineup lineup;
     string calibrationKey;
     J cfg;
     std::array<bool, 3> previousAbilities{};
@@ -1251,6 +1253,11 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
         s.centeredMovement = s.battleHud && centeredMovementKnob(rgb, movement);
         s.timing["hud_ms"] = (now() - start) * 1000;
     }
+    if (ui && !s.battleHud && v.lineup.inspect(rgb, s, t)) {
+        s.state = "lineup";
+        s.timing["total_ms"] = (now() - start) * 1000;
+        return s;
+    }
     cv::Mat screen;
     const auto detectUi = [&](bool beforeInference) -> string {
         const bool battleCheck = beforeInference && s.battleHud;
@@ -1356,6 +1363,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
         s.timing["screen_ms"] = (now() - before) * 1000;
         if (!menu.empty()) {
             s.state = menu;
+            v.lineup = {};
             if (menu == "lobby_menu") {
                 const double sx = rgb.cols / 800., sy = rgb.rows / 450.;
                 const cv::Rect crop(cv::Point(cvRound(305 * sx), cvRound(375 * sy)),
@@ -1440,6 +1448,8 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
                         s.state = menu;
                     else
                         s.menuPoint.reset();
+                    if (namedResult || s.state == "showdown_result")
+                        v.lineup = {};
                     if (s.state == "unknown" && s.movementHud) {
                         if (const auto *player = s.get("player"); player && player->confidence >= .7)
                             readPlayerHud(rgb, player->p, s);
@@ -1515,6 +1525,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             s.timing["ball_hud_ms"] = (ball - before) * 1000;
             const double team = now();
             readTeamHealth(rgb, s, p->p);
+            v.lineup.identify(rgb, s);
             readShowdownHud(rgb, s);
             s.timing["team_hud_ms"] = (now() - team) * 1000;
         }
