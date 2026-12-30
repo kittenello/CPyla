@@ -529,6 +529,8 @@ struct Session {
                         auto n = data["history"].size();
                         bool was = flow.inMatch;
                         auto d = flow.process(s, f.received, data, cfg, allowMenu);
+                        s.caution = flow.review.caution;
+                        stat["showdown_caution"] = s.caution;
                         if (flow.placementUpdated)
                             save();
                         if (data["queue"].empty())

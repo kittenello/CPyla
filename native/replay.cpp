@@ -64,6 +64,72 @@ static int placement(const string &screen) {
     return screen == "4th" ? 4 : 0;
 }
 
+void MatchReview::observe(const Scene &s, double t, const J &history, const string &name) {
+    const auto *player = s.get("player");
+    if (!player || !s.mode.ends_with("showdown"))
+        return;
+    if (mode != s.mode || mapId != s.mapId) {
+        mode = s.mode;
+        mapId = s.mapId;
+        samples.clear();
+        int matches = 0, losses = 0;
+        for (auto it = history.rbegin(); it != history.rend() && matches < 8; ++it) {
+            const auto &entry = *it;
+            if (!entry.contains("review") || !entry["review"].is_object() ||
+                entry.value("brawler", "") != name)
+                continue;
+            const auto &review = entry["review"];
+            if (review.value("mode", "") != mode || review.value("map", "") != mapId)
+                continue;
+            const int place = entry.value("place", 0);
+            const int cutoff = mode == "solo_showdown" ? 4 : 2;
+            if (entry.value("result", "") == "victory" || (place > 0 && place <= cutoff))
+                ++matches;
+            else if ((entry.value("result", "") == "defeat" || place > cutoff) &&
+                     review.contains("exposure")) {
+                ++matches;
+                losses += review["exposure"] == true;
+            }
+        }
+        caution = matches < 3 ? 0 : std::clamp(2 * losses - matches, 0, 3);
+    }
+    if (!samples.empty() && t - samples.back().time < .10)
+        return;
+    std::erase_if(samples, [t](const auto &sample) { return t - sample.time > 1.5; });
+    int visible = 0;
+    bool close = false;
+    for (const auto &u : s.units) {
+        if (u.kind != "enemy" || u.confidence < .7 || len(u.p - player->p) > 475 ||
+            s.blocked(player->p, u.p, true))
+            continue;
+        ++visible;
+        close |= len(u.p - player->p) < 225;
+    }
+    samples.push_back({t, s.playerHealth.value_or(1) <= .35, s.ammoEmpty && visible > 0, visible >= 2,
+                       s.nearTile(player->p, Tile::gas, 20), close});
+}
+
+void MatchReview::record(J &entry, double t) const {
+    if (mode.empty())
+        return;
+    auto &review = entry["review"];
+    review = {{"mode", mode}, {"map", mapId}, {"caution", caution}};
+    if (samples.size() < 3 || t - samples.back().time > 5)
+        return;
+    const auto sustained = [&](auto field) {
+        return std::ranges::count_if(samples, [&](const auto &v) { return v.*field; }) >= 2;
+    };
+    const bool low = sustained(&Sample::low), empty = sustained(&Sample::empty),
+               surrounded = sustained(&Sample::surrounded), gas = sustained(&Sample::gas),
+               close = sustained(&Sample::close);
+    review["low_health"] = low;
+    review["empty_under_fire"] = empty;
+    review["multiple_enemies"] = surrounded;
+    review["gas"] = gas;
+    review["close_enemy"] = close;
+    review["exposure"] = !gas && (empty || surrounded || (low && close));
+}
+
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
     placementUpdated = false;
     Decision d;
@@ -146,10 +212,13 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     if (state == "match") {
         lastBattle = t;
         if (!inMatch) {
+            review = {};
             matchStart = t;
             inMatch = true;
             lastResult.clear();
         }
+        if (s.mode.ends_with("showdown"))
+            review.observe(s, t, data.at("history"), name);
         return {};
     }
     if (resultScreen) {
@@ -187,6 +256,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                                {"trophy_source", after.is_null() ? "unknown" : "estimated"},
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
+            review.record(history.back(), t);
             if (const int place = placement(state))
                 history.back()["place"] = place;
             if (history.size() > 5000)

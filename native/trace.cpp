@@ -499,6 +499,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"mode", s.mode},
                             {"fallen", s.fallen},
                             {"remaining", s.remaining},
+                            {"showdown_caution", s.caution},
                             {"lineup_size", s.lineup},
                             {"identified_brawlers", s.identified},
                             {"safes", objectives(s.safes)},
@@ -678,6 +679,7 @@ J replayTrace(const J &content, const J &cfg, bool step) {
                     background.release();
                 const auto prior = data.at("history").size();
                 d = flow.process(s, received, data, cfg, true);
+                s.caution = flow.review.caution;
                 if (data["history"].size() > prior) {
                     auto &entry = data["history"].back();
                     entry["date_time"] = nullptr;

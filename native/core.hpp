@@ -106,6 +106,7 @@ struct Scene {
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
     int fallen = 0, remaining = -1;
+    int caution = 0;
     bool gemGame = false, gemLead = false;
     string gemSource;
     std::optional<std::array<int, 2>> gems;
@@ -379,7 +380,19 @@ J replayTrace(const J &content, const J &cfg, bool step = false);
 J compareReplay(const J &reference, const J &actual);
 J settings(fs::path cfg);
 J selfTest(const J &);
+struct MatchReview {
+    string mode, mapId;
+    int caution = 0;
+    struct Sample {
+        double time;
+        bool low, empty, surrounded, gas, close;
+    };
+    vector<Sample> samples;
+    void observe(const Scene &, double, const J &, const string &);
+    void record(J &, double) const;
+};
 struct Flow {
+    MatchReview review;
     string state = "unknown", candidate, lastResult, picked, selecting, resultAction;
     int count = 0, pick = 0;
     double lastClick = -10, matchStart = 0, restUntil = 0;
