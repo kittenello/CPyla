@@ -202,11 +202,15 @@ struct Decision {
     double chargeLimit = 0;
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
+    int estimatedAttacks = 0;
+    double damageFraction = 0;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"super_aim", xy(superAim)},
                  {"target", target},
+                 {"estimated_attacks", estimatedAttacks ? J(estimatedAttacks) : J(nullptr)},
+                 {"damage_fraction", damageFraction > 0 ? J(damageFraction) : J(nullptr)},
                  {"actions", actions},
                  {"reason", reason},
                  {"menu_tap", menuTap ? xy(*menuTap) : J(nullptr)}};
@@ -221,6 +225,11 @@ struct Brain {
         bool fromEnemy = false;
         bool fromAlly = false;
     };
+    struct DamageHistory {
+        int target = 0, samples = 0, ownCubes = -1, enemyCubes = -1;
+        double fired = -1, before = 0, distance = 0, lastHit = -1, damage = 0;
+        string fighter;
+    } damageHistory;
     Tracker tracks;
     LocalMap map;
     vector<ProjectileTrack> projectileTracks;

@@ -87,6 +87,11 @@ void Controls::apply(const Decision &d, double t) {
         }
         if (a == "cancel_attack" || (reserved && (a == "attack" || a == "down" || a == "up" || a == "super")))
             continue;
+        if (a == "heal_super") {
+            if (!d.healing || attack == Attack::kick)
+                continue;
+            a = "super";
+        }
         if (a == "kick_ball") {
             if (d.cancelKick || d.aim.y > -20 || attack == Attack::kick)
                 continue;
