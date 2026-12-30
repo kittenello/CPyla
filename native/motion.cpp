@@ -175,7 +175,8 @@ static V findFiringPosition(const Scene &scene, V from, V enemy, double range, d
             if (remaining > range || remaining < keepDistance || !clearEscape(scene, from, goal - from) ||
                 scene.blocked(goal, enemy, true))
                 continue;
-            const auto cost = distance + .35 * std::abs(remaining - .75 * range) -
+            const bool corner = scene.blocked(goal - norm(goal - from, 36), enemy, true);
+            const auto cost = distance - (corner ? 40 : 0) + .35 * std::abs(remaining - .75 * range) -
                               (scene.nearTile(goal, Tile::bush) ? 18 : 0);
             if (cost < bestCost) {
                 bestCost = cost;
@@ -483,7 +484,8 @@ std::optional<V> intercept(V pos, V velocity, double speed, double latency, doub
         return {};
     return pos + velocity * t;
 }
-void Tracker::update(Scene &s, double t, bool smooth, V shift) {
+void Tracker::update(Scene &s, double t, bool smooth, V shift,
+                     std::span<const ProjectileObservation *> inferred) {
     struct Pair {
         double cost;
         size_t i, j;
@@ -531,7 +533,14 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
             continue;
         used[q.j] = true;
         u.id = l.id;
-        if (u.cubes < 0 && l.cubeAt >= 0 && t-l.cubeAt < .6) {
+        if (u.kind == "enemy") {
+            if (!u.appearance.empty() && u.appearance == l.appearance)
+                u.matches = std::min(l.matches + 1, 5);
+            u.ammoEstimate = l.ammoEstimate;
+            u.lastVolley = l.lastVolley;
+            u.refillAt = l.refillAt;
+        }
+        if (u.cubes < 0 && l.cubeAt >= 0 && t - l.cubeAt < .6) {
             u.cubes = l.cubes;
             u.cubeAt = l.cubeAt;
         }
@@ -551,15 +560,57 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
         if (!u.id)
             u.id = next++;
         u.seen = t;
+        if (u.kind == "enemy") {
+            if (u.identity.empty() && u.matches >= 1)
+                u.identity = u.appearance;
+            if (!u.identity.empty()) {
+                static const auto catalog = load("cfg/brawlers_info.json");
+                if (catalog.contains(u.identity))
+                    u.reach = catalog.at(u.identity).value("attack_range", 0.);
+            }
+            const double reload = u.identity == "stu" ? 1.5 : u.identity == "pam" ? 1.3 : 1.6;
+            while (u.refillAt >= 0 && t >= u.refillAt && u.ammoEstimate < 3) {
+                u.ammoEstimate++;
+                u.refillAt = u.ammoEstimate >= 3 ? -1 : u.refillAt + reload;
+            }
+            const double burst = u.identity == "pam" ? .92 : .38;
+            if (u.lastVolley < 0 || t - u.lastVolley >= burst) {
+                for (auto &shot : s.projectiles) {
+                    const V ray = shot.point - u.p;
+                    if ((shot.side != ProjectileSide::enemy &&
+                         std::ranges::find(inferred, &shot) == inferred.end()) ||
+                        len(ray) > 175 || len(ray) < 30 || std::abs(norm(ray, 1).dot(shot.axis)) < .8 ||
+                        s.blocked(u.p, shot.point, true))
+                        continue;
+                    if (std::ranges::any_of(s.units, [&](const auto &other) {
+                            return &other != &u && other.kind == "enemy" &&
+                                   len(other.p - shot.point) < len(ray) + 25;
+                        }))
+                        continue;
+                    u.lastVolley = t;
+                    if (u.refillAt < 0)
+                        u.refillAt = t + reload;
+                    u.ammoEstimate = std::max(0., u.ammoEstimate - 1);
+                    break;
+                }
+            }
+            u.reloading = u.ammoEstimate < 1;
+        }
     }
     auto memory = s.units;
     for (size_t j = 0; j < last.size(); j++) {
         const auto &previous = last[j];
         const double memoryTime =
-            previous.kind == "enemy" ? (s.nearTile(previous.p + shift, Tile::bush, 32) ? .8 : .42) : .18;
+            previous.kind == "enemy" ? (s.nearTile(previous.p + shift, Tile::bush, 32) ? 1.35 : .42) : .18;
         if (!used[j] && t - previous.seen < memoryTime && memory.size() < 64) {
             auto ghost = last[j];
             ghost.confidence *= .7;
+            if (ghost.kind == "enemy" && t - ghost.seen <= .25 && ghost.predictable) {
+                const auto advance = ghost.velocity * std::clamp(t - seenAt, 0., .1);
+                if (s.nearTile(ghost.p + shift + advance, Tile::bush) &&
+                    !s.blocked(ghost.p + shift, ghost.p + shift + advance))
+                    ghost.p += advance;
+            }
             ghost.p += shift;
             ghost.box.x += shift.x;
             ghost.box.y += shift.y;
@@ -567,6 +618,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
         }
     }
     last = std::move(memory);
+    seenAt = t;
 }
 Script parseStyle(string filename, string content) {
     check(leaf(filename) && filename.ends_with(".pyla") && content.size() <= 128 * 1024,
@@ -688,7 +740,25 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         motionAccepted = false;
     }
     lastActive = t;
-    tracks.update(s, t, opts.value("tracking", true), camera);
+    vector<const ProjectileObservation *> inferred;
+    const double sampleGap = t - projectileAt;
+    if (sampleGap >= .015 && sampleGap <= .24) {
+        for (auto &shot : s.projectiles) {
+            if (shot.side != ProjectileSide::unknown)
+                continue;
+            for (const auto &prior : projectileTracks) {
+                if (!prior.fromEnemy || prior.fromAlly || prior.observations < 2)
+                    continue;
+                V projected = prior.sample.point + camera + prior.velocity * sampleGap;
+                if (len(projected - shot.point) < 22 &&
+                    std::abs(shot.axis.dot(norm(prior.velocity, 1))) > .85) {
+                    inferred.push_back(&shot);
+                    break;
+                }
+            }
+        }
+    }
+    tracks.update(s, t, opts.value("tracking", true), camera, inferred);
     auto me = p->p;
     auto &style = script.name;
     bool rush = style.starts_with("universal_smart"), survive = style.starts_with("showdown_survivor"),
@@ -958,6 +1028,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
         if (adaptiveCombat && aim && u.kind == "enemy") {
+            if (u.reloading)
+                cost -= 44;
+            if (u.reach > 0 && len(u.p - me) < u.reach)
+                cost -= 26;
             if (s.gemGame && u.gemCarrier)
                 cost -= 75;
             if (u.health && *u.health <= .38)
@@ -1115,6 +1189,15 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                : safe == 0 && range <= 350 ? .25 * range
                                : range >= 600              ? .75 * range
                                                            : .60 * range;
+                if (real && terrainAware && !melee && !lob) {
+                    if (enemy->reloading) {
+                        inner *= .78;
+                        outer *= .83;
+                    } else if (enemy->reach > 0 && range > enemy->reach + 60) {
+                        inner = std::max(inner, enemy->reach + 22);
+                        outer = std::max(outer, std::min(.98 * range, inner + 34));
+                    }
+                }
                 const V side(-delta.y, delta.x);
                 if (terrainAware) {
                     if (target != previousTarget) {
@@ -1170,8 +1253,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         } else if (occluded && !ally) {
             d.reason = "last seen near bushes";
             const auto offset = occluded->p - me;
-            if (len(offset) > std::max(safe, 60.))
+            if (len(offset) > std::max(safe, 60.)) {
                 d.move = offset;
+                if (terrainAware && !melee && len(offset) < std::max(240., safe + 120)) {
+                    V side = norm(V(-offset.y, offset.x));
+                    d.move = clearEscape(s, me, side) ? side : clearEscape(s, me, -side) ? -side : V{};
+                }
+            }
         } else {
             d.reason = "no visible target";
             d.move = style == "default_right.pyla" ? V(100, 0) : V(0, -100);
@@ -1201,7 +1289,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const bool showdown = s.mode.ends_with("showdown");
         const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
         const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);
-        bannerFrames = partnerDown ? std::min(bannerFrames+1, 3) : 0;
+        bannerFrames = partnerDown ? std::min(bannerFrames + 1, 3) : 0;
         if (bannerFrames >= 2)
             protectUntil = t + (duo ? 1.5 : 12.);
         else if (ally && !partnerDown)
@@ -1350,23 +1438,23 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (objectives && showdown && !contestedCube && (adaptiveCombat || follower)) {
             const bool stronger = real && enemy->cubes >= (p->cubes < 0 ? 5 : p->cubes + 3);
             const bool waiting = (duo || trio) && t < protectUntil;
-            const bool exposed = real && distance < 540 && !s.blocked(me,enemy->p,true);
+            const bool exposed = real && distance < 540 && !s.blocked(me, enemy->p, true);
             if (waiting || (stronger && exposed && nearbyAllies == 0) ||
                 (s.mode == "solo_showdown" && nearbyFoes >= 2 && exposed)) {
                 V best;
                 double score = -1e9;
                 for (int k = 0; k <= 16; ++k) {
-                    const V step = k == 16 ? V{} : V(std::cos(k*CV_PI/8), std::sin(k*CV_PI/8))*110;
-                    const V goal = me+step;
-                    if (s.blocked(me,goal) || s.nearTile(goal, Tile::gas, 48))
+                    const V step = k == 16 ? V{} : V(std::cos(k * CV_PI / 8), std::sin(k * CV_PI / 8)) * 110;
+                    const V goal = me + step;
+                    if (s.blocked(me, goal) || s.nearTile(goal, Tile::gas, 48))
                         continue;
-                    double value = (s.nearTile(goal,Tile::bush) ? 38 : 0) - .08*len(step);
-                    if (s.nearTile(goal,Tile::wall,65))
+                    double value = (s.nearTile(goal, Tile::bush) ? 38 : 0) - .08 * len(step);
+                    if (s.nearTile(goal, Tile::wall, 65))
                         value += 18;
                     for (auto &u : s.units)
-                        if (u.kind == "enemy" && len(u.p-me) < 730) {
-                            value += std::min(550.,len(goal-u.p)) - std::min(550.,len(me-u.p));
-                            if (s.blocked(u.p,goal,true))
+                        if (u.kind == "enemy" && len(u.p - me) < 730) {
+                            value += std::min(550., len(goal - u.p)) - std::min(550., len(me - u.p));
+                            if (s.blocked(u.p, goal, true))
                                 value += 145;
                         }
                     if (value > score) {
@@ -1377,34 +1465,35 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = best;
                 d.reason = waiting ? "waiting in cover for respawn" : "surviving showdown pressure";
                 escapeUntil = headingAt = -1;
-            } else if ((duo || trio) && nearbyFoes <= nearbyAllies+1) {
+            } else if ((duo || trio) && nearbyFoes <= nearbyAllies + 1) {
                 const Object *help = nullptr, *second = nullptr;
                 for (const auto &u : s.units) {
-                    if (u.kind != "teammate" || u.confidence < .65 || len(u.p-me)>680 || s.blocked(u.p,u.p))
+                    if (u.kind != "teammate" || u.confidence < .65 || len(u.p - me) > 680 ||
+                        s.blocked(u.p, u.p))
                         continue;
                     if (&u != ally)
                         second = &u;
                     if (u.health && *u.health <= .4 && (!help || *u.health < *help->health))
                         help = &u;
                 }
-                if (help && real && len(help->p-enemy->p)<380 && len(help->p-me)>145) {
-                    const V support = norm(help->p-me,100);
-                    if (clearEscape(s,me,support) && len(enemy->p-me-support) > std::min(160.,safe)) {
+                if (help && real && len(help->p - enemy->p) < 380 && len(help->p - me) > 145) {
+                    const V support = norm(help->p - me, 100);
+                    if (clearEscape(s, me, support) && len(enemy->p - me - support) > std::min(160., safe)) {
                         d.move = support;
                         d.reason = "supporting wounded teammate";
                     }
                 } else if (!enemy && ally && cube && d.reason == "collecting a nearby power cube" &&
-                           len(ally->p-cube->p)+45 < len(me-cube->p)) {
-                    const V flank = norm(me-ally->p,110);
-                    V escort = ally->p+flank-me;
-                    d.move = len(escort)>45 && !s.blocked(me,me+escort) ? escort : V{};
+                           len(ally->p - cube->p) + 45 < len(me - cube->p)) {
+                    const V flank = norm(me - ally->p, 110);
+                    V escort = ally->p + flank - me;
+                    d.move = len(escort) > 45 && !s.blocked(me, me + escort) ? escort : V{};
                     d.reason = "covering teammate pickup";
                 } else if (!enemy && d.reason == "no visible target") {
                     const Object *guide = ally ? ally : s.get("teammate_indicator");
                     if (guide && guide->confidence >= .65) {
-                        V anchor = trio && second ? (second->p+guide->p)*.5 : guide->p;
-                        const V approach = norm(anchor-me);
-                        if (len(anchor-me) > (duo ? 185 : 220) && clearEscape(s,me,approach)) {
+                        V anchor = trio && second ? (second->p + guide->p) * .5 : guide->p;
+                        const V approach = norm(anchor - me);
+                        if (len(anchor - me) > (duo ? 185 : 220) && clearEscape(s, me, approach)) {
                             d.move = approach;
                             d.reason = duo ? "rejoining duo partner" : "regrouping with trio";
                         }

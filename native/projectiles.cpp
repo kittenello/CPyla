@@ -133,7 +133,7 @@ V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred,
             worst = std::max(worst, risk);
             sum += risk;
         }
-        return worst + .3 * (sum - worst);
+        return worst + (threats.size() >= 3 ? .6 : .4) * (sum - worst);
     };
     const auto safe = [&](V step) {
         if ((scene.carryingBall || t < ballHeldUntil) &&
@@ -157,10 +157,13 @@ V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred,
     }
     V dodge;
     double best = initial - 6;
-    for (int i = 0; i < 12; ++i) {
-        const double angle = i * (CV_PI / 6);
+    const int sectors = threats.size() > 1 ? 24 : 12;
+    for (int i = 0; i < sectors; ++i) {
+        const double angle = i * (2 * CV_PI / sectors);
         const V step = V(std::cos(angle), std::sin(angle)) * 96;
         if (!safe(step))
+            continue;
+        if (threats.size() > 1 && !safe(step * 1.35))
             continue;
         const double risk = danger(step) - 3 * norm(step, 1).dot(norm(preferred, 1)) -
                             (t < evadeUntil ? 2 * norm(step, 1).dot(norm(evadeDirection, 1)) : 0);

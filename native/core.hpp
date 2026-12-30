@@ -42,6 +42,10 @@ struct Object {
     bool predictable = true;
     int cubes = -1;
     double cubeAt = -1;
+    double reach = 0, lastVolley = -1, ammoEstimate = 3, refillAt = -1;
+    bool reloading = false;
+    string appearance;
+    int matches = 0;
 };
 enum class Tile : uint8_t {
     ground = 0,
@@ -140,6 +144,7 @@ struct Vision {
 };
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
+void readThreats(const cv::Mat &rgb, Scene &scene, V player);
 void readShowdownHud(const cv::Mat &rgb, Scene &scene);
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);
@@ -157,7 +162,9 @@ struct LocalMap {
 struct Tracker {
     vector<Object> last;
     int next = 1;
-    void update(Scene &, double, bool smooth, V shift = {});
+    double seenAt = -1;
+    void update(Scene &, double, bool smooth, V shift = {},
+                std::span<const ProjectileObservation *> inferred = {});
 };
 std::optional<V> intercept(V pos, V velocity, double speed, double latency, double range);
 V route(const Scene &, V from, V desired);

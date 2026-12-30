@@ -7,6 +7,41 @@ int main(int argc, char **argv) try {
         offlineTests();
         return 0;
     }
+    Scene warning;
+    cv::Mat dangerImage = cv::Mat::zeros(540, 960, CV_8UC3);
+    cv::circle(dangerImage, {420, 231}, 42, cv::Scalar(245, 10, 10), 5);
+    cv::circle(dangerImage, {570, 279}, 11, cv::Scalar(245, 10, 10), 3);
+    cv::circle(dangerImage, {570, 279}, 5, cv::Scalar(255, 215, 5), -1);
+    readThreats(dangerImage, warning, {960, 540});
+    check(warning.hazards.size() == 2, "mine and area telegraph");
+    warning.hazards.clear();
+    cv::circle(dangerImage, {420, 231}, 46, cv::Scalar(10, 150, 240), -1);
+    cv::circle(dangerImage, {570, 279}, 15, cv::Scalar(245, 10, 10), -1);
+    readThreats(dangerImage, warning, {960, 540});
+    check(warning.hazards.empty(), "reject blue ring and solid decoration");
+    Tracker tracker;
+    Scene duel;
+    duel.units = {{"player", {960, 540}}, {"enemy", {1200, 540}}};
+    duel.units.back().appearance = "stu";
+    duel.projectiles = {{{1130, 540}, {-1, 0}, ProjectileSide::enemy},
+                        {{1140, 540}, {-1, 0}, ProjectileSide::enemy}};
+    for (int frame = 0; frame <= 8; ++frame) {
+        Scene next = duel;
+        if (frame % 4)
+            next.projectiles.clear();
+        tracker.update(next, frame * .1, true);
+        const auto &foe = next.units.back();
+        check(foe.ammoEstimate == 2 - frame / 4, "volley and reload prediction");
+        if (frame == 8)
+            check(foe.reloading && foe.identity == "stu" && foe.reach == 490, "recognized enemy range");
+    }
+    duel.projectiles.clear();
+    for (int i = 9; i <= 16; ++i) {
+        Scene next = duel;
+        tracker.update(next, i * .1, true);
+        if (i == 16)
+            check(next.units.back().ammoEstimate == 1, "one shot recovered");
+    }
     GameRecovery gameRetry;
     check(!gameRetry.observe(0, false, false) && !gameRetry.observe(2, true, false), "transient pid miss");
     check(!gameRetry.observe(4, false, false) && gameRetry.observe(6, false, false), "confirmed crash");

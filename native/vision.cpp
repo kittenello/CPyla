@@ -775,19 +775,107 @@ cv::Mat healthCrop(const cv::Mat &rgb, V player, int &center) {
     return hud;
 }
 } // namespace
+static string enemyAppearance(const cv::Mat &rgb, V point) {
+    const double x = point.x / 1920., y = point.y / 1080.;
+    const cv::Rect roi(cv::Point(cvRound((x - 38. / 1600) * rgb.cols), cvRound((y - 80. / 900) * rgb.rows)),
+                       cv::Point(cvRound((x + 38. / 1600) * rgb.cols), cvRound((y + 4. / 900) * rgb.rows)));
+    if (roi.empty() || (roi & cv::Rect(0, 0, rgb.cols, rgb.rows)) != roi)
+        return {};
+    cv::Mat hsv;
+    cv::cvtColor(rgb(roi), hsv, cv::COLOR_RGB2HSV);
+    std::array<int, 26> histogram{};
+    for (int row = 0; row < hsv.rows; ++row) {
+        const auto *pixels = hsv.ptr<cv::Vec3b>(row);
+        for (int col = 0; col < hsv.cols; ++col) {
+            const auto v = pixels[col];
+            ++histogram[v[2] < 60 ? 24 : v[1] < 75 ? 25 : v[0] / 15 + 12 * (v[2] > 155)];
+        }
+    }
+    static constexpr int reference[][26] = {
+        {1, 4, 0, 0, 0, 0, 0, 11, 50, 278, 24, 63, 118, 61, 2, 0, 0, 0, 1, 139, 98, 1, 4, 65, 58, 23},
+        {1, 1, 0, 0, 0, 37, 3, 40, 48, 57, 0, 14, 78, 99, 5, 0, 0, 58, 0, 78, 74, 50, 0, 248, 58, 51}};
+    for (int i = 0; i < 2; ++i) {
+        double error = 0;
+        for (int j = 0; j < 26; ++j)
+            error += std::abs(histogram[j] * 1000. / roi.area() - reference[i][j]);
+        if (error < 360)
+            return i == 0 ? "stu" : "pam";
+    }
+    return {};
+}
+void readThreats(const cv::Mat &rgb, Scene &s, V player) {
+    for (auto &u : s.units)
+        if (u.kind == "enemy" && u.confidence >= .7)
+            u.appearance = enemyAppearance(rgb, u.p);
+    cv::Rect region = cv::Rect(cvRound(player.x / 2) - 220, cvRound(player.y / 2) - 200, 440, 400) &
+                      cv::Rect(65, 55, 830, 395);
+    if (region.empty())
+        return;
+    const auto scale = [&](cv::Point a) { return cv::Point(a.x * rgb.cols / 960, a.y * rgb.rows / 540); };
+    cv::Mat local, hsv, red, warm;
+    cv::resize(rgb(cv::Rect(scale(region.tl()), scale(region.br()))), local, region.size());
+    cv::cvtColor(local, hsv, cv::COLOR_RGB2HSV);
+    cv::inRange(hsv, cv::Scalar(170, 165, 190), cv::Scalar(179, 255, 255), red);
+    cv::inRange(hsv, cv::Scalar(0, 165, 190), cv::Scalar(6, 255, 255), warm);
+    cv::bitwise_or(red, warm, red);
+    vector<vector<cv::Point>> contours;
+    cv::findContours(red, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    for (auto &c : contours) {
+        auto r = cv::boundingRect(c);
+        if (r.width < 14 || r.width > 164 || r.height < .85 * r.width || r.height > 1.15 * r.width ||
+            cv::contourArea(c) < .65 * r.area() || r.x <= 0 || r.y <= 0 || r.br().x >= local.cols ||
+            r.br().y >= local.rows)
+            continue;
+        const V at = V(region.tl() + r.tl()) * 2 + V(r.width, r.height);
+        const bool mine = r.width <= 31;
+        if ((!mine && r.width < 65) || std::ranges::any_of(s.units, [&](const auto &u) {
+                return u.kind != "player" && len(u.p - at) < (mine ? 65 : 36);
+            }))
+            continue;
+        const int radius = r.width / 2;
+        const cv::Point center = r.tl() + cv::Point(radius, r.height / 2);
+        int rim = 0;
+        for (int k = 0; k < 24; ++k) {
+            double a = k * CV_PI / 12;
+            for (double f : {.80, .88, .95}) {
+                auto p = center + cv::Point(cvRound(radius * f * std::cos(a)),
+                                            cvRound(r.height * .5 * f * std::sin(a)));
+                if (r.contains(p) && red.at<uchar>(p)) {
+                    ++rim;
+                    break;
+                }
+            }
+        }
+        const int q = radius / 2;
+        const cv::Rect inside(center.x - q, center.y - q, 2 * q, 2 * q);
+        if (rim < 20 || cv::countNonZero(red(inside)) > .25 * inside.area())
+            continue;
+        if (mine) {
+            cv::Mat core;
+            cv::inRange(hsv(inside), cv::Scalar(12, 120, 225), cv::Scalar(38, 255, 255), core);
+            if (cv::countNonZero(core) < .14 * inside.area())
+                continue;
+        }
+        s.hazards.push_back(
+            {at, mine ? 52. : double(r.width), .76, mine ? .65 : .26, 0, mine ? "mine" : "area"});
+        if (s.hazards.size() >= 12)
+            break;
+    }
+}
+
 static int cubeCount(const cv::Mat &hud, int center) {
     if (hud.empty())
         return -1;
     cv::Mat ink, labels, stats, centers;
-    cv::inRange(hud, cv::Scalar(0,185,0), cv::Scalar(140,255,95), ink);
+    cv::inRange(hud, cv::Scalar(0, 185, 0), cv::Scalar(140, 255, 95), ink);
     cv::connectedComponentsWithStats(ink, labels, stats, centers);
-    constexpr std::array<std::string_view,10> digits{
+    constexpr std::array<std::string_view, 10> digits{
         "01110111111101111011110111111101110", "11111111110011100111001110011100111",
         "11110111110011100110011001111111111", "11110111110011001110000111111111110",
         "00110011100111011010111111111100010", "11111111111100011110000111111111110",
         "01110111111100011110110111111101110", "11111111110001100110011000110001100",
         "01110111111101101111110111111101110", "01110111111101111111001110111101110"};
-    vector<std::pair<cv::Rect,int>> found;
+    vector<std::pair<cv::Rect, int>> found;
     for (int i = 1; i < stats.rows; ++i) {
         auto a = stats.ptr<int>(i);
         cv::Rect r(a[0], a[1], a[2], a[3]);
@@ -795,7 +883,7 @@ static int cubeCount(const cv::Mat &hud, int center) {
             std::abs(r.x - center) > 36 || r.y > 105)
             continue;
         cv::Mat glyph;
-        cv::resize(ink(r), glyph, {5,7}, 0, 0, cv::INTER_AREA);
+        cv::resize(ink(r), glyph, {5, 7}, 0, 0, cv::INTER_AREA);
         int best = 5, value = -1;
         for (int k = 0; k < 10; ++k) {
             int diff = 0;
@@ -807,19 +895,20 @@ static int cubeCount(const cv::Mat &hud, int center) {
             } else if (diff == best)
                 value = -1;
         }
-        found.emplace_back(r,value);
+        found.emplace_back(r, value);
     }
     std::ranges::sort(found, {}, [](const auto &v) { return v.first.x; });
-    for (auto [r,value] : found) {
+    for (auto [r, value] : found) {
         if (value <= 0 || r.x < 40 || r.y < 3 || r.y + 23 > hud.rows)
             continue;
         cv::Mat bolt;
-        cv::inRange(hud(cv::Rect(r.x-40,r.y-3,34,26)), cv::Scalar(155,150,0), cv::Scalar(255,255,155),bolt);
+        cv::inRange(hud(cv::Rect(r.x - 40, r.y - 3, 34, 26)), cv::Scalar(155, 150, 0),
+                    cv::Scalar(255, 255, 155), bolt);
         if (cv::countNonZero(bolt) < 140)
             continue;
-        for (auto [other,next] : found)
-            if (other.x >= r.br().x && other.x <= r.br().x+6 && std::abs(other.y-r.y) <= 3)
-                return next < 0 || value > 3 ? -1 : value*10+next;
+        for (auto [other, next] : found)
+            if (other.x >= r.br().x && other.x <= r.br().x + 6 && std::abs(other.y - r.y) <= 3)
+                return next < 0 || value > 3 ? -1 : value * 10 + next;
         return value;
     }
     return -1;
@@ -831,33 +920,36 @@ void readShowdownHud(const cv::Mat &rgb, Scene &s) {
         if (u.kind != "player" && u.kind != "enemy" && u.kind != "teammate")
             continue;
         int center = 0;
-        auto hud = healthCrop(rgb,u.p,center);
-        u.cubes = cubeCount(hud,center);
+        auto hud = healthCrop(rgb, u.p, center);
+        u.cubes = cubeCount(hud, center);
     }
     if (s.mode == "solo_showdown")
         return;
     cv::Mat strip, mask;
-    cv::resize(rgb(cv::Rect(rgb.cols*51/160,rgb.rows*88/900,rgb.cols*58/160,rgb.rows*48/900)),strip,{580,48});
+    cv::resize(
+        rgb(cv::Rect(rgb.cols * 51 / 160, rgb.rows * 88 / 900, rgb.cols * 58 / 160, rgb.rows * 48 / 900)),
+        strip, {580, 48});
     if (s.mode == "duo_showdown") {
-        cv::inRange(strip, cv::Scalar(218,218,218), cv::Scalar::all(255),mask);
+        cv::inRange(strip, cv::Scalar(218, 218, 218), cv::Scalar::all(255), mask);
         const auto bounds = cv::boundingRect(mask);
         if (bounds.width >= 380 && bounds.width <= 460 && bounds.height >= 25 && bounds.height <= 39 &&
-            std::abs(bounds.x+bounds.width/2-290)<20 && cv::countNonZero(mask) >= 4300) {
+            std::abs(bounds.x + bounds.width / 2 - 290) < 20 && cv::countNonZero(mask) >= 4300) {
             cv::Mat labels, stats, centers;
-            cv::connectedComponentsWithStats(mask,labels,stats,centers);
+            cv::connectedComponentsWithStats(mask, labels, stats, centers);
             int letters = 0;
-            for (int i=1;i<stats.rows;++i)
-                letters += stats.at<int>(i,3)>15 && stats.at<int>(i,2)>=4 && stats.at<int>(i,2)<=43;
-            if (letters>=12 && letters<=21)
+            for (int i = 1; i < stats.rows; ++i)
+                letters += stats.at<int>(i, 3) > 15 && stats.at<int>(i, 2) >= 4 && stats.at<int>(i, 2) <= 43;
+            if (letters >= 12 && letters <= 21)
                 s.fallen = 1;
         }
     }
-    for (int color : {2,1}) {
-        cv::inRange(strip,cv::Scalar(180,color == 2 ? 0 : 160,0),cv::Scalar(255,color == 2 ? 90 : 255,100),mask);
+    for (int color : {2, 1}) {
+        cv::inRange(strip, cv::Scalar(180, color == 2 ? 0 : 160, 0),
+                    cv::Scalar(255, color == 2 ? 90 : 255, 100), mask);
         const auto bounds = cv::boundingRect(mask);
         const int area = cv::countNonZero(mask);
         if (area > (color == 2 ? 6500 : 4700) && area < 12000 && bounds.height >= 28 &&
-            bounds.width >= (color == 2 ? 450 : 355) && std::abs(bounds.x+bounds.width/2-290)<35) {
+            bounds.width >= (color == 2 ? 450 : 355) && std::abs(bounds.x + bounds.width / 2 - 290) < 35) {
             s.fallen = color;
             break;
         }
@@ -1427,6 +1519,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             const auto mask = projectileMask.valid() ? projectileMask.get() : scanProjectiles(rgb, p->p);
             const double readyAt = now();
             s.projectiles = filterProjectiles(mask, s, p->p);
+            readThreats(rgb, s, p->p);
             s.timing["projectiles_ms"] = (mask.elapsed + now() - readyAt) * 1000;
             s.timing["projectile_wait_ms"] = (readyAt - before) * 1000;
             s.timing["projectile_scan_ms"] = mask.elapsed * 1000;
