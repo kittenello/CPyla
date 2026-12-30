@@ -1009,6 +1009,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double allyToBall = INFINITY, enemyToBall = INFINITY;
     const bool knockout = objectives && s.mode == "knockout";
     const bool adaptiveCombat = script.commands.empty() && terrainAware && (rush || survive || team);
+    const bool showdown = s.mode.ends_with("showdown");
+    const bool finals = showdown && s.remaining == 2;
     int nearbyFoes = 0, nearbyAllies = 0;
     if (adaptiveCombat || knockout || (objectives && s.gemGame)) {
         for (const auto &unit : s.units) {
@@ -1051,6 +1053,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
         if (adaptiveCombat && aim && u.kind == "enemy") {
+            if (showdown && u.confidence >= .75 && !u.ambiguousHealth && u.health && *u.health <= .28) {
+                cost -= finals ? 90 : 58;
+                if (u.lastVolley >= 0 && t - u.lastVolley < .55 &&
+                    std::ranges::any_of(
+                        s.units,
+                        [&](const Object &other) {
+                            return &other != &u && other.kind == "enemy" && other.confidence >= .7 &&
+                                   len(other.p - u.p) < 350 && !s.blocked(u.p, other.p, true);
+                        }))
+                    cost -= 48;
+            }
             if (u.reloading)
                 cost -= 44;
             if (u.reach > 0 && len(u.p - me) < u.reach)
@@ -1309,7 +1322,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
-        const bool showdown = s.mode.ends_with("showdown");
         const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
         const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);
         bannerFrames = partnerDown ? std::min(bannerFrames + 1, 3) : 0;
@@ -1317,11 +1329,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             protectUntil = t + (duo ? 1.5 : 12.);
         else if (ally && !partnerDown)
             protectUntil = -1;
+        const bool unsafePickup =
+            objectives && showdown && cube && len(cube->p - me) <= 390 &&
+            (s.nearTile(cube->p, Tile::gas, 65) || ((duo || trio) && ally && len(ally->p - cube->p) > 510 &&
+                                                    len(ally->p - cube->p) > len(ally->p - me) + 90));
         const bool contestedCube =
             objectives && showdown && cube && len(cube->p - me) <= 390 &&
             std::ranges::any_of(s.units, [&](const Object &u) {
-                return u.kind == "enemy" && u.confidence >= .65 && len(u.p - cube->p) < 280 &&
-                       len(u.p - cube->p) + 12 < len(u.p - me) && !s.blocked(u.p, cube->p, true);
+                return u.kind == "enemy" && u.confidence >= .65 &&
+                       len(u.p - cube->p) < std::clamp(u.reach, 280., 450.) &&
+                       (len(u.p - cube->p) + 12 < len(u.p - me) || (s.ammoEmpty && !u.reloading)) &&
+                       !s.blocked(u.p, cube->p, true);
             });
         if (!plan.reason.empty()) {
             if (plan.defendAgainst) {
@@ -1347,8 +1365,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = {};
                 d.reason = "avoiding a contested cube";
             }
-        } else if (objectives && cube && cube->confidence >= .65 && len(cube->p - me) <= 390 &&
-                   (!enemy || distance > len(cube->p - me) + 180) && !s.blocked(me, cube->p)) {
+        } else if (!unsafePickup && objectives && cube && cube->confidence >= .65 &&
+                   len(cube->p - me) <= 390 && (!enemy || distance > len(cube->p - me) + 180) &&
+                   !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
             d.reason = "collecting a nearby power cube";
         } else if (objectives && crate && !s.ballGame && !hostileNearby && !shot &&
@@ -1465,8 +1484,43 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                     s.nearTile(me, Tile::gas, 340) && !s.nearTile(me, Tile::gas, 90) &&
                                     !occluded;
             const bool exposed = real && distance < 540 && !s.blocked(me, enemy->p, true);
-            if (waiting || lastCircle || (stronger && exposed && nearbyAllies == 0) ||
-                (s.mode == "solo_showdown" && nearbyFoes >= 2 && exposed)) {
+            const double hp = s.playerHealth.value_or(p->health.value_or(.75));
+            const bool finish = exposed && shot && !s.ammoEmpty && enemy->health && !enemy->ambiguousHealth &&
+                                *enemy->health <= .25 && hp > .4 && nearbyFoes <= nearbyAllies + 1;
+            double advantage = 0;
+            if (exposed) {
+                advantage = hp - enemy->health.value_or(hp);
+                if (enemy->cubes >= 0 && p->cubes >= 0)
+                    advantage += .10 * std::clamp(p->cubes - enemy->cubes, -5, 5);
+                if (enemy->reach > 0 && distance < enemy->reach && distance > range)
+                    advantage -= .25;
+                advantage += enemy->reloading ? .28 : enemy->ammoEstimate <= 1 ? .10 : 0.;
+                if (s.ammoEmpty)
+                    advantage -= .52;
+                advantage += .16 * std::min(nearbyAllies, 2);
+            }
+            const bool outnumbered = nearbyFoes > nearbyAllies + 1;
+            const bool poorTrade =
+                exposed && !finish &&
+                (advantage < (finals ? -.42 : -.30) || (stronger && nearbyAllies == 0) || outnumbered);
+            if (waiting || lastCircle || poorTrade) {
+                struct Threat {
+                    V position, future;
+                    double distance;
+                };
+                cv::AutoBuffer<Threat, 12> threats(s.units.size());
+                size_t count = 0;
+                for (const auto &u : s.units) {
+                    if (u.kind != "enemy" || u.confidence < .65 || len(u.p - me) >= 730)
+                        continue;
+                    V future = u.p;
+                    if (u.predictable && s.cameraReliable && len(u.velocity) > 30) {
+                        auto ahead = u.p + u.velocity * .18;
+                        if (!s.blocked(u.p, ahead, false, 8))
+                            future = ahead;
+                    }
+                    threats[count++] = {u.p, future, std::min(550., len(me - future))};
+                }
                 V best;
                 double score = -1e9;
                 for (int k = 0; k <= 16; ++k) {
@@ -1487,12 +1541,27 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         if (longRange && len(forward) > 0 && !s.blocked(goal, goal + forward * 280, true))
                             value += 20;
                     }
-                    for (auto &u : s.units)
-                        if (u.kind == "enemy" && len(u.p - me) < 730) {
-                            value += std::min(550., len(goal - u.p)) - std::min(550., len(me - u.p));
-                            if (s.blocked(u.p, goal, true))
-                                value += 145;
+                    V pressure{};
+                    int openLines = 0;
+                    for (size_t j = 0; j < count; ++j) {
+                        const auto &threat = threats[j];
+                        const double gap = len(goal - threat.future);
+                        value += std::min(550., gap) - threat.distance;
+                        if (s.blocked(threat.position, goal, true))
+                            value += 145;
+                        else if (gap < 550) {
+                            pressure += norm(threat.future - goal, 1);
+                            ++openLines;
                         }
+                    }
+                    if (openLines >= 2)
+                        value -= 90 * (openLines - len(pressure));
+                    if ((duo || trio) && ally)
+                        value -= .35 * std::max(0., len(goal - ally->p) - 320);
+                    if (len(s.gas) > 0 && s.nearTile(goal, Tile::gas, 110))
+                        value -= 75;
+                    if (headingAt >= 0 && t - headingAt < .25)
+                        value += 12 * heading.dot(norm(step, 1));
                     if (value > score) {
                         best = step;
                         score = value;
@@ -1526,6 +1595,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     V escort = ally->p + flank - me;
                     d.move = len(escort) > 45 && !s.blocked(me, me + escort) ? escort : V{};
                     d.reason = "covering teammate pickup";
+                } else if (ally && ally->confidence >= .65 && len(ally->p - me) > 440 && real && !shot &&
+                           !finish && d.move.dot(ally->p - me) < 0 &&
+                           clearEscape(s, me, norm(ally->p - me, 90))) {
+                    d.move = norm(ally->p - me, 90);
+                    d.reason = "regrouping before pursuit";
                 } else if (!enemy && d.reason == "no visible target") {
                     const Object *guide = ally ? ally : s.get("teammate_indicator");
                     if (guide && guide->confidence >= .65) {
@@ -1537,6 +1611,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         }
                     }
                 }
+            }
+        }
+        if (objectives && showdown && len(d.move) > 1 && d.reason != "waiting in cover for respawn" &&
+            d.reason != "surviving showdown pressure" && s.nearTile(me + norm(d.move, 125), Tile::gas, 84) &&
+            !s.nearTile(me, Tile::gas, 24)) {
+            const V inward = norm(len(s.gas) > 0 ? s.gas : s.gasDirection(me + norm(d.move, 80)), 100);
+            if (len(inward) > 1 && clearEscape(s, me, inward) && !s.nearTile(me + inward, Tile::gas, 84) &&
+                (!real || len(enemy->p - me - inward) >= std::min(distance, 230.))) {
+                d.move = inward;
+                d.reason = "moving ahead of gas";
+                headingAt = -1;
             }
         }
         if (len(s.gas) > 0 && (team || survive || rush) && norm(d.move, 1).dot(norm(s.gas, 1)) < -.1 &&
@@ -1556,6 +1641,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const double stuckDelay = s.blocked(me, me + forward) ? std::min(configuredDelay, .85) : configuredDelay;
         if (t >= escapeUntil && t - watchSince >= stuckDelay) {
             auto side = norm(V(-d.move.y, d.move.x), 88);
+            if (escape.dot(side) > 0)
+                side = -side;
             escape = {};
             for (V attempt : {side, -side, -norm(d.move, 80)})
                 if (clearEscape(s, me, attempt)) {
