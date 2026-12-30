@@ -694,6 +694,7 @@ void Brain::suspend(double t, bool inMatch) {
     recoveryAt = -1;
     weakLowAt = -1;
     damageHistory = {};
+    forecast = {};
     hold = -1;
     watchSince = -1;
     headingAt = -1;
@@ -883,8 +884,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     };
     if (!healing)
         retreatDirection = {};
-    if (healing || carrying || !s.cameraReliable)
+    if (healing || carrying || !s.cameraReliable || s.hazardous(me, me)) {
         damageHistory = {};
+        forecast = {};
+    }
     if (s.hazardous(me, me)) {
         d.move = escapeGas(s, me);
         d.reason = len(d.move) > 1 ? "leaving a danger area" : "no safe route";
@@ -987,12 +990,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         d.protectAttack = true;
         hold = -1;
     }
+    const bool forecasting = script.commands.empty() && terrainAware && (rush || survive || team) &&
+                             s.mode.ends_with("showdown") && s.cameraReliable && opts.value("tracking", true);
+    if (forecasting)
+        forecast.observe(s, *p, t, d);
+    else
+        forecast = {};
     const bool predictive =
         opts.value("predictive_aim", false) && s.cameraReliable && !lob && range > 256 && charge <= 0;
     const bool compensated = opts.value("camera_compensation", false);
     const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
-    double projectileSpeed = 0;
+    double projectileSpeed = 0, correction = 0;
     const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
+        correction = 0;
         const auto offset = unit.p - me;
         const auto distance = len(offset);
         if (distance < 1 || !currentLineClear)
@@ -1024,6 +1034,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         auto aim = intercept(atFiring, velocity, projectileSpeed, latency, range);
         if (!aim)
             return {};
+        if (forecasting && unit.kind == "enemy") {
+            const double shift = forecast.correction(unit, latency + len(*aim) / projectileSpeed);
+            if (shift != 0) {
+                const V side = norm(V(-offset.y, offset.x), shift);
+                const V adjusted = *aim + side;
+                if (len(adjusted) <= range && !s.blocked(me + origin, me + origin + adjusted, true) &&
+                    !s.blocked(unit.p, me + origin + adjusted, true) &&
+                    !screened(s, me + origin, adjusted, unit)) {
+                    aim = adjusted;
+                    correction = shift;
+                }
+            }
+        }
         const auto impact = me + origin + *aim;
         if (s.mode.ends_with("showdown") && len(impact - unit.p) > 12 && s.blocked(unit.p, impact, true))
             return {};
@@ -1128,6 +1151,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             score = cost;
             enemy = &u;
             shot = aim;
+            d.aimCorrection = aim ? correction : 0;
             targetLineClear = currentLineClear;
         }
     }
@@ -1192,6 +1216,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         else if (age >= earliest && drop >= .06 && drop <= .70) {
             if (hits.samples && std::abs(drop - hits.damage) <= .25 * hits.damage) {
                 hits.damage = std::min(drop, hits.damage);
+                hits.interval = t - hits.lastHit;
                 hits.samples = std::min(3, hits.samples + 1);
             } else {
                 hits.damage = drop;
@@ -1204,6 +1229,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (isolated && hits.samples >= 2 && *enemy->health > 0) {
         d.damageFraction = hits.damage;
         d.estimatedAttacks = int(std::ceil(*enemy->health / (.9 * hits.damage)));
+        if (shot && !s.ammoEmpty && hits.interval >= .07 && hits.interval <= 1.5) {
+            const double impact =
+                projectileSpeed > 0 ? latency + len(*shot) / projectileSpeed : hits.interval;
+            d.killSeconds = impact + (d.estimatedAttacks - 1) * hits.interval;
+        }
     }
     const bool economical = d.estimatedAttacks == 1 && shot && !s.ammoEmpty &&
                             (enemy->predictable || (distance <= .65 * range && len(enemy->velocity) < 60));
@@ -1264,6 +1294,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 hits.fired = -1;
             }
         }
+        if (forecasting && real && d.target == enemy->id && !lob && !enemy->bubble)
+            forecast.fired(*enemy, me, t);
         attackAt = t;
         emit("attack");
     };
@@ -1827,6 +1859,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 advantage += enemy->reloading ? .28 : enemy->ammoEstimate <= 1 ? .10 : 0.;
                 if (s.ammoEmpty)
                     advantage -= .52;
+                if (d.survivalSeconds > 0 && d.killSeconds > 0 && d.killSeconds + .12 > d.survivalSeconds)
+                    advantage -= .35;
+                if (auto it = forecast.opponents.find(enemy->id);
+                    it != forecast.opponents.end() && t - it->second.first >= .3)
+                    advantage -= .12 * it->second.pressure;
                 advantage += .16 * std::min(nearbyAllies, 2);
             }
             const bool outnumbered = nearbyFoes > nearbyAllies + 1;
@@ -1958,6 +1995,16 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             clearEscape(s, me, norm(s.gas)))
             d.move = norm(s.gas);
     }
+    if (forecasting && real && !immune && ((!lob && !melee) || d.reason == "surviving showdown pressure") &&
+        hold < 0 && !d.protectAttack &&
+        (d.reason == "target in range" || d.reason == "closing on target" || d.reason == "waiting for ammo" ||
+         d.reason == "uncertain ammo retry delay" || d.reason == "surviving showdown pressure") &&
+        superAt != t && gadgetAt != t && len(d.move) > 1 && t >= escapeUntil) {
+        const auto prior = d.reason;
+        forecast.choose(s, *p, *enemy, range, t, d);
+        if (d.reason != prior)
+            headingAt = detourUntil = -1;
+    }
     if (opts.value("unstuck", false) && opts.value("camera_compensation", false) && !s.terrain.empty() &&
         len(d.move) > 1) {
         travel -= camera;
@@ -2001,6 +2048,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
             d.move = dodge;
             d.reason = "dodging incoming fire";
+            forecast.baitTarget = 0;
             exploreUntil = detourUntil = 0;
             heading = norm(dodge, 1);
             headingAt = t;

@@ -203,12 +203,21 @@ struct Decision {
     InputIntent input = InputIntent::apply;
     std::optional<V> menuTap;
     int estimatedAttacks = 0;
+    int predictedAttackers = 0, pathsEvaluated = 0;
+    double survivalSeconds = -1, killSeconds = -1, aimCorrection = 0;
+    string enemyStyle;
     double damageFraction = 0;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
                  {"super_aim", xy(superAim)},
                  {"target", target},
+                 {"predicted_attackers", predictedAttackers},
+                 {"paths_evaluated", pathsEvaluated},
+                 {"survival_s", survivalSeconds >= 0 ? J(survivalSeconds) : J(nullptr)},
+                 {"kill_s", killSeconds >= 0 ? J(killSeconds) : J(nullptr)},
+                 {"enemy_style", enemyStyle.empty() ? J(nullptr) : J(enemyStyle)},
+                 {"aim_correction_px", aimCorrection},
                  {"estimated_attacks", estimatedAttacks ? J(estimatedAttacks) : J(nullptr)},
                  {"damage_fraction", damageFraction > 0 ? J(damageFraction) : J(nullptr)},
                  {"actions", actions},
@@ -216,7 +225,23 @@ struct Decision {
                  {"menu_tap", menuTap ? xy(*menuTap) : J(nullptr)}};
     }
 };
+struct CombatForecast {
+    struct Opponent {
+        double first = -1, seen = -1, pressure = 0, volley = -1, shot = -1, response = 0, lateral = 0;
+        int reactions = 0;
+    };
+    std::map<int, Opponent> opponents;
+    double health = -1, healthAt = -1, hurtAt = -1, damageRate = 0;
+    double baitAt = -10;
+    int baitTarget = 0;
+    V baitStep{};
+    void observe(const Scene &, const Object &, double, Decision &);
+    void fired(const Object &, V, double);
+    double correction(const Object &, double) const;
+    void choose(const Scene &, const Object &, const Object &, double, double, Decision &);
+};
 struct Brain {
+    CombatForecast forecast;
     enum class CombatMotion { strafe, approach, retreat };
     struct ProjectileTrack {
         ProjectileObservation sample;
@@ -227,7 +252,7 @@ struct Brain {
     };
     struct DamageHistory {
         int target = 0, samples = 0, ownCubes = -1, enemyCubes = -1;
-        double fired = -1, before = 0, distance = 0, lastHit = -1, damage = 0;
+        double fired = -1, before = 0, distance = 0, lastHit = -1, damage = 0, interval = 0;
         string fighter;
     } damageHistory;
     Tracker tracks;
