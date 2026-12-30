@@ -498,6 +498,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
     detail["perception"] = {{"screen", s.state},
                             {"mode", s.mode},
                             {"fallen", s.fallen},
+                            {"remaining", s.remaining},
                             {"lineup_size", s.lineup},
                             {"identified_brawlers", s.identified},
                             {"safes", objectives(s.safes)},

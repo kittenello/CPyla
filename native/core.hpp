@@ -105,7 +105,7 @@ struct Scene {
     std::optional<double> playerHealth;
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
-    int fallen = 0;
+    int fallen = 0, remaining = -1;
     bool gemGame = false, gemLead = false;
     string gemSource;
     std::optional<std::array<int, 2>> gems;

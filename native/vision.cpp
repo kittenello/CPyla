@@ -867,18 +867,61 @@ void readThreats(const cv::Mat &rgb, Scene &s, V player) {
     }
 }
 
-static int cubeCount(const cv::Mat &hud, int center) {
-    if (hud.empty())
-        return -1;
-    cv::Mat ink, labels, stats, centers;
-    cv::inRange(hud, cv::Scalar(0, 185, 0), cv::Scalar(140, 255, 95), ink);
-    cv::connectedComponentsWithStats(ink, labels, stats, centers);
+static int hudDigit(const cv::Mat &ink, cv::Rect r) {
     constexpr std::array<std::string_view, 10> digits{
         "01110111111101111011110111111101110", "11111111110011100111001110011100111",
         "11110111110011100110011001111111111", "11110111110011001110000111111111110",
         "00110011100111011010111111111100010", "11111111111100011110000111111111110",
         "01110111111100011110110111111101110", "11111111110001100110011000110001100",
         "01110111111101101111110111111101110", "01110111111101111111001110111101110"};
+    cv::Mat glyph;
+    cv::resize(ink(r), glyph, {5, 7}, 0, 0, cv::INTER_AREA);
+    int best = 5, value = -1;
+    for (int k = 0; k < 10; ++k) {
+        int diff = 0;
+        for (int j = 0; j < 35; ++j)
+            diff += (glyph.data[j] > 110) != (digits[k][j] == '1');
+        if (diff < best) {
+            best = diff;
+            value = k;
+        } else if (diff == best)
+            value = -1;
+    }
+    return value;
+}
+static int remainingCount(const cv::Mat &rgb, bool solo) {
+    const double sx = rgb.cols / 1600., sy = rgb.rows / 900.;
+    const int x = solo ? 295 : 240;
+    cv::Mat crop, mask;
+    cv::resize(rgb(cv::Rect(cvRound(x * sx), cvRound(20 * sy), cvRound(74 * sx), cvRound(56 * sy))), crop,
+               {74, 56});
+    cv::inRange(crop, cv::Scalar::all(200), cv::Scalar::all(255), mask);
+    if (cv::countNonZero(mask.colRange(0, 14)) < 35)
+        return -1;
+    cv::Mat labels, stats, centers;
+    cv::connectedComponentsWithStats(mask, labels, stats, centers);
+    int first = -1;
+    bool zero = false;
+    for (int i = 1; i < stats.rows; ++i) {
+        auto a = stats.ptr<int>(i);
+        cv::Rect r(a[0], a[1], a[2], a[3]);
+        if (std::abs(r.y - 11) > 3 || std::abs(r.height - 33) > 3 || r.width < 12 || r.width > 29)
+            continue;
+        if (std::abs(r.x - 20) <= 4)
+            first = hudDigit(mask, r);
+        else if (solo && std::abs(r.x - 39) <= 3)
+            zero = hudDigit(mask, r) == 0;
+    }
+    if (first == 1 && zero)
+        return 10;
+    return first >= 2 && first <= (solo ? 9 : 5) ? first : -1;
+}
+static int cubeCount(const cv::Mat &hud, int center) {
+    if (hud.empty())
+        return -1;
+    cv::Mat ink, labels, stats, centers;
+    cv::inRange(hud, cv::Scalar(0, 185, 0), cv::Scalar(140, 255, 95), ink);
+    cv::connectedComponentsWithStats(ink, labels, stats, centers);
     vector<std::pair<cv::Rect, int>> found;
     for (int i = 1; i < stats.rows; ++i) {
         auto a = stats.ptr<int>(i);
@@ -886,19 +929,7 @@ static int cubeCount(const cv::Mat &hud, int center) {
         if (r.height < 17 || r.height > 24 || r.width < 6 || r.width > 20 || a[4] < 55 ||
             std::abs(r.x - center) > 36 || r.y > 105)
             continue;
-        cv::Mat glyph;
-        cv::resize(ink(r), glyph, {5, 7}, 0, 0, cv::INTER_AREA);
-        int best = 5, value = -1;
-        for (int k = 0; k < 10; ++k) {
-            int diff = 0;
-            for (int j = 0; j < 35; ++j)
-                diff += (glyph.data[j] > 110) != (digits[k][j] == '1');
-            if (diff < best) {
-                best = diff;
-                value = k;
-            } else if (diff == best)
-                value = -1;
-        }
+        const int value = hudDigit(ink, r);
         found.emplace_back(r, value);
     }
     std::ranges::sort(found, {}, [](const auto &v) { return v.first.x; });
@@ -927,6 +958,7 @@ void readShowdownHud(const cv::Mat &rgb, Scene &s) {
         auto hud = healthCrop(rgb, u.p, center);
         u.cubes = cubeCount(hud, center);
     }
+    s.remaining = remainingCount(rgb, s.mode == "solo_showdown");
     if (s.mode == "solo_showdown")
         return;
     cv::Mat strip, mask;
