@@ -265,6 +265,157 @@ void combatContracts() {
         d = brain.decide(scene, 2.8, smart, "colt", catalog.at("colt"), cfg);
         check(d.aimCorrection == 0 && brain.forecast.opponents.empty(), "discard unreliable camera history");
     }
+    {
+        auto scene = duel(390);
+        scene.mode = "duo_showdown";
+        scene.units.push_back({"teammate", {1100, 540}});
+        auto &player = scene.units[0];
+        auto &enemy = scene.units[1];
+        auto &mate = scene.units[2];
+        enemy.id = 2;
+        enemy.identity = "colt";
+        enemy.reach = 546;
+        enemy.velocity = {-150, 0};
+        mate.health = .28;
+        scene.projectiles.push_back({{1170, 540}, {1, 0}, ProjectileSide::ally});
+        BattleStrategy model;
+        Decision d;
+        model.observe(scene, player, {}, 1., 546, d);
+        check(model.focusedAllyTarget == 2 && d.role == "frontline",
+              "recognize teammate fire and cover role");
+        check(model.risk(enemy.p) > .8 && model.risk({100, 100}) < .1, "localized threat field");
+        model.evaluate(scene, player, enemy, 546, 1., false, CombatForecast{}, d);
+        check(d.strategy == "focus" && d.matchup == "colt" && d.escapeRoutes == 4,
+              "focus a confirmed target");
+        check(model.rescue(scene, player, mate, enemy, 546, d) && d.strategy == "screen" && d.move.x > 0,
+              "screen an ally against direct fire");
+        mate.health = .55;
+        mate.velocity = {-140, 0};
+        check(model.rescue(scene, player, mate, enemy, 546, d),
+              "cover a retreating ally before critical health");
+        mate.health = .28;
+        scene.playerHealth = .38;
+        check(!model.rescue(scene, player, mate, enemy, 546, d), "do not screen on critical health");
+        scene.units[1].confidence = .3;
+        model.observe(scene, player, {-90, 0}, 1.2, 546, d);
+        check(model.contacts.at(2).position.x == 1260, "camera compensated memory");
+        for (int i = 1; i <= 21; ++i)
+            model.observe(scene, player, {}, 1.2 + i * .2, 546, d);
+        check(model.contacts.empty() && model.risk({1260, 540}) == 0, "expire hidden enemies");
+    }
+    {
+        auto scene = duel(480);
+        scene.mode = "solo_showdown";
+        auto &enemy = scene.units[1];
+        enemy.id = 2;
+        enemy.reach = 620;
+        enemy.identity = "belle";
+        BattleStrategy model;
+        Decision d;
+        model.observe(scene, scene.units[0], {}, 1., 400, d);
+        scene.terrain.col(295).setTo(int(Tile::wall));
+        scene.terrain.row(155).setTo(int(Tile::wall));
+        scene.terrain.row(205).setTo(int(Tile::wall));
+        model.evaluate(scene, scene.units[0], enemy, 400, 1., false, CombatForecast{}, d);
+        check(d.escapeRoutes == 1 && d.strategy == "retreat", "avoid committing from a dead end");
+        scene.terrain.setTo(0);
+        enemy.p = {1390, 540};
+        d.reason = "target in range";
+        d.enemyStyle = "aggressive";
+        model.observe(scene, scene.units[0], {}, 1.3, 546, d);
+        model.evaluate(scene, scene.units[0], enemy, 546, 1.3, false, CombatForecast{}, d);
+        model.move(scene, scene.units[0], &enemy, nullptr, 546, 1.3, d);
+        check(d.strategy == "lure" && d.move.x < 0, "feign retreat against pursuit");
+        enemy.lastVolley = 1.45;
+        model.observe(scene, scene.units[0], {}, 1.46, 546, d);
+        d.reason = "target in range";
+        model.move(scene, scene.units[0], &enemy, nullptr, 546, 1.46, d);
+        check(d.strategy == "counter" && d.move.x > 0, "counter after volley");
+        scene.terrain(180, 320) = int(Tile::bush);
+        Object cube{"power_cube", {1300, 540}};
+        d.reason = "no visible target";
+        model.move(scene, scene.units[0], nullptr, &cube, 546, 1.6, d);
+        check(d.strategy == "ambush" && len(d.move) == 0, "hide by cube on a recently occupied route");
+    }
+    {
+        auto scene = duel(375);
+        scene.mode = "solo_showdown";
+        scene.units[1].id = 2;
+        scene.units[1].health = .9;
+        Decision d;
+        d.target = 2;
+        d.strategy = "attack";
+        d.matchup = "colt";
+        d.move = {100, 0};
+        MatchReview review;
+        J history = J::array();
+        review.observe(scene, 1., history, "shelly");
+        review.assess(scene, d, 1.);
+        scene.units[1].health = .65;
+        review.assess(scene, d, 2.);
+        scene.playerHealth = .6;
+        d.move = {-100, 0};
+        review.assess(scene, d, 3.);
+        scene.playerHealth = .43;
+        review.assess(scene, d, 4.);
+        J entry = {{"brawler", "shelly"}, {"result", "defeat"}};
+        review.record(entry, 4.2);
+        check(entry["review"]["decisions"]["colt/attack"] == 0 &&
+                  entry["review"]["decisions"]["colt/retreat"] == -1,
+              "match review records both outcomes");
+        history.push_back(entry);
+        MatchReview next;
+        next.observe(scene, 5., history, "shelly");
+        check(next.bias.at("colt/retreat") == -1, "apply matchup-specific history");
+        MatchReview other;
+        other.observe(scene, 5., history, "piper");
+        check(other.bias.empty(), "do not transfer outcome to another fighter");
+    }
+    {
+        auto scene = duel(430);
+        scene.mode = "solo_showdown";
+        auto &foe = scene.units[1];
+        foe.id = 2;
+        foe.reach = 640;
+        BattleStrategy model;
+        Decision d;
+        d.reason = "target in range";
+        d.move = {0, 100};
+        model.observe(scene, scene.units[0], {}, 1., 546, d);
+        model.evaluate(scene, scene.units[0], foe, 546, 1., false, CombatForecast{}, d);
+        model.move(scene, scene.units[0], &foe, nullptr, 546, 1., d);
+        check(d.strategy == "strafe" && std::abs(d.move.y) > 80, "vary lateral movement against a sniper");
+        scene.planBias["unknown/strafe"] = -2;
+        d.strategy = "hold";
+        d.reason = "target in range";
+        model.move(scene, scene.units[0], &foe, nullptr, 546, 1., d);
+        check(d.strategy != "strafe", "avoid repeating a losing maneuver");
+        cv::rectangle(scene.terrain, {389, 162}, {396, 198}, int(Tile::wall), cv::FILLED);
+        model.plan = "flank";
+        model.plannedMove = {0, 90};
+        d.reason = "blocked firing line";
+        model.observe(scene, scene.units[0], {}, 1.3, 546, d);
+        model.move(scene, scene.units[0], &foe, nullptr, 546, 1.3, d);
+        check(d.strategy == "switch" && d.move.y < 0, "show opposite flank first");
+        d.reason = "blocked firing line";
+        model.observe(scene, scene.units[0], {}, 1.55, 546, d);
+        model.move(scene, scene.units[0], &foe, nullptr, 546, 1.55, d);
+        check(d.move.y > 0 && d.reason == "switching flanks", "reverse feint behind cover");
+    }
+    {
+        auto scene = duel(320);
+        scene.mode = "trio_showdown";
+        scene.units.push_back({"teammate", {960, 690}});
+        scene.units[1].id = 2;
+        BattleStrategy model;
+        Decision d;
+        d.reason = "target in range";
+        model.observe(scene, scene.units.front(), {}, 1., 450, d);
+        model.evaluate(scene, scene.units.front(), scene.units[1], 450, 1., false, CombatForecast{}, d);
+        model.move(scene, scene.units.front(), &scene.units[1], nullptr, 450, 1., d);
+        check(d.role == "flank" && d.move.y < 0 && d.strategy == "flank",
+              "open a distinct allied firing angle");
+    }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
     check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&
