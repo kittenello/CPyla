@@ -1,6 +1,29 @@
 #include "core.hpp"
 
 void modeTests(const J &cfg) {
+    auto battle = [&](string mode, vector<Object> units, int fallen = 0) {
+        Scene scene;
+        scene.mode = mode;
+        scene.units = units;
+        scene.fallen = fallen;
+        scene.terrain = cv::Mat1b::zeros(360,640);
+        Brain brain;
+        Script strategy{"universal_smart"};
+        const auto info = load("cfg/brawlers_info.json").at("colt");
+        brain.decide(scene,1.,strategy,"colt",info,cfg.at("native"));
+        return brain.decide(scene,1.1,strategy,"colt",info,cfg.at("native"));
+    };
+    Object player{"player",{960,540}}, mate{"teammate",{1250,540}}, foe{"enemy",{1300,540}};
+    foe.cubes = 6;
+    player.cubes = 1;
+    check(battle("solo_showdown",{player,foe}).reason == "surviving showdown pressure","avoid stronger solo");
+    check(battle("duo_showdown",{player},1).reason == "waiting in cover for respawn","wait for duo");
+    check(battle("trio_showdown",{player},2).reason == "waiting in cover for respawn","wait for trio");
+    check(battle("trio_showdown",{player,mate,{"teammate",{1220,690}}}).reason == "regrouping with trio","trio center");
+    check(battle("duo_showdown",{player,mate,{"power_cube",{1260,550}}}).reason == "covering teammate pickup","share pickup");
+    foe.cubes = 1;
+    mate.health = .2;
+    check(battle("duo_showdown",{player,mate,foe}).reason == "supporting wounded teammate","rescue partner");
     const auto knockout = replay("tests/replays/knockout.json", cfg);
     auto &team = knockout.at("frames");
     check(team[1]["reason"] == "regrouping in knockout" && vec(team[1]["move"]).x < -350 &&

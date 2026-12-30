@@ -40,6 +40,8 @@ struct Object {
     string identity;
     double danger = 0;
     bool predictable = true;
+    int cubes = -1;
+    double cubeAt = -1;
 };
 enum class Tile : uint8_t {
     ground = 0,
@@ -97,6 +99,7 @@ struct Scene {
     std::optional<double> playerHealth;
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
+    int fallen = 0;
     bool gemGame = false, gemLead = false;
     string gemSource;
     std::optional<std::array<int, 2>> gems;
@@ -137,6 +140,7 @@ struct Vision {
 };
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
+void readShowdownHud(const cv::Mat &rgb, Scene &scene);
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);
 void readGemHud(const cv::Mat &rgb, Scene &scene, V player);
@@ -220,6 +224,8 @@ struct Brain {
     double detourUntil = 0;
     V exploration{};
     double exploreUntil = 0, lastActive = -1;
+    double protectUntil = -1;
+    int bannerFrames = 0;
     double firstActive = -1, nextMovementRetry = -1;
     double motionSince = -1;
     V motionOrigin{}, lastPosition{}, lastDirection{};

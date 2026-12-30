@@ -490,6 +490,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
     };
     vector<Pair> pairs;
     for (auto &u : s.units) {
+        u.cubeAt = u.cubes >= 0 ? t : -1;
         u.id = 0;
         u.velocity = {};
         u.predictable = true;
@@ -530,6 +531,10 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift) {
             continue;
         used[q.j] = true;
         u.id = l.id;
+        if (u.cubes < 0 && l.cubeAt >= 0 && t-l.cubeAt < .6) {
+            u.cubes = l.cubes;
+            u.cubeAt = l.cubeAt;
+        }
         if (!u.health && !u.ambiguousHealth && l.healthSeen >= 0 && t - l.healthSeen <= .35) {
             u.rememberedHealth = l.health ? l.health : l.rememberedHealth;
             u.healthSeen = l.healthSeen;
@@ -1194,6 +1199,13 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
         }
         const bool showdown = s.mode.ends_with("showdown");
+        const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
+        const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);
+        bannerFrames = partnerDown ? std::min(bannerFrames+1, 3) : 0;
+        if (bannerFrames >= 2)
+            protectUntil = t + (duo ? 1.5 : 12.);
+        else if (ally && !partnerDown)
+            protectUntil = -1;
         const bool contestedCube =
             objectives && showdown && cube && len(cube->p - me) <= 390 &&
             std::ranges::any_of(s.units, [&](const Object &u) {
@@ -1335,6 +1347,71 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
+        if (objectives && showdown && !contestedCube && (adaptiveCombat || follower)) {
+            const bool stronger = real && enemy->cubes >= (p->cubes < 0 ? 5 : p->cubes + 3);
+            const bool waiting = (duo || trio) && t < protectUntil;
+            const bool exposed = real && distance < 540 && !s.blocked(me,enemy->p,true);
+            if (waiting || (stronger && exposed && nearbyAllies == 0) ||
+                (s.mode == "solo_showdown" && nearbyFoes >= 2 && exposed)) {
+                V best;
+                double score = -1e9;
+                for (int k = 0; k <= 16; ++k) {
+                    const V step = k == 16 ? V{} : V(std::cos(k*CV_PI/8), std::sin(k*CV_PI/8))*110;
+                    const V goal = me+step;
+                    if (s.blocked(me,goal) || s.nearTile(goal, Tile::gas, 48))
+                        continue;
+                    double value = (s.nearTile(goal,Tile::bush) ? 38 : 0) - .08*len(step);
+                    if (s.nearTile(goal,Tile::wall,65))
+                        value += 18;
+                    for (auto &u : s.units)
+                        if (u.kind == "enemy" && len(u.p-me) < 730) {
+                            value += std::min(550.,len(goal-u.p)) - std::min(550.,len(me-u.p));
+                            if (s.blocked(u.p,goal,true))
+                                value += 145;
+                        }
+                    if (value > score) {
+                        best = step;
+                        score = value;
+                    }
+                }
+                d.move = best;
+                d.reason = waiting ? "waiting in cover for respawn" : "surviving showdown pressure";
+                escapeUntil = headingAt = -1;
+            } else if ((duo || trio) && nearbyFoes <= nearbyAllies+1) {
+                const Object *help = nullptr, *second = nullptr;
+                for (const auto &u : s.units) {
+                    if (u.kind != "teammate" || u.confidence < .65 || len(u.p-me)>680 || s.blocked(u.p,u.p))
+                        continue;
+                    if (&u != ally)
+                        second = &u;
+                    if (u.health && *u.health <= .4 && (!help || *u.health < *help->health))
+                        help = &u;
+                }
+                if (help && real && len(help->p-enemy->p)<380 && len(help->p-me)>145) {
+                    const V support = norm(help->p-me,100);
+                    if (clearEscape(s,me,support) && len(enemy->p-me-support) > std::min(160.,safe)) {
+                        d.move = support;
+                        d.reason = "supporting wounded teammate";
+                    }
+                } else if (!enemy && ally && cube && d.reason == "collecting a nearby power cube" &&
+                           len(ally->p-cube->p)+45 < len(me-cube->p)) {
+                    const V flank = norm(me-ally->p,110);
+                    V escort = ally->p+flank-me;
+                    d.move = len(escort)>45 && !s.blocked(me,me+escort) ? escort : V{};
+                    d.reason = "covering teammate pickup";
+                } else if (!enemy && d.reason == "no visible target") {
+                    const Object *guide = ally ? ally : s.get("teammate_indicator");
+                    if (guide && guide->confidence >= .65) {
+                        V anchor = trio && second ? (second->p+guide->p)*.5 : guide->p;
+                        const V approach = norm(anchor-me);
+                        if (len(anchor-me) > (duo ? 185 : 220) && clearEscape(s,me,approach)) {
+                            d.move = approach;
+                            d.reason = duo ? "rejoining duo partner" : "regrouping with trio";
+                        }
+                    }
+                }
+            }
+        }
         if (len(s.gas) > 0 && (team || survive || rush) && norm(d.move, 1).dot(norm(s.gas, 1)) < -.1 &&
             clearEscape(s, me, norm(s.gas)))
             d.move = norm(s.gas);
@@ -1442,6 +1519,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const auto desired = norm(d.move, 1);
         const double elapsed = t - headingAt;
         if (headingAt >= 0 && elapsed > 0 && elapsed < .32 && plan.reason.empty() &&
+            d.reason != "waiting in cover for respawn" && d.reason != "surviving showdown pressure" &&
             d.reason != "taking cover from multiple enemies" && d.reason != "regrouping in knockout" &&
             d.reason != "seeking cover instead of contesting a cube" &&
             d.reason != "seeking cover for indirect fire" && d.reason != "falling back with the gem lead" &&

@@ -775,6 +775,95 @@ cv::Mat healthCrop(const cv::Mat &rgb, V player, int &center) {
     return hud;
 }
 } // namespace
+static int cubeCount(const cv::Mat &hud, int center) {
+    if (hud.empty())
+        return -1;
+    cv::Mat ink, labels, stats, centers;
+    cv::inRange(hud, cv::Scalar(0,185,0), cv::Scalar(140,255,95), ink);
+    cv::connectedComponentsWithStats(ink, labels, stats, centers);
+    constexpr std::array<std::string_view,10> digits{
+        "01110111111101111011110111111101110", "11111111110011100111001110011100111",
+        "11110111110011100110011001111111111", "11110111110011001110000111111111110",
+        "00110011100111011010111111111100010", "11111111111100011110000111111111110",
+        "01110111111100011110110111111101110", "11111111110001100110011000110001100",
+        "01110111111101101111110111111101110", "01110111111101111111001110111101110"};
+    vector<std::pair<cv::Rect,int>> found;
+    for (int i = 1; i < stats.rows; ++i) {
+        auto a = stats.ptr<int>(i);
+        cv::Rect r(a[0], a[1], a[2], a[3]);
+        if (r.height < 17 || r.height > 24 || r.width < 6 || r.width > 20 || a[4] < 55 ||
+            std::abs(r.x - center) > 36 || r.y > 105)
+            continue;
+        cv::Mat glyph;
+        cv::resize(ink(r), glyph, {5,7}, 0, 0, cv::INTER_AREA);
+        int best = 5, value = -1;
+        for (int k = 0; k < 10; ++k) {
+            int diff = 0;
+            for (int j = 0; j < 35; ++j)
+                diff += (glyph.data[j] > 110) != (digits[k][j] == '1');
+            if (diff < best) {
+                best = diff;
+                value = k;
+            } else if (diff == best)
+                value = -1;
+        }
+        found.emplace_back(r,value);
+    }
+    std::ranges::sort(found, {}, [](const auto &v) { return v.first.x; });
+    for (auto [r,value] : found) {
+        if (value <= 0 || r.x < 40 || r.y < 3 || r.y + 23 > hud.rows)
+            continue;
+        cv::Mat bolt;
+        cv::inRange(hud(cv::Rect(r.x-40,r.y-3,34,26)), cv::Scalar(155,150,0), cv::Scalar(255,255,155),bolt);
+        if (cv::countNonZero(bolt) < 140)
+            continue;
+        for (auto [other,next] : found)
+            if (other.x >= r.br().x && other.x <= r.br().x+6 && std::abs(other.y-r.y) <= 3)
+                return next < 0 || value > 3 ? -1 : value*10+next;
+        return value;
+    }
+    return -1;
+}
+void readShowdownHud(const cv::Mat &rgb, Scene &s) {
+    if (!s.mode.ends_with("showdown"))
+        return;
+    for (auto &u : s.units) {
+        if (u.kind != "player" && u.kind != "enemy" && u.kind != "teammate")
+            continue;
+        int center = 0;
+        auto hud = healthCrop(rgb,u.p,center);
+        u.cubes = cubeCount(hud,center);
+    }
+    if (s.mode == "solo_showdown")
+        return;
+    cv::Mat strip, mask;
+    cv::resize(rgb(cv::Rect(rgb.cols*51/160,rgb.rows*88/900,rgb.cols*58/160,rgb.rows*48/900)),strip,{580,48});
+    if (s.mode == "duo_showdown") {
+        cv::inRange(strip, cv::Scalar(218,218,218), cv::Scalar::all(255),mask);
+        const auto bounds = cv::boundingRect(mask);
+        if (bounds.width >= 380 && bounds.width <= 460 && bounds.height >= 25 && bounds.height <= 39 &&
+            std::abs(bounds.x+bounds.width/2-290)<20 && cv::countNonZero(mask) >= 4300) {
+            cv::Mat labels, stats, centers;
+            cv::connectedComponentsWithStats(mask,labels,stats,centers);
+            int letters = 0;
+            for (int i=1;i<stats.rows;++i)
+                letters += stats.at<int>(i,3)>15 && stats.at<int>(i,2)>=4 && stats.at<int>(i,2)<=43;
+            if (letters>=12 && letters<=21)
+                s.fallen = 1;
+        }
+    }
+    for (int color : {2,1}) {
+        cv::inRange(strip,cv::Scalar(180,color == 2 ? 0 : 160,0),cv::Scalar(255,color == 2 ? 90 : 255,100),mask);
+        const auto bounds = cv::boundingRect(mask);
+        const int area = cv::countNonZero(mask);
+        if (area > (color == 2 ? 6500 : 4700) && area < 12000 && bounds.height >= 28 &&
+            bounds.width >= (color == 2 ? 450 : 355) && std::abs(bounds.x+bounds.width/2-290)<35) {
+            s.fallen = color;
+            break;
+        }
+    }
+}
+
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
     int center = 0;
     const auto hud = healthCrop(rgb, player, center);
@@ -1330,6 +1419,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             s.timing["ball_hud_ms"] = (ball - before) * 1000;
             const double team = now();
             readTeamHealth(rgb, s, p->p);
+            readShowdownHud(rgb, s);
             s.timing["team_hud_ms"] = (now() - team) * 1000;
         }
         if (ui && v.cfg.at("native").value("pathfinding", false) && !s.terrain.empty()) {

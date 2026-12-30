@@ -78,6 +78,8 @@ Scene observations(const J &f) {
     check(!f.contains("state") || f.at("state").is_string(), "state must be a string");
     s.state = f.value("state", "unknown");
     s.mode = f.value("mode", "");
+    s.fallen = f.contains("fallen") ? int(number(f.at("fallen"),0,2,"fallen")) : 0;
+    check(!f.contains("fallen") || f.at("fallen").is_number_integer(), "invalid defeated teammate count");
     for (const string field : {"safes", "zones"}) {
         const bool heist = field == "safes";
         auto &objects = heist ? s.safes : s.zones;
@@ -189,6 +191,12 @@ Scene observations(const J &f) {
                            u.size() >= 4 ? number(u[3], 0, 1, "confidence") : 1});
         if (u.size() == 5 && !u[4].is_null())
             s.units.back().health = number(u[4], 0, 1, "unit health");
+    }
+    for (const auto &mark : arrayField(f, "cube_counts", 64)) {
+        const auto n = counter(mark.at("unit"), "cube unit");
+        const auto count = counter(mark.at("count"), "cube count");
+        check(n < s.units.size() && count <= 99, "invalid cube count");
+        s.units[n].cubes = int(count);
     }
     for (const auto &id : arrayField(f, "identities", 64)) {
         fields(id, {"unit", "brawler", "source"});
@@ -341,6 +349,8 @@ Sample parseSample(const J &f, uint64_t generation) {
                    "player_health",
                    "health_confidence",
                    "identities",
+                   "fallen",
+                   "cube_counts",
                    "ammo_empty",
                    "ammo_state",
                    "ability_types",
@@ -440,6 +450,8 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
         unit["health_seen_s"] = u.healthSeen >= 0 ? J(u.healthSeen) : J(nullptr);
         unit["identity"] = u.identity.empty() ? J(nullptr) : J(u.identity);
         unit["danger"] = u.danger;
+        if (u.cubes >= 0)
+            unit["cubes"] = u.cubes;
         unit["predictable"] = u.predictable;
         if (s.gemGame)
             unit["gem_carrier"] = u.gemCarrier;
@@ -480,6 +492,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                                                        : "unknown"}});
     detail["perception"] = {{"screen", s.state},
                             {"mode", s.mode},
+                            {"fallen", s.fallen},
                             {"safes", objectives(s.safes)},
                             {"zones", objectives(s.zones)},
                             {"controls_observed", s.battleHud},
