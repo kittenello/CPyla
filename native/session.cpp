@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "duplicates.hpp"
 #include <winhttp.h>
 #include <set>
 namespace {
@@ -375,6 +376,8 @@ struct Session {
                 bool fallbackReported = false;
                 double start = now(), lastChange = start, missing = start, queueCompletedAt = -1;
                 cv::Mat last, background;
+                RecentBattleFrame recent;
+                uint64_t repeats = 0;
                 Device device{serial, gen};
                 auto report = [&](const J &patch) {
                     lock_guard lock(mx);
@@ -461,6 +464,7 @@ struct Session {
                             recovery.stableSince = -1;
                             prev = f.generation;
                             lastChange = missing = now();
+                            recent = {};
                             last.release();
                             background.release();
                         }
@@ -486,6 +490,15 @@ struct Session {
                             recover(nullptr);
                             return release;
                         }
+                        if (difference == 0 && flow.state == "match" && brain.hold < 0 &&
+                            f.interruptedCharge < 0 && gen == prev && recent.repeated(rgb, f.received)) {
+                            ++repeats;
+                            Decision skip;
+                            skip.input = InputIntent::discard;
+                            skip.reason = "duplicate battle frame";
+                            return skip;
+                        }
+                        recent = {};
                         last = sample;
                         auto s = v.run(rgb, f.received);
                         unchanged = s.state == "unknown" && !s.battleHud;
@@ -535,6 +548,7 @@ struct Session {
                             save();
                         if (data["queue"].empty())
                             queueCompletedAt = f.received;
+                        stat["duplicate_frames"] = repeats;
                         stat["received"] = f.received;
                         stat["reason"] = d.reason;
                         stat["screen"] = flow.state;
@@ -600,6 +614,8 @@ struct Session {
                         stat["reason"] = choice.reason;
                         if (choice.reason == "clearing the ball away from goal")
                             stat["last_clearance_aim"] = xy(choice.aim);
+                        if (s.battleHud && !choice.protectAttack)
+                            recent = {rgb, f.received};
                         stat["decision"] = choice.json();
                         return choice;
                     },
