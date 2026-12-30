@@ -397,7 +397,7 @@ struct Session {
                     const bool stalled = (frozen > 0 && tick - lastChange > frozen) ||
                                          (unknown > 0 && tick - missing > unknown);
                     if (blank || stalled) {
-                        if (scene || stalled)
+                        if (stalled || tick - missing > 2)
                             recovery.stableSince = -1;
                         if (tick >= recovery.probeAt && !paused && !stop.stop_requested() && gen == prev) {
                             recovery.probeAt = tick + 2;
