@@ -536,6 +536,8 @@ struct Session {
                         stat["received"] = f.received;
                         stat["reason"] = d.reason;
                         stat["screen"] = flow.state;
+                        stat["lineup_size"] = s.lineup;
+                        stat["identified_brawlers"] = s.identified;
                         stat["ammo_empty"] = s.ammoEmpty;
                         stat["player_health"] = s.playerHealth ? J(*s.playerHealth) : J(nullptr);
                         stat["healing"] = false;

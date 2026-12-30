@@ -1,6 +1,48 @@
 #include "core.hpp"
 
 void modeTests(const J &cfg) {
+    {
+        Flow flow;
+        J data = {{"queue", J::array({"colt"})}};
+        Scene cards;
+        cards.state = "lineup";
+        cards.battleHud = false;
+        cards.lineup = 12;
+        cards.menuPoint = V(960, 270);
+        check(!flow.process(cards, 1, data, cfg, true).menuTap, "confirm lineup first");
+        check(!flow.process(cards, 1.1, data, cfg, false).menuTap, "manual lineup");
+        check(flow.process(cards, 1.2, data, cfg, true).menuTap.has_value(), "reveal names");
+        check(!flow.process(cards, 1.3, data, cfg, true).menuTap, "avoid toggling cards twice");
+        cards.identified = 9;
+        check(!flow.process(cards, 10, data, cfg, true).menuTap, "names already shown");
+        cards.identified = 0;
+        flow.inMatch = true;
+        check(!flow.process(cards, 11, data, cfg, true).menuTap, "no lineup taps in combat");
+    }
+    {
+        cv::Mat rgb = cv::Mat::zeros(900, 1600, CV_8UC3);
+        cv::putText(rgb, "BOT", {780, 420}, cv::FONT_HERSHEY_SIMPLEX, .5, cv::Scalar(240, 100, 100), 2);
+        cv::Mat mask;
+        cv::extractChannel(rgb, mask, 0);
+        auto label = mask(cv::boundingRect(mask)).clone();
+        Lineup lineup;
+        lineup.names = {label, label};
+        lineup.roster = {"sprout", "colt"};
+        Scene scene;
+        scene.units = {{"enemy", {960, 620}}};
+        auto &enemy = scene.units.front();
+        enemy.healthBar = V(800, 450);
+        lineup.identify(rgb, scene);
+        check(enemy.identity.empty(), "duplicate names stay unknown");
+        lineup.names.pop_back();
+        lineup.roster.pop_back();
+        enemy.ambiguousHealth = true;
+        lineup.identify(rgb, scene);
+        check(enemy.identity.empty(), "ignore uncertain health bars");
+        enemy.ambiguousHealth = false;
+        lineup.identify(rgb, scene);
+        check(enemy.identity == "sprout", "link nickname to brawler");
+    }
     auto battle = [&](string mode, vector<Object> units, int fallen = 0) {
         Scene scene;
         scene.mode = mode;
