@@ -448,6 +448,8 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                                      : "unknown";
         unit["remembered_health"] = u.rememberedHealth ? J(*u.rememberedHealth) : J(nullptr);
         unit["health_seen_s"] = u.healthSeen >= 0 ? J(u.healthSeen) : J(nullptr);
+        unit["shielded"] = u.shielded;
+        unit["invulnerable"] = u.invulnerable;
         unit["identity"] = u.identity.empty() ? J(nullptr) : J(u.identity);
         unit["danger"] = u.danger;
         if (u.kind == "enemy") {

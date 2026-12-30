@@ -115,6 +115,15 @@ void detailedBars() {
         readTeamHealth(resized, s, {960, 540});
         bound += std::abs(s.units[1].health.value_or(-1) - .30) < .065 &&
                  std::abs(s.units[2].health.value_or(-1) - .80) < .065;
+        check(!s.units[2].shielded && !s.units[2].bubble, "normal enemy has no protection");
+        team({1056 - 45 + 72, 521 - 123, 18, 12}).setTo(cv::Scalar(26, 186, 246));
+        cv::resize(team, resized, size);
+        readTeamHealth(resized, s, {960, 540});
+        check(s.units[2].shielded && !s.units[2].bubble, "shield segment is distinct from immunity");
+        cv::circle(team, {1056, 500}, 68, cv::Scalar::all(235), 4);
+        cv::resize(team, resized, size);
+        readTeamHealth(resized, s, {960, 540});
+        check(s.units[2].bubble, "spawn protection ring");
         s.units[2] = {"teammate", {1208, 556}};
         readTeamHealth(resized, s, {960, 540});
         check(!s.units[1].health && !s.units[2].health, "one bar cannot identify two stacked teammates");

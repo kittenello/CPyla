@@ -646,7 +646,8 @@ bool healthLabel(const cv::Mat &hud, int x, int end, int y, std::string_view sid
 }
 
 std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_view side, V *anchor = nullptr,
-                                     double *confidence = nullptr, bool saturated = false) {
+                                     double *confidence = nullptr, bool saturated = false,
+                                     bool *shielded = nullptr) {
     const auto classify = [side, saturated](cv::Vec3b color) {
         const auto c = barPixel(color);
         if (saturated && color[0] < 45 && color[1] >= 220 && color[2] <= 55)
@@ -666,7 +667,8 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
         return c;
     };
     vector<double> samples;
-    int last = -4, first = -1;
+    samples.reserve(18);
+    int last = -4, first = -1, shieldRows = 0;
     double center = 0;
     for (int y = 47; y + 3 < hud.rows; ++y) {
         const auto *row = hud.ptr<cv::Vec3b>(y);
@@ -708,11 +710,13 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
                 if (samples.size() >= 3)
                     break;
                 samples.clear();
+                shieldRows = 0;
             }
             if (samples.empty()) {
                 center = .5 * (start + end);
                 first = y;
             }
+            shieldRows += shield >= 8;
             samples.push_back(fill);
             last = y;
             break;
@@ -726,6 +730,8 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
     const auto median = samples[samples.size() / 2];
     if (std::ranges::count_if(samples, [&](double v) { return std::abs(v - median) < .07; }) < 3)
         return {};
+    if (shielded)
+        *shielded = shieldRows >= 3;
     if (anchor)
         *anchor = {center, .5 * (first + last)};
     if (confidence)
@@ -773,9 +779,11 @@ cv::Mat healthCrop(const cv::Mat &rgb, V player, int &center) {
                        cv::Point(cvRound(area.br().x * sx), cvRound(area.br().y * sy)));
     if (src.empty())
         return {};
+    center = cx - area.x;
+    if (src.size() == area.size())
+        return rgb(src);
     cv::Mat hud;
     cv::resize(rgb(src), hud, area.size());
-    center = cx - area.x;
     return hud;
 }
 } // namespace
@@ -809,7 +817,7 @@ static string enemyAppearance(const cv::Mat &rgb, V point) {
 }
 void readThreats(const cv::Mat &rgb, Scene &s, V player) {
     for (auto &u : s.units)
-        if (u.kind == "enemy" && u.confidence >= .7)
+        if (u.kind == "enemy" && u.confidence >= .7 && u.identity.empty())
             u.appearance = enemyAppearance(rgb, u.p);
     cv::Rect region = cv::Rect(cvRound(player.x / 2) - 220, cvRound(player.y / 2) - 200, 440, 400) &
                       cv::Rect(65, 55, 830, 395);
@@ -1006,11 +1014,46 @@ void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
         scene.playerHealth = fullHealthBar(hud, center);
 }
 
+static bool spawnBubble(const cv::Mat &rgb, V point) {
+    const double sx = rgb.cols / 1920., sy = rgb.rows / 1080.;
+    const V center(point.x, point.y - 25);
+    if (center.x < 110 || center.y < 110 || center.x > 1810 || center.y > 970)
+        return false;
+    static const auto rays = [] {
+        std::array<V, 32> dirs;
+        for (int i = 0; i < 32; ++i)
+            dirs[i] = V(std::cos(i * CV_PI / 16), std::sin(i * CV_PI / 16));
+        return dirs;
+    }();
+    const auto sample = [&](V p) { return rgb.at<cv::Vec3b>(cvRound(p.y * sy), cvRound(p.x * sx)); };
+    int hits = 0, sectors = 0;
+    for (int i = 0; i < 32; ++i) {
+        for (int r = 72; r <= 92; r += 2) {
+            const V at = center + rays[i] * r;
+            const auto c = sample(at);
+            const int low = std::min({c[0], c[1], c[2]});
+            if (low < 165 || std::max({c[0], c[1], c[2]}) - low > 65)
+                continue;
+            const auto outside = sample(at + rays[i] * 8);
+            if (c[0] + c[1] + c[2] - outside[0] - outside[1] - outside[2] > 135) {
+                ++hits;
+                sectors |= 1 << (i / 8);
+                break;
+            }
+        }
+        if (i + 1 - hits > 12)
+            return false;
+    }
+    return hits >= 20 && sectors == 15;
+}
+
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
     for (auto &unit : scene.units) {
         if (unit.kind != "enemy" && unit.kind != "teammate")
             continue;
         unit.health.reset();
+        unit.healthBar.reset();
+        unit.shielded = unit.bubble = unit.invulnerable = false;
         unit.ambiguousHealth = false;
     }
     for (auto &unit : scene.units) {
@@ -1020,7 +1063,11 @@ void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
         int center = 0;
         const auto hud = healthCrop(rgb, unit.p, center);
         V bar;
-        const auto hp = hud.empty() ? std::nullopt : healthFraction(hud, center, unit.kind, &bar);
+        if (unit.kind == "enemy")
+            unit.bubble = spawnBubble(rgb, unit.p);
+        bool shielded = false;
+        const auto hp = hud.empty() ? std::nullopt
+                                    : healthFraction(hud, center, unit.kind, &bar, nullptr, false, &shielded);
         if (!hp)
             continue;
         bar.x += cvRound(unit.p.x / 1.2) - center;
@@ -1031,11 +1078,13 @@ void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
             const V offset = other.p - bar * 1.2;
             if (std::abs(offset.x) <= 25 && offset.y >= 42 && offset.y <= 205) {
                 unit.ambiguousHealth = other.ambiguousHealth = true;
+                other.shielded = false;
                 other.health.reset();
             }
         }
         if (!unit.ambiguousHealth)
             unit.health = hp;
+        unit.shielded = unit.kind == "enemy" && !unit.ambiguousHealth && shielded;
         unit.healthBar = bar;
     }
 }
