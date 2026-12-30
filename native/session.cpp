@@ -367,6 +367,9 @@ struct Session {
                 Brain brain;
                 Flow flow;
                 GameRecovery recovery;
+                InputCalibration calibration;
+                const double configuredDelay = native.value("latency_ms", 65.);
+                bool unchanged = false;
                 const auto package = cfg["general"].value("brawl_stars_package", "com.supercell.brawlstars");
                 uint64_t prev = 0;
                 bool fallbackReported = false;
@@ -387,7 +390,8 @@ struct Session {
                     const double frozen = cfg["timers"].value("frozen_screen_restart", 60.);
                     const double unknown = cfg["timers"].value("no_detections_restart", 300.);
                     const double tick = now();
-                    const bool blank = !scene || scene->state == "unknown" || (scene->state == "match" && !scene->battleHud);
+                    const bool blank =
+                        !scene || scene->state == "unknown" || (scene->state == "match" && !scene->battleHud);
                     if (!blank)
                         missing = tick;
                     const bool stalled = (frozen > 0 && tick - lastChange > frozen) ||
@@ -410,7 +414,8 @@ struct Session {
                                             finish("queue complete");
                                         if (gen != prev || paused || stop.stop_requested())
                                             return true;
-                                        log(string(alive ? "Game stalled, restarting " : "Game exited, opening ") +
+                                        log(string(alive ? "Game stalled, restarting "
+                                                         : "Game exited, opening ") +
                                             package + " attempt " + std::to_string(recovery.attempts));
                                         stat["game_restarts"] = stat.value("game_restarts", 0) + 1;
                                     }
@@ -450,6 +455,8 @@ struct Session {
                             brain = {};
                             flow.count = 0;
                             flow.candidate.clear();
+                            calibration = {};
+                            native["latency_ms"] = configuredDelay;
                             recovery.misses = 0;
                             recovery.stableSince = -1;
                             prev = f.generation;
@@ -472,10 +479,16 @@ struct Session {
                         auto rgb = f.rgb(cv::Rect(left, top, f.rgb.cols - left * 2, f.rgb.rows - top * 2));
                         cv::Mat sample;
                         cv::resize(rgb, sample, {64, 36});
-                        if (last.empty() || cv::norm(sample, last, cv::NORM_L1) > 2304)
+                        const auto difference = last.empty() ? INFINITY : cv::norm(sample, last, cv::NORM_L1);
+                        if (difference > 2304)
                             lastChange = now();
+                        if (difference == 0 && unchanged && now() - missing > .5) {
+                            recover(nullptr);
+                            return release;
+                        }
                         last = sample;
                         auto s = v.run(rgb, f.received);
+                        unchanged = s.state == "unknown" && !s.battleHud;
                         if (recover(&s))
                             return release;
                         if (!fallbackReported && v.selection.contains("runtime_fallback")) {
@@ -491,6 +504,10 @@ struct Session {
                                                     : "Stale screen, input released"}});
                             return expired;
                         }
+                        calibration.observe(f.dragSent, f.received, s.state == "match" && s.battleHud,
+                                            s.centeredMovement);
+                        if (calibration.count >= 3 && native.value("auto_latency", true))
+                            native["latency_ms"] = std::clamp(calibration.milliseconds, 18., 200.);
                         const V shift = native.value("camera_compensation", false)
                                             ? updateCamera(background, rgb, s)
                                             : V{};
@@ -523,6 +540,8 @@ struct Session {
                         stat["player_health"] = s.playerHealth ? J(*s.playerHealth) : J(nullptr);
                         stat["healing"] = false;
                         stat["timing"] = s.timing;
+                        stat["latency_samples"] = calibration.count;
+                        stat["effective_latency_ms"] = native.at("latency_ms");
                         stat["match"] = data["history"].size() + int(flow.inMatch);
                         if (was && !flow.inMatch && !flow.lastResult.empty() && !data["history"].empty()) {
                             data["history"].back()["session"] = started;

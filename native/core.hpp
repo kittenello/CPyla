@@ -256,6 +256,28 @@ struct Brain {
     Decision decide(Scene &s, double t, const Script &, const string &name, const J &info, const J &opts,
                     V camera = {}, double frameAge = 0);
 };
+struct InputCalibration {
+    double centeredAt = -1, sampled = -1, milliseconds = 0;
+    int count = 0;
+    void observe(double sent, double received, bool battle, bool centered) {
+        if (!battle) {
+            centeredAt = -1;
+            return;
+        }
+        if (centered) {
+            centeredAt = received;
+            return;
+        }
+        if (sent <= sampled || centeredAt < 0 || centeredAt > sent || sent - centeredAt > .35)
+            return;
+        double delay = (received - sent) * 1000;
+        if (delay < 12 || delay > 260)
+            return;
+        sampled = sent;
+        milliseconds = count ? .75 * milliseconds + .25 * delay : delay;
+        ++count;
+    }
+};
 struct Frame {
     uint64_t id = 0, generation = 0;
     double received = 0, decoded = 0;
@@ -263,6 +285,7 @@ struct Frame {
     cv::Mat rgb;
     string serial;
     double interruptedCharge = -1;
+    double dragSent = -1;
 };
 struct Event {
     int pointer, action;

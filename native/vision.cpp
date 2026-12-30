@@ -17,6 +17,7 @@ namespace {
 struct Input {
     int w = 0, h = 0, x = 0, y = 0, rw = 0, rh = 0;
     cv::Mat padded;
+    cv::Rect content;
     cv::Mat channels[3];
     vector<float> data;
     void prepare(const cv::Mat &img, int width, int height) {
@@ -27,8 +28,11 @@ struct Input {
         rh = int(std::round(img.rows * scale));
         x = (w - rw) / 2;
         y = (h - rh) / 2;
-        padded.create(h, w, CV_8UC3);
-        padded.setTo(cv::Scalar::all(114));
+        if (padded.size() != cv::Size(w, h) || content != cv::Rect(x, y, rw, rh)) {
+            padded.create(h, w, CV_8UC3);
+            padded.setTo(cv::Scalar::all(114));
+            content = cv::Rect(x, y, rw, rh);
+        }
         cv::resize(img, padded(cv::Rect(x, y, rw, rh)), {rw, rh});
         int n = w * h;
         data.resize(3 * n);

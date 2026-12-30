@@ -7,6 +7,14 @@ int main(int argc, char **argv) try {
         offlineTests();
         return 0;
     }
+    InputCalibration calibration;
+    for (double t : {1., 2., 3.}) {
+        calibration.observe(-1, t, true, true);
+        calibration.observe(t + .02, t + .1, true, false);
+        calibration.observe(t + .02, t + .15, true, false);
+    }
+    check(calibration.count == 3 && std::abs(calibration.milliseconds - 80) < .01,
+          "drag response calibration");
     Scene warning;
     cv::Mat dangerImage = cv::Mat::zeros(540, 960, CV_8UC3);
     cv::circle(dangerImage, {420, 231}, 42, cv::Scalar(245, 10, 10), 5);

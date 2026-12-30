@@ -52,7 +52,7 @@ struct Decoder {
         av_packet_free(&pkt);
         avcodec_free_context(&ctx);
     }
-    template <class F> void push(std::span<const uint8_t> data, F emit) {
+    template <class F> void push(std::span<const uint8_t> data, F emit, bool convert = true) {
         av_packet_unref(pkt);
         if (!data.empty()) {
             check(data.size() <= 16 * 1024 * 1024 && av_new_packet(pkt, int(data.size())) >= 0,
@@ -65,6 +65,8 @@ struct Decoder {
             if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
                 break;
             check(r >= 0, "Invalid bitstream");
+            if (!convert)
+                continue;
             auto f = frame;
             if (f->format == AV_PIX_FMT_CUDA) {
                 av_frame_unref(host);
@@ -180,15 +182,18 @@ bool gameRunning(const string &serial, const string &package) {
 }
 void openGame(const string &serial, const string &package, bool restart) {
     const auto shell = gameShell(serial, package);
-    std::istringstream lines(adb(shell + "cmd package resolve-activity --brief -a android.intent.action.MAIN "
-                                        "-c android.intent.category.LAUNCHER -p " + package));
+    std::istringstream lines(adb(shell +
+                                 "cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                                 "-c android.intent.category.LAUNCHER -p " +
+                                 package));
     string component;
     for (string line; std::getline(lines, line);)
         if (line.starts_with(package + "/"))
             component = line.substr(0, line.find_first_of("\r\n"));
     check(std::regex_match(component, std::regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.]+")), "Missing game activity");
     const auto result = adb(shell + "am start " + (restart ? "-S " : "") + "-n " + component);
-    check(result.find("Error") == string::npos && result.find("Starting:") != string::npos, "Game launch failed");
+    check(result.find("Error") == string::npos && result.find("Starting:") != string::npos,
+          "Game launch failed");
 }
 J devices(int port) {
     if (port > 0 && port < 65536 && port != 5037)
@@ -279,6 +284,11 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                  std::function<void(const J &)> report) {
     check(safeSerial(serial), "Invalid serial");
     Guard guard(serial);
+    static std::atomic<int> activeDevices = 0;
+    struct Activity {
+        Activity() { ++activeDevices; }
+        ~Activity() { --activeDevices; }
+    } activity;
     auto options = cfg.at("native");
     bool gpu = options.value("nvdec", false);
     for (int attempt = 0; !stop.stop_requested(); attempt++) {
@@ -336,7 +346,8 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::atomic<int> dropped = 0, stale = 0;
             std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
             std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0, clearances = 0;
-            std::atomic<double> inputAge = 0;
+            std::atomic<double> inputAge = 0, dragSent = -1;
+            std::atomic<int> skippedConversions = 0;
             std::atomic<double> interruptedCharge = -1;
             std::deque<double> decisions, deliveries;
             std::mutex statsLock;
@@ -363,6 +374,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                     vector<uint8_t> config;
                     uint64_t id = 0;
                     bool waitKey = true;
+                    double convertedAt = -1;
                     while (!finish.stop_requested() && !stop.stop_requested()) {
                         const auto g = generation.load();
                         WSAPOLLFD poller{video->s, POLLRDNORM, 0};
@@ -390,6 +402,13 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             data = std::move(config);
                             config.clear();
                         }
+                        const int live = activeDevices.load();
+                        if (live > 1 && arrival - convertedAt < 1. / std::max(12, 60 / live)) {
+                            decoder.push(data, [](cv::Mat) {}, false);
+                            ++skippedConversions;
+                            continue;
+                        }
+                        convertedAt = arrival;
                         decoder.push(data, [&](cv::Mat rgb) {
                             check(rgb.cols == tr.width && rgb.rows == tr.height, "Resolution changed");
                             hardware = decoder.used;
@@ -409,12 +428,17 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::jthread sender([&](std::stop_token finish) {
                 const double maxAge = options.value("max_age_ms", 180) / 1000.;
                 InputTimeline timeline(cfg.at("buttons"), maxAge, gen);
+                bool newPress = false;
                 auto send = [&](const Event &e) {
                     control.sendAll(packet(e, tr));
                     if (e.pointer == 1) {
-                        if (e.action == 0)
+                        if (e.action == 0) {
+                            newPress = true;
                             ++moveStarts;
-                        else if (e.action == 1)
+                        } else if (e.action == 2 && newPress) {
+                            dragSent = now();
+                            newPress = false;
+                        } else if (e.action == 1)
                             ++moveStops;
                     }
                     if (e.pointer == 2 && e.action == 0)
@@ -489,6 +513,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                 if (f.generation != generation)
                     continue;
                 f.interruptedCharge = interruptedCharge.load();
+                f.dragSent = dragSent.load();
                 auto d = decide(f, gen);
                 double age = (now() - f.received) * 1000;
                 processed++;
@@ -510,7 +535,9 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         lock_guard g(statsLock);
                         times = percentiles(deliveries);
                     }
-                    report({{"fps_decoded", f.id / (now() - began)},
+                    report({{"fps_decoded", (f.id + skippedConversions.load()) / (now() - began)},
+                            {"skipped_rgb_conversions", skippedConversions.load()},
+                            {"active_devices", activeDevices.load()},
                             {"fps_processed", processed / (now() - began)},
                             {"frame_age_at_decision_ms", percentiles(decisions)},
                             {"receive_to_send_ms", times},
