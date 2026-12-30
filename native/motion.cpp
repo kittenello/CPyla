@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "tactics.hpp"
 #include <cstring>
 V Transform::screen(V p) const {
     double a = p.x / 1920, b = p.y / 1080;
@@ -1040,6 +1041,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool adaptiveCombat = script.commands.empty() && terrainAware && (rush || survive || team);
     const bool showdown = s.mode.ends_with("showdown");
     const bool finals = showdown && s.remaining == 2;
+    using Plan = ::showdown::Plan;
+    const auto profileIt =
+        adaptiveCombat && showdown ? ::showdown::profiles.find(name) : ::showdown::profiles.end();
+    const auto *profile = profileIt == ::showdown::profiles.end() ? nullptr : &profileIt->second;
     int nearbyFoes = 0, nearbyAllies = 0;
     if (adaptiveCombat || knockout || (objectives && s.gemGame)) {
         for (const auto &unit : s.units) {
@@ -1162,7 +1167,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double distance = len(delta);
     bool real = enemy && enemy->kind == "enemy";
     auto &hits = damageHistory;
-    const bool tactical = adaptiveCombat && showdown && real;
+    const bool tactical = profile && real;
     const bool isolated =
         tactical && !lob && charge == 0 && enemy->health && !enemy->ambiguousHealth &&
         enemy->confidence >= .75 && !enemy->shielded && !enemy->bubble && !enemy->invulnerable &&
@@ -1272,6 +1277,24 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                     u.confidence >= .70 && len(u.p - enemy->p) < 170 && len(u.p - me) <= sr &&
                                     (ignoresWalls || !s.blocked(me, u.p, true));
                          });
+    V mobilityAim{};
+    const auto escapeDirection = [&]() -> V {
+        if (sr <= 0 || !s.cameraReliable || s.terrain.empty())
+            return {};
+        const V away = norm(-delta, sr);
+        const V side(-away.y, away.x);
+        for (auto step : {away, norm(away + side, sr), norm(away - side, sr)}) {
+            const V end = me + step;
+            if (s.blocked(me, end) || s.nearTile(end, Tile::gas, 75) || s.nearTile(end, Tile::bush, 35))
+                continue;
+            if (std::ranges::none_of(s.units, [&](const Object &u) {
+                    return u.kind == "enemy" && &u != enemy &&
+                           len(u.p - end) < std::min(400., len(u.p - me) + 70);
+                }))
+                return step;
+        }
+        return {};
+    };
     const auto canSuper = [&] {
         if (d.protectAttack || uncertainBall ||
             (real && (enemy->bubble || (enemy->shielded && type == "damage"))) || !s.super || hold >= 0 ||
@@ -1282,21 +1305,131 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (tactical) {
             if (economical && type == "damage")
                 return false;
-            if (name == "shelly" && !grouped && distance > .55 * sr)
+            const bool pressured = nearbyFoes > nearbyAllies + 1 || s.playerHealth.value_or(1) < .57;
+            const bool healthy = s.playerHealth.value_or(0) >= .72;
+            const bool stronger = enemy->cubes >= (p->cubes < 0 ? 5 : p->cubes + 3);
+            const bool steady = enemy->predictable && std::abs(norm(delta, 1).cross(enemy->velocity)) <= 240;
+            const bool vulnerable = enemy->reloading || enemy->health.value_or(1) < .40;
+            switch (profile->plan) {
+            case Plan::heal:
                 return false;
-            if ((name == "colt" || name == "rico") && !grouped && distance > .55 * sr &&
-                (!enemy->predictable || std::abs(norm(delta, 1).cross(enemy->velocity)) > 240))
-                return false;
-            if (name == "poco")
-                return false;
-            if (name == "leon")
-                return !shot && distance > range && distance < range + 220 &&
-                       s.playerHealth.value_or(0) >= .70 && !s.ammoEmpty && nearbyFoes <= 1;
-            if ((name == "edgar" || name == "elprimo") &&
-                (s.ammoEmpty || enemy->shielded || enemy->cubes >= (p->cubes < 0 ? 5 : p->cubes + 3)))
-                return false;
-            if (name == "mortis" && !grouped && s.playerHealth.value_or(1) > .70)
-                return false;
+            case Plan::reposition:
+                if (ally && ally->confidence >= .75 && len(ally->p - me) > sr && pressured &&
+                    len(ally->p - enemy->p) > distance + 150) {
+                    const V step = norm(ally->p - me, sr);
+                    if (s.cameraReliable && !s.blocked(me, me + step) &&
+                        !s.nearTile(me + step, Tile::gas, 75) &&
+                        std::ranges::none_of(s.units, [&](const Object &u) {
+                            return u.kind == "enemy" && len(u.p - me - step) < 300;
+                        })) {
+                        mobilityAim = step;
+                        return true;
+                    }
+                }
+                [[fallthrough]];
+            case Plan::escape:
+                if (distance > std::max(155., .48 * range) || (!pressured && !s.ammoEmpty))
+                    return false;
+                mobilityAim = escapeDirection();
+                return len(mobilityAim) > 1;
+            case Plan::evade:
+                if (distance > .58 * range || (enemy->reloading && !pressured) ||
+                    (!pressured && !s.ammoEmpty && enemy->danger < .7))
+                    return false;
+                mobilityAim = escapeDirection();
+                return len(mobilityAim) > 1;
+            case Plan::engage:
+                if (!healthy || s.ammoEmpty || enemy->shielded || stronger || nearbyFoes > nearbyAllies + 1)
+                    return false;
+                if (!melee) {
+                    if (!vulnerable || distance < .72 * sr || distance > sr || !s.cameraReliable)
+                        return false;
+                    const auto end = me + norm(delta, sr);
+                    if (s.blocked(me, end) || s.nearTile(end, Tile::gas, 60) ||
+                        std::ranges::any_of(s.units, [&](const Object &u) {
+                            return &u != enemy && (u.kind == "enemy" || u.kind == "enemy_spawnable") &&
+                                   len(u.p - end) < 320;
+                        }))
+                        return false;
+                    mobilityAim = delta;
+                    return true;
+                }
+                break;
+            case Plan::burst:
+                if (!grouped &&
+                    distance > std::min(sr > 0 ? sr : range, range) * (name == "shelly" ? .55 : .70))
+                    return false;
+                break;
+            case Plan::line:
+                if (!grouped && distance > .55 * std::min(sr, range) && !steady)
+                    return false;
+                break;
+            case Plan::area:
+                if (!grouped && !pressured && !vulnerable && (!steady || distance > .80 * range))
+                    return false;
+                break;
+            case Plan::zone:
+                if (distance > range ||
+                    (!grouped && !pressured && !nearbyAllies && !s.nearTile(enemy->p, Tile::bush, 75) &&
+                     !s.nearTile(enemy->p, Tile::wall, 75)))
+                    return false;
+                break;
+            case Plan::turret:
+                if (distance > range || distance < .38 * range || (!shot && !nearbyAllies))
+                    return false;
+                break;
+            case Plan::summon:
+                if (distance > range + 100 || (enemy->health.value_or(1) < .20 && !pressured))
+                    return false;
+                break;
+            case Plan::guard:
+                if (distance > std::max(215., .85 * range) || (enemy->reloading && !pressured))
+                    return false;
+                break;
+            case Plan::sustain:
+                if (!pressured && !(ally && ally->health && *ally->health < .5 && len(ally->p - me) <= sr))
+                    return false;
+                break;
+            case Plan::repel:
+                if (distance > std::min(sr > 0 ? sr : range, std::max(185., .60 * range)))
+                    return false;
+                break;
+            case Plan::drain:
+                if (!grouped && s.playerHealth.value_or(1) > .70)
+                    return false;
+                break;
+            case Plan::ambush:
+                return !shot && distance > range && distance < range + 220 && healthy && !s.ammoEmpty &&
+                       nearbyFoes <= 1;
+            case Plan::boost:
+                if (!pressured && !nearbyAllies && (!shot || !vulnerable))
+                    return false;
+                if (distance > range + 80)
+                    return false;
+                break;
+            case Plan::snipe:
+                if (!healthy || nearbyFoes || distance < range || distance > range * 1.5)
+                    return false;
+                break;
+            case Plan::pull:
+                if (!healthy || !steady || stronger || s.ammoEmpty || distance < .65 * range ||
+                    (!nearbyAllies && !vulnerable))
+                    return false;
+                break;
+            case Plan::isolate:
+                if (!healthy || s.ammoEmpty || stronger || enemy->shielded || !steady ||
+                    s.blocked(me, enemy->p) || s.nearTile(enemy->p, Tile::gas, 64))
+                    return false;
+                break;
+            case Plan::disrupt:
+                if (!pressured && (vulnerable || !steady))
+                    return false;
+                break;
+            case Plan::mark:
+                if (!steady || enemy->health.value_or(1) < .40)
+                    return false;
+                break;
+            }
         }
         if (mobile)
             return melee && terrainAware && nearbyFoes <= nearbyAllies + 1 &&
@@ -1307,7 +1440,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                ((type == "damage" || type == "other_target") && distance <= sr);
     };
     const auto useSuper = [&] {
-        if (tactical && (name == "colt" || name == "rico") && shot)
+        if (len(mobilityAim) > 1)
+            d.superAim = norm(mobilityAim, 95);
+        else if (tactical &&
+                 (profile->plan == Plan::pull || profile->plan == Plan::mark ||
+                  profile->plan == Plan::disrupt) &&
+                 !lob)
+            d.superAim = norm(delta, 95);
+        else if (tactical && profile->plan == Plan::line && shot)
             d.superAim = norm(*shot, 95);
         else if (mobile || (type == "damage" && !ignoresWalls && sr >= 300))
             d.superAim = norm(delta, 95);
@@ -1332,19 +1472,23 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     } else {
         if (enemy) {
             if (canSuper()) {
-                const bool commit = !tactical || grouped || mobile || distance < .65 * range ||
-                                    (enemy->health && *enemy->health >= .55);
+                const bool commit =
+                    !tactical || ((profile->plan != Plan::escape && profile->plan != Plan::evade &&
+                                   profile->plan != Plan::reposition) &&
+                                  (grouped || mobile || distance < .65 * range ||
+                                   (enemy->health && *enemy->health >= .55)));
                 if (s.hyper && commit && abilityReady(hyperAt, .95) && abilityWindow(s.hyperType, true)) {
                     emit("hypercharge");
                     hyperAt = t;
                 }
                 useSuper();
             }
-            if (shot) {
+            if (shot && len(mobilityAim) < 1) {
                 const bool pressure = nearbyFoes > nearbyAllies + 1 ||
                                       (s.playerHealth && *s.playerHealth < .62) ||
                                       (enemy->health && *enemy->health <= .30);
-                const bool goodGadgetWindow = !adaptiveCombat || pressure || distance <= .58 * range;
+                const double gadgetRange = tactical ? .01 * profile->gadgetPercent * range : .58 * range;
+                const bool goodGadgetWindow = !adaptiveCombat || pressure || distance <= gadgetRange;
                 const bool utility =
                     s.gadgetType == "healing" || s.gadgetType == "defense" || s.gadgetType == "reload";
                 const bool conserve = tactical && !utility &&
@@ -1360,7 +1504,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 attack();
             }
             d.move = distance > safe ? delta : -delta;
-            if (rush) {
+            if (rush || tactical) {
                 double inner = longRange                   ? std::max(.87 * safe, .54 * range)
                                : melee                     ? 0
                                : lob                       ? .45 * range
@@ -1375,8 +1519,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                : safe == 0 && range <= 350 ? .25 * range
                                : range >= 600              ? .75 * range
                                                            : .60 * range;
+                if (tactical) {
+                    inner = .01 * profile->innerPercent * range;
+                    outer = .01 * profile->outerPercent * range;
+                }
                 if (real && terrainAware && !melee && !lob) {
-                    if (enemy->reloading) {
+                    if (enemy->reloading && (!tactical || profile->innerPercent < 70)) {
                         inner *= .78;
                         outer *= .83;
                     } else if (enemy->reach > 0 && range > enemy->reach + 60) {
@@ -1384,11 +1532,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         outer = std::max(outer, std::min(.98 * range, inner + 34));
                     }
                 }
-                if (tactical && (name == "piper" || name == "bea" || name == "brock")) {
-                    inner = std::max(inner, .72 * range);
-                    outer = std::max(outer, .90 * range);
-                } else if (tactical && (name == "bull" || name == "shelly") && !s.ammoEmpty &&
-                           s.playerHealth.value_or(0) >= .70 && nearbyFoes <= 1 && enemy->reloading) {
+                if (tactical && (name == "bull" || name == "shelly") && !s.ammoEmpty &&
+                    s.playerHealth.value_or(0) >= .70 && nearbyFoes <= 1 && enemy->reloading) {
                     inner = .16 * range;
                     outer = .36 * range;
                 }
@@ -1424,6 +1569,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
                 }
             }
+            if (len(mobilityAim) > 1)
+                d.move = norm(mobilityAim);
             if (immune) {
                 d.reason = "waiting out spawn protection";
                 d.move = distance < 220 && clearEscape(s, me, -norm(delta)) ? -norm(delta) : V{};
@@ -1435,6 +1582,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "uncertain ammo retry delay";
             else if (hold >= 0)
                 d.reason = "charging attack";
+            else if (len(mobilityAim) > 1 && profile->plan != Plan::engage)
+                d.reason = "escaping with a directed super";
             else if (mobile && len(d.superAim) > 1)
                 d.reason = "closing with a directed super";
             else if (shot)
