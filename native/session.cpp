@@ -366,6 +366,8 @@ struct Session {
                 }
                 Brain brain;
                 Flow flow;
+                GameRecovery recovery;
+                const auto package = cfg["general"].value("brawl_stars_package", "com.supercell.brawlstars");
                 uint64_t prev = 0;
                 bool fallbackReported = false;
                 double start = now(), lastChange = start, missing = start, queueCompletedAt = -1;
@@ -381,6 +383,63 @@ struct Session {
                     reason = why;
                     throw std::logic_error("session complete");
                 };
+                auto recover = [&](const Scene *scene) {
+                    const double frozen = cfg["timers"].value("frozen_screen_restart", 60.);
+                    const double unknown = cfg["timers"].value("no_detections_restart", 300.);
+                    const double tick = now();
+                    const bool blank = !scene || scene->state == "unknown" || (scene->state == "match" && !scene->battleHud);
+                    if (!blank)
+                        missing = tick;
+                    const bool stalled = (frozen > 0 && tick - lastChange > frozen) ||
+                                         (unknown > 0 && tick - missing > unknown);
+                    if (blank || stalled) {
+                        if (scene || stalled)
+                            recovery.stableSince = -1;
+                        if (tick >= recovery.probeAt && !paused && !stop.stop_requested() && gen == prev) {
+                            recovery.probeAt = tick + 2;
+                            try {
+                                const bool alive = gameRunning(serial, package);
+                                if (gen != prev || paused || stop.stop_requested())
+                                    return true;
+                                if (!alive)
+                                    recovery.stableSince = -1;
+                                if (recovery.observe(tick, alive, stalled)) {
+                                    {
+                                        lock_guard lock(mx);
+                                        if (data["queue"].empty())
+                                            finish("queue complete");
+                                        if (gen != prev || paused || stop.stop_requested())
+                                            return true;
+                                        log(string(alive ? "Game stalled, restarting " : "Game exited, opening ") +
+                                            package + " attempt " + std::to_string(recovery.attempts));
+                                        stat["game_restarts"] = stat.value("game_restarts", 0) + 1;
+                                    }
+                                    brain = {};
+                                    background.release();
+                                    flow.count = flow.pick = flow.selectionAttempts = 0;
+                                    flow.candidate.clear();
+                                    flow.lastBattle = -1;
+                                    lastChange = missing = tick;
+                                    openGame(serial, package, alive);
+                                }
+                            } catch (const runtime_error &e) {
+                                lock_guard lock(mx);
+                                log(string("Game recovery: ") + e.what());
+                            }
+                            return true;
+                        }
+                        if (recovery.pending || stalled)
+                            return true;
+                    } else {
+                        if (recovery.pending) {
+                            lock_guard lock(mx);
+                            log("Game returned to " + scene->state);
+                        }
+                        recovery.healthy(tick);
+                    }
+                    return false;
+                };
+                double lastFrame = now();
                 device.run(
                     stop, cfg,
                     [&](Frame &f, uint64_t) {
@@ -389,7 +448,10 @@ struct Session {
                         release.input = InputIntent::release;
                         if (f.generation != prev) {
                             brain = {};
-                            flow = {};
+                            flow.count = 0;
+                            flow.candidate.clear();
+                            recovery.misses = 0;
+                            recovery.stableSince = -1;
                             prev = f.generation;
                             lastChange = missing = now();
                             last.release();
@@ -400,6 +462,12 @@ struct Session {
                         auto limit = cfg["general"].value("run_for_minutes", 0);
                         if (limit > 0 && now() - start > limit * 60.)
                             return finish("time limit");
+                        if (f.rgb.empty()) {
+                            if (now() - lastFrame > 1.5)
+                                recover(nullptr);
+                            return release;
+                        }
+                        lastFrame = now();
                         int left = cfg["native"].value("left", 0), top = cfg["native"].value("top", 0);
                         auto rgb = f.rgb(cv::Rect(left, top, f.rgb.cols - left * 2, f.rgb.rows - top * 2));
                         cv::Mat sample;
@@ -407,9 +475,9 @@ struct Session {
                         if (last.empty() || cv::norm(sample, last, cv::NORM_L1) > 2304)
                             lastChange = now();
                         last = sample;
-                        if (now() - lastChange > cfg["timers"].value("frozen_screen_restart", 60.))
-                            throw runtime_error("Static video");
                         auto s = v.run(rgb, f.received);
+                        if (recover(&s))
+                            return release;
                         if (!fallbackReported && v.selection.contains("runtime_fallback")) {
                             report({{"models",v.providers},{"provider_selection",v.selection}});
                             fallbackReported = true;
@@ -481,10 +549,6 @@ struct Session {
                             flow.interrupt(brain, s, f.received, d);
                             stat["reason"] = d.reason;
                             stat["decision"] = d.json();
-                            if (s.state != "unknown")
-                                missing = now();
-                            if (now() - missing > cfg["timers"].value("no_detections_restart", 300.))
-                                throw runtime_error("Unknown screen / player missing");
                             return d;
                         }
                         missing = now();

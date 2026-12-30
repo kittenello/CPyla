@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include <regex>
 #include <ws2tcpip.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -164,6 +165,31 @@ struct Guard {
     }
 };
 } // namespace
+static string gameShell(const string &serial, const string &package) {
+    check(safeSerial(serial) && package.size() <= 180 &&
+              std::regex_match(package, std::regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")),
+          "Invalid game package or serial");
+    return "-s " + serial + " shell ";
+}
+bool gameRunning(const string &serial, const string &package) {
+    const auto reply = adb(gameShell(serial, package) + "pidof " + package + " || echo MISSING");
+    if (reply.starts_with("MISSING"))
+        return false;
+    check(!reply.empty() && reply.front() >= '0' && reply.front() <= '9', "Game probe failed");
+    return true;
+}
+void openGame(const string &serial, const string &package, bool restart) {
+    const auto shell = gameShell(serial, package);
+    std::istringstream lines(adb(shell + "cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                                        "-c android.intent.category.LAUNCHER -p " + package));
+    string component;
+    for (string line; std::getline(lines, line);)
+        if (line.starts_with(package + "/"))
+            component = line.substr(0, line.find_first_of("\r\n"));
+    check(std::regex_match(component, std::regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.]+")), "Missing game activity");
+    const auto result = adb(shell + "am start " + (restart ? "-S " : "") + "-n " + component);
+    check(result.find("Error") == string::npos && result.find("Starting:") != string::npos, "Game launch failed");
+}
 J devices(int port) {
     if (port > 0 && port < 65536 && port != 5037)
         adb("connect 127.0.0.1:" + std::to_string(port));
@@ -339,6 +365,11 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                     bool waitKey = true;
                     while (!finish.stop_requested() && !stop.stop_requested()) {
                         const auto g = generation.load();
+                        WSAPOLLFD poller{video->s, POLLRDNORM, 0};
+                        const int ready = WSAPoll(&poller, 1, 200);
+                        check(ready >= 0, "Video socket unavailable");
+                        if (!ready)
+                            continue;
                         uint8_t h[12];
                         video->receive(h);
                         auto flags = get(h, 8), n = get(h + 8, 4);
@@ -444,8 +475,14 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                 cv.wait_for(lock, 100ms, [&] { return latest.has_value() || failure; });
                 if (failure)
                     std::rethrow_exception(failure);
-                if (!latest)
+                if (!latest) {
+                    lock.unlock();
+                    Frame idle;
+                    idle.received = now();
+                    idle.generation = generation.load();
+                    decide(idle, gen);
                     continue;
+                }
                 Frame f = std::move(*latest);
                 latest.reset();
                 lock.unlock();

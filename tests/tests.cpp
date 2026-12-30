@@ -7,6 +7,21 @@ int main(int argc, char **argv) try {
         offlineTests();
         return 0;
     }
+    GameRecovery gameRetry;
+    check(!gameRetry.observe(0, false, false) && !gameRetry.observe(2, true, false), "transient pid miss");
+    check(!gameRetry.observe(4, false, false) && gameRetry.observe(6, false, false), "confirmed crash");
+    check(!gameRetry.observe(8, true, true) && gameRetry.observe(18, true, true), "startup grace");
+    check(gameRetry.observe(42, true, true), "third attempt");
+    bool exhausted = false;
+    try {
+        gameRetry.observe(91, true, true);
+    } catch (const std::logic_error &) {
+        exhausted = true;
+    }
+    check(exhausted, "bounded game restarts");
+    gameRetry.healthy(92);
+    gameRetry.healthy(153);
+    check(!gameRetry.pending && !gameRetry.attempts, "stable game resets retry budget");
     cv::Mat health = cv::Mat::zeros(100, 100, CV_8UC3);
     const auto side = [&] {
         return spawn_health::read(health.ptr<std::uint8_t>(), health.step, health.cols, health.rows, .2, .2, .6, .6);

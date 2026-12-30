@@ -292,6 +292,33 @@ struct InputTimeline {
 };
 vector<uint8_t> packet(const Event &, Transform);
 J devices(int port = 0);
+struct GameRecovery {
+    double probeAt = 0, deadline = 0, stableSince = -1;
+    int misses = 0, attempts = 0;
+    bool pending = false;
+    bool observe(double t, bool running, bool stalled) {
+        probeAt = t + 2;
+        misses = running ? 0 : misses + 1;
+        if ((running && !stalled) || (!running && misses < 2) || t < deadline)
+            return false;
+        if (attempts >= 3)
+            throw std::logic_error("Game recovery exhausted");
+        deadline = t + 12 * (1 << attempts++);
+        misses = 0;
+        pending = true;
+        return true;
+    }
+    void healthy(double t) {
+        misses = 0;
+        pending = false;
+        if (stableSince < 0)
+            stableSince = t;
+        if (t - stableSince >= 60)
+            attempts = 0;
+    }
+};
+bool gameRunning(const string &serial, const string &package);
+void openGame(const string &serial, const string &package, bool restart);
 struct Device {
     string serial;
     std::atomic<uint64_t> &generation;
