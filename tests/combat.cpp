@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "duplicates.hpp"
 
 namespace {
 const V me(960, 540);
@@ -22,6 +23,54 @@ void combatContracts() {
     const auto cfg = settings("cfg").at("native");
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
+    {
+        cv::Mat image = cv::Mat::zeros(90, 160, CV_8UC3);
+        RecentBattleFrame frame{image(cv::Rect(5, 5, 140, 80)), 1.};
+        auto copy = frame.pixels.clone();
+        check(frame.repeated(copy, 1.03) && !frame.repeated(copy, 1.1) && !frame.repeated(copy, .99),
+              "duplicate frame time limit");
+        copy.at<cv::Vec3b>(79, 139)[2] = 1;
+        check(!frame.repeated(copy, 1.03), "a single changed pixel requires inference");
+    }
+    {
+        const auto &colt = catalog.at("colt");
+        auto scene = duel(310);
+        Brain brain;
+        scene.units[1].bubble = true;
+        scene.super = true;
+        const auto first = brain.decide(scene, 1., smart, "colt", colt, cfg);
+        check(!scene.units[1].invulnerable && !has(first, "super"), "save super while checking protection");
+        const auto wait = brain.decide(scene, 1.12, smart, "colt", colt, cfg);
+        check(scene.units[1].invulnerable && wait.actions.empty() && len(wait.aim) == 0,
+              "do not fire into spawn bubble");
+        scene.units[1].bubble = false;
+        const auto fire = brain.decide(scene, 1.31, smart, "colt", colt, cfg);
+        check(!scene.units[1].invulnerable && has(fire, "attack"), "fire when immunity expires");
+        scene.units[1].shielded = true;
+        scene.units.push_back({"enemy", {960, 880}});
+        const auto switchTarget = Brain{}.decide(scene, 2., smart, "colt", colt, cfg);
+        check(switchTarget.aim.y > 80, "prefer equivalent unshielded target");
+        scene.units.pop_back();
+        const auto shield = Brain{}.decide(scene, 2., smart, "colt", colt, cfg);
+        check(has(shield, "attack") && !has(shield, "super"), "damage shield is not immunity");
+    }
+    {
+        Brain brain;
+        auto scene = duel(400);
+        const auto &colt = catalog.at("colt");
+        cv::rectangle(scene.terrain, {381, 140}, {391, 190}, int(Tile::wall), cv::FILLED);
+        brain.decide(scene, 1., smart, "colt", colt, cfg);
+        scene.units[1].p.y += 36;
+        const auto watch = brain.decide(scene, 1.1, smart, "colt", colt, cfg);
+        check(watch.reason == "watching predicted corner exit" && !has(watch, "attack"),
+              "anticipate an exit without firing through a wall");
+        scene.units.pop_back();
+        const auto lost = brain.decide(scene, 1.13, smart, "colt", colt, cfg);
+        check(lost.reason == "watching predicted corner exit" && lost.actions.empty(),
+              "briefly track a hidden runner");
+        const auto stale = brain.decide(scene, 1.55, smart, "colt", colt, cfg);
+        check(stale.reason != "watching predicted corner exit", "expire the hidden target");
+    }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
     check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&

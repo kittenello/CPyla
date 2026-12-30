@@ -494,6 +494,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         double cost;
         size_t i, j;
     };
+    const auto *observer = s.get("player");
     vector<Pair> pairs;
     pairs.reserve(std::min<size_t>(64, s.units.size() * last.size()));
     for (auto &u : s.units) {
@@ -501,11 +502,12 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         u.id = 0;
         u.velocity = {};
         u.predictable = true;
+        u.invulnerable = false;
         u.rememberedHealth.reset();
         u.healthSeen = u.health ? t : -1;
         u.danger = 0;
-        if (u.kind == "enemy" && s.get("player")) {
-            const auto delta = s.get("player")->p - u.p;
+        if (u.kind == "enemy" && observer) {
+            const auto delta = observer->p - u.p;
             u.danger = std::clamp(1. - len(delta) / 600., 0., 1.);
             if (std::ranges::any_of(s.projectiles, [&](const auto &shot) {
                     const auto ray = shot.point - u.p;
@@ -541,6 +543,8 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         if (u.kind == "enemy") {
             if (!u.appearance.empty() && u.appearance == l.appearance)
                 u.matches = std::min(l.matches + 1, 5);
+            if (u.bubble && l.bubble && t - l.seen <= .22 && !u.ambiguousHealth && !l.ambiguousHealth)
+                u.invulnerable = true;
             u.ammoEstimate = l.ammoEstimate;
             u.lastVolley = l.lastVolley;
             u.refillAt = l.refillAt;
@@ -606,16 +610,24 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
     auto memory = s.units;
     for (size_t j = 0; j < last.size(); j++) {
         const auto &previous = last[j];
+        if (used[j] || memory.size() >= 64)
+            continue;
         const double memoryTime =
             previous.kind == "enemy" ? (s.nearTile(previous.p + shift, Tile::bush, 32) ? 1.35 : .42) : .18;
-        if (!used[j] && t - previous.seen < memoryTime && memory.size() < 64) {
+        if (t - previous.seen < memoryTime) {
             auto ghost = last[j];
             ghost.confidence *= .7;
             if (ghost.kind == "enemy" && t - ghost.seen <= .25 && ghost.predictable) {
                 const auto advance = ghost.velocity * std::clamp(t - seenAt, 0., .1);
-                if (s.nearTile(ghost.p + shift + advance, Tile::bush) &&
-                    !s.blocked(ghost.p + shift, ghost.p + shift + advance))
+                const V from = ghost.p + shift;
+                const bool behindWall =
+                    observer && s.cameraReliable && len(advance) > 1 && s.blocked(observer->p, from, true);
+                if ((s.nearTile(from + advance, Tile::bush) || behindWall) &&
+                    !s.blocked(from, from + advance, false, behindWall ? 10 : 22)) {
                     ghost.p += advance;
+                    ghost.box.x += advance.x;
+                    ghost.box.y += advance.y;
+                }
             }
             ghost.p += shift;
             ghost.box.x += shift.x;
@@ -1046,14 +1058,15 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             enemyToBall = toBall;
         }
         const bool currentLineClear = lob || (!s.blocked(me, u.p, true) && !screened(s, me, u.p - me, u));
-        const auto aim = shotAt(u, currentLineClear);
+        const auto aim = u.invulnerable ? std::optional<V>{} : shotAt(u, currentLineClear);
         double cost = len(u.p - me) + (u.kind == "enemy_spawnable" ? 80 : 0);
         if (objectives && toBall <= 62)
             cost -= 100 * (1 - toBall / 85);
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
         if (adaptiveCombat && aim && u.kind == "enemy") {
-            if (showdown && u.confidence >= .75 && !u.ambiguousHealth && u.health && *u.health <= .28) {
+            if (!u.shielded && showdown && u.confidence >= .75 && !u.ambiguousHealth && u.health &&
+                *u.health <= .28) {
                 cost -= finals ? 90 : 58;
                 if (u.lastVolley >= 0 && t - u.lastVolley < .55 &&
                     std::ranges::any_of(
@@ -1070,7 +1083,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 cost -= 26;
             if (s.gemGame && u.gemCarrier)
                 cost -= 75;
-            if (u.health && *u.health <= .38)
+            if (!u.shielded && u.health && *u.health <= .38)
                 cost -= 100 * (1 - *u.health / .45);
             for (const auto &friendUnit : s.units) {
                 if (friendUnit.kind == "teammate" && friendUnit.confidence >= .65 &&
@@ -1085,6 +1098,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             cost += 35 * (1 - u.confidence) - (u.id == target ? 36 : 0);
         if (plan.defendAgainst == &u)
             cost -= 6000;
+        if (u.invulnerable)
+            cost += 12000;
+        else if (u.shielded && aim)
+            cost += 115;
         if (cost < score) {
             score = cost;
             enemy = &u;
@@ -1092,10 +1109,31 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             targetLineClear = currentLineClear;
         }
     }
+    auto cornerPrediction = [&](const Object &u) -> std::optional<V> {
+        if (!terrainAware || !s.cameraReliable || !u.predictable || len(u.velocity) < 75 ||
+            t - u.seen > .25 || len(u.p - me) > range + 120)
+            return {};
+        const V step = norm(u.velocity, std::min(130., len(u.velocity) * .30));
+        for (int i = 1; i <= 5; ++i) {
+            const auto future = u.p + step * (i / 5.);
+            if (s.blocked(u.p, future, false, 10))
+                break;
+            if (!s.blocked(me, future, true))
+                return future;
+        }
+        return {};
+    };
     const Object *occluded = nullptr;
+    std::optional<V> exitPoint;
     if (!enemy && target && opts.value("tracking", true)) {
         const auto remembered = std::ranges::find_if(tracks.last, [&](const Object &u) {
-            return u.id == target && u.kind == "enemy" && t > u.seen && s.nearTile(u.p, Tile::bush);
+            if (u.id != target || u.kind != "enemy" || t <= u.seen)
+                return false;
+            if (s.nearTile(u.p, Tile::bush))
+                return true;
+            if (s.blocked(me, u.p, true))
+                exitPoint = cornerPrediction(u);
+            return exitPoint.has_value();
         });
         if (remembered != tracks.last.end())
             occluded = &*remembered;
@@ -1107,7 +1145,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double distance = len(delta);
     bool real = enemy && enemy->kind == "enemy";
     const bool uncertainBall = t < ballModeUntil && (!ball || ballDistance < 150);
-    if (uncertainBall && (!shot || norm(*shot, 95).y > -20 || crossesOwnGoal(me, *shot) || hold >= 0)) {
+    const bool immune = real && enemy->invulnerable;
+    if (immune ||
+        (uncertainBall && (!shot || norm(*shot, 95).y > -20 || crossesOwnGoal(me, *shot) || hold >= 0))) {
         d.protectAttack = true;
         if (hold >= 0) {
             emit("cancel_attack");
@@ -1155,7 +1195,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool ignoresWalls =
         info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
     const auto canSuper = [&] {
-        if (d.protectAttack || uncertainBall || !s.super || hold >= 0 || !real || sr < 0 ||
+        if (d.protectAttack || uncertainBall ||
+            (real && (enemy->bubble || (enemy->shielded && type == "damage"))) || !s.super || hold >= 0 ||
+            !real || sr < 0 ||
             !abilityReady(superAt,
                           std::max(script.commands.empty() ? .9 : 0., opts.value("super_interval", 0.))))
             return false;
@@ -1182,9 +1224,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 attack();
             else if (line == "use_super()" && canSuper())
                 useSuper();
-            else if (!d.protectAttack && real && s.hyper && line == "use_hypercharge()")
+            else if (!d.protectAttack && real && !enemy->bubble && s.hyper && line == "use_hypercharge()")
                 emit("hypercharge");
-            else if (!d.protectAttack && real && s.gadget && line == "use_gadget()")
+            else if (!d.protectAttack && real && !enemy->bubble && s.gadget && line == "use_gadget()")
                 emit("gadget");
         }
     } else {
@@ -1201,7 +1243,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                       (s.playerHealth && *s.playerHealth < .62) ||
                                       (enemy->health && *enemy->health <= .30);
                 const bool goodGadgetWindow = !adaptiveCombat || pressure || distance <= .58 * range;
-                if (!d.protectAttack && real && s.gadget && hold < 0 &&
+                if (!d.protectAttack && real && !enemy->bubble && s.gadget && hold < 0 &&
                     abilityWindow(s.gadgetType, goodGadgetWindow && !s.ammoEmpty) &&
                     abilityReady(gadgetAt, (adaptiveCombat || rush) ? 3. : .95)) {
                     emit("gadget");
@@ -1266,7 +1308,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     d.move = norm(distance < inner ? -delta : distance > outer ? delta : strafe);
                 }
             }
-            if (d.protectAttack)
+            if (immune) {
+                d.reason = "waiting out spawn protection";
+                d.move = distance < 220 && clearEscape(s, me, -norm(delta)) ? -norm(delta) : V{};
+            } else if (d.protectAttack)
                 d.reason = releaseExpiredHold ? "charge timed out" : "protecting ball pickup";
             else if (d.waitedForAmmo)
                 d.reason = "waiting for ammo";
@@ -1285,13 +1330,24 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     d.move = *cover;
                     d.reason = len(*cover) > 1 ? "seeking cover for indirect fire" : "firing from cover";
                 }
-            } else if (terrainAware && !targetLineClear && distance <= range) {
+            } else if (terrainAware && !immune && !targetLineClear && distance <= range) {
                 const double keepDistance = longRange ? std::min(distance, .52 * range) : 0;
-                if (const auto flank = findFiringPosition(s, me, enemy->p, range, keepDistance); len(flank) > 1) {
+                const auto predicted = cornerPrediction(*enemy);
+                if (predicted && len(*predicted - me) <= range && len(*predicted - me) > safe && !melee) {
+                    d.move = {};
+                    d.reason = "watching predicted corner exit";
+                } else if (const auto flank =
+                               findFiringPosition(s, me, predicted.value_or(enemy->p), range, keepDistance);
+                           len(flank) > 1) {
                     d.move = flank;
                     d.reason = "moving to clear the shot";
                 }
             }
+        } else if (exitPoint && !ally) {
+            d.reason = "watching predicted corner exit";
+            const V back = norm(me - *exitPoint);
+            if (len(*exitPoint - me) < safe && clearEscape(s, me, back))
+                d.move = back;
         } else if (occluded && !ally) {
             d.reason = "last seen near bushes";
             const auto offset = occluded->p - me;
@@ -1491,11 +1547,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                                     !occluded;
             const bool exposed = real && distance < 540 && !s.blocked(me, enemy->p, true);
             const double hp = s.playerHealth.value_or(p->health.value_or(.75));
-            const bool finish = exposed && shot && !s.ammoEmpty && enemy->health && !enemy->ambiguousHealth &&
-                                *enemy->health <= .25 && hp > .4 && nearbyFoes <= nearbyAllies + 1;
+            const bool finish = exposed && !enemy->shielded && shot && !s.ammoEmpty && enemy->health &&
+                                !enemy->ambiguousHealth && *enemy->health <= .25 && hp > .4 &&
+                                nearbyFoes <= nearbyAllies + 1;
             double advantage = 0;
             if (exposed) {
                 advantage = hp - enemy->health.value_or(hp);
+                if (enemy->shielded || immune)
+                    advantage -= .22;
                 if (enemy->cubes >= 0 && p->cubes >= 0)
                     advantage += .10 * std::clamp(p->cubes - enemy->cubes, -5, 5);
                 if (enemy->reach > 0 && distance < enemy->reach && distance > range)
