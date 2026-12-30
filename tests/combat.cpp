@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "duplicates.hpp"
+#include "tactics.hpp"
 
 namespace {
 const V me(960, 540);
@@ -131,6 +132,47 @@ void combatContracts() {
         scene.super = scene.ammoEmpty = true;
         check(!has(decide(leap, scene, 1., "edgar"), "super"), "do not jump with empty ammo");
     }
+    {
+        const auto play = [&](const string &name, Scene s) {
+            s.mode = "duo_showdown";
+            s.super = true;
+            return Brain{}.decide(s, 1., smart, name, catalog.at(name), cfg);
+        };
+        auto threat = duel(160);
+        threat.ammoEmpty = true;
+        const auto evade = play("piper", threat);
+        check(has(evade, "super") && evade.superAim.x < -80 && !has(evade, "attack"),
+              "jump away on empty ammo");
+        threat.terrain.col(290).setTo(int(Tile::wall));
+        check(!has(play("piper", threat), "super"), "reject blocked escape");
+        check(!has(play("gale", duel(470)), "super") && has(play("gale", duel(170)), "super"),
+              "reserve knockback for close threats");
+        check(!has(play("jessie", duel(100)), "super") && has(play("jessie", duel(410)), "super"),
+              "deploy turret within firing band");
+        check(!has(play("gene", duel(390)), "super"), "avoid pulling a healthy enemy alone");
+        auto pull = duel(390);
+        pull.units.push_back({"teammate", {900, 620}});
+        check(has(play("gene", pull), "super"), "pull toward nearby support");
+        auto isolated = duel(330);
+        isolated.units.back().health = .24;
+        check(!has(play("belle", isolated), "super"), "avoid spending mark on nearly defeated target");
+        isolated.units.back().health = .82;
+        check(has(play("belle", isolated), "super"), "mark healthy target");
+        const auto distantTarget = duel(410);
+        check(!has(play("tara", distantTarget), "super"), "save distant area super");
+        auto pair = distantTarget;
+        pair.units.push_back({"enemy", {1350, 610}});
+        check(has(play("tara", pair), "super"), "catch grouped targets");
+        auto zone = duel(350);
+        check(!has(play("lou", zone), "super"), "save zone control in open space");
+        zone.terrain(180, 450) = int(Tile::bush);
+        check(has(play("lou", zone), "super"), "control an enemy bush");
+        auto weak = duel(610);
+        weak.units.back().health = .28;
+        check(has(play("bull", weak), "super"), "charge isolated vulnerable target");
+        weak.units.push_back({"enemy", {1630, 670}});
+        check(!has(play("bull", weak), "super"), "avoid unsafe landing");
+    }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
     check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&
@@ -190,6 +232,7 @@ void combatContracts() {
               has(Brain{}.decide(blocked, 1, smart, "barley", catalog.at("barley"), cfg), "attack"),
           "respect the catalog when a wall blocks direct fire");
     std::cout << "Combat: reversal, drop, summon, ally priority, ammo and ability limits OK\n";
+    check(showdown::profiles.size() == catalog.size(), "tactics must cover the entire catalog");
     int mobile = 0, unsafe = 0, close = 0, ranged = 0, throws = 0, leftCover = 0, charged = 0, badStarts = 0;
     for (auto &[name, info] : catalog.items()) {
         const double range = info.at("attack_range"), safe = info.at("safe_range");
@@ -198,6 +241,33 @@ void combatContracts() {
         const auto step = [&](Scene &s, const Script &style = smart) {
             return Brain{}.decide(s, 1, style, name, info, cfg);
         };
+        check(showdown::profiles.contains(name), "missing tactics for " + name);
+        const auto &profile = showdown::profiles.at(name);
+        check(profile.innerPercent >= 0 && profile.innerPercent < profile.outerPercent &&
+                  profile.outerPercent <= 100 && profile.gadgetPercent > 0 && profile.gadgetPercent <= 100,
+              "invalid tactical distances for " + name);
+        for (const string mode : {"solo_showdown", "duo_showdown", "trio_showdown"}) {
+            auto mid = duel(range * (profile.innerPercent + profile.outerPercent) * .005);
+            mid.mode = mode;
+            auto strafe = step(mid);
+            check(std::abs(strafe.move.y) > 80, "stay in firing band " + name + " " + mode);
+            auto beyond = duel(range * (profile.outerPercent + 4) * .01);
+            beyond.mode = mode;
+            check(step(beyond).move.x > 80, "close to preferred distance " + name + " " + mode);
+            if (profile.innerPercent > 0) {
+                auto nearEnemy = duel(range * (profile.innerPercent - 4) * .01);
+                nearEnemy.mode = mode;
+                check(step(nearEnemy).move.x < -80,
+                      "back off inside preferred distance " + name + " " + mode);
+            }
+            auto protectedEnemy = duel(.60 * range);
+            protectedEnemy.mode = mode;
+            protectedEnemy.units[1].bubble = true;
+            protectedEnemy.super = protectedEnemy.hyper = protectedEnemy.gadget = true;
+            auto holdFire = step(protectedEnemy);
+            check(!has(holdFire, "super") && !has(holdFire, "hypercharge") && !has(holdFire, "gadget"),
+                  "protected opponent " + name + " " + mode);
+        }
         if (info.at("super_type") == "charge" || info.at("super_type") == "dash") {
             ++mobile;
             auto inRange = duel(std::min(.8 * range, .9 * info.at("super_range").get<double>()));
