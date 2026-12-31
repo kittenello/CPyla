@@ -10,6 +10,8 @@ def summarize(root):
     for file in sorted(root.glob("*/review.json")):
         capture = json.loads(file.read_text(encoding="utf-8"))
         match = capture["match"]
+        if match.get("result") == "interrupted":
+            continue
         review = match.get("review", {})
         mode = review.get("mode", "")
         if not mode.endswith("showdown"):

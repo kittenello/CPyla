@@ -591,10 +591,19 @@ struct Session {
                         flow.review.apply(s);
                         if (!was && flow.inMatch)
                             clip.frames.clear();
-                        if (recording && was && !flow.inMatch && !flow.lastResult.empty() &&
-                            !data["history"].empty()) {
+                        const bool finished = was && !flow.inMatch && !flow.lastResult.empty() &&
+                                              !data["history"].empty();
+                        if (recording && !clip.frames.empty() &&
+                            (finished || (was && !flow.inMatch) || f.received - clip.frames.back().time > 5)) {
                             try {
-                                clip.save(dir, data["history"].back());
+                                if (finished)
+                                    clip.save(dir, data["history"].back());
+                                else {
+                                    J gap = {{"brawler", name}, {"result", "interrupted"},
+                                             {"duration_s", clip.frames.back().time - flow.matchStart}};
+                                    flow.review.record(gap, clip.frames.back().time);
+                                    clip.save(dir, gap);
+                                }
                             } catch (const std::exception &e) {
                                 recording = false;
                                 log(string("Training capture stopped: ") + e.what());
