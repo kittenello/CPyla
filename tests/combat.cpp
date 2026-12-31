@@ -25,6 +25,71 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto solo = duel(400);
+        solo.units.resize(1);
+        solo.mode = "solo_showdown";
+        solo.remaining = 7;
+        cv::rectangle(solo.terrain, {0, 0}, {639, 104}, int(Tile::gas), cv::FILLED);
+        Brain brain;
+        auto move = [&](double t) {
+            Scene copy = solo;
+            copy.terrain = solo.terrain.clone();
+            return brain.decide(copy, t, smart, "gene", catalog.at("gene"), cfg).move;
+        };
+        auto first = move(1.);
+        check(first.y > 60, "move away from distant gas on open ground");
+        solo.gas = {1, .2};
+        check(first.dot(move(1.25)) > 9000, "avoid changing course for small changes in gas");
+        cv::rectangle(solo.terrain, {296, 199}, {344, 216}, int(Tile::wall), cv::FILLED);
+        const auto turn = move(1.4);
+        check(len(turn) > 1 && !solo.blocked(me, me + turn), "abandon a blocked direction");
+        brain = {};
+        solo.gas = {};
+        solo.terrain.rowRange(105, 360).setTo(0);
+        cv::rectangle(solo.terrain, {308, 167}, {334, 196}, int(Tile::bush), cv::FILLED);
+        check(len(move(2.)) < 1 && len(move(2.5)) < 1 && len(move(3.)) < 1 && move(3.3).y > 50,
+              "leave cover after a short wait");
+        brain = {};
+        cv::rectangle(solo.terrain, {0, 0}, {639, 143}, int(Tile::gas), cv::FILLED);
+        solo.gas = {0, 1};
+        check(move(4.).y > 60, "do not wait in a bush near gas");
+    }
+    {
+        auto scene = duel(690);
+        scene.units[1].id = 4;
+        BattleStrategy strategy;
+        strategy.plan = "hold";
+        strategy.routes = 2;
+        strategy.contacts[4].seen = 1.;
+        Decision d;
+        d.move = {100, 0};
+        d.reason = "closing on target";
+        strategy.move(scene, scene.units[0], &scene.units[1], nullptr, 500, 1., d);
+        check(std::abs(d.move.y) > 70 && !scene.blocked(me, me + d.move),
+              "sidestep rather than stand exposed outside range");
+    }
+    {
+        auto scene = duel(260);
+        scene.units[1].id = 4;
+        scene.mode = "solo_showdown";
+        cv::rectangle(scene.terrain, {360, 174}, {365, 186}, int(Tile::wall), cv::FILLED);
+        BattleStrategy model;
+        model.plan = "flank";
+        model.plannedMove = {0, 90};
+        model.routes = 4;
+        model.contacts[4].seen = 1.;
+        Decision d;
+        d.move = {0, 90};
+        d.reason = "blocked firing line";
+        model.move(scene, scene.units[0], &scene.units[1], nullptr, 362, 1., d);
+        check(d.move.y > 0 && d.strategy != "switch", "skip the reverse feint beside a close enemy");
+        scene.units[1].kind = "power_cube";
+        auto pickup = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
+        check(pickup.move.x > 40 && !scene.blocked(me, me + pickup.move) &&
+                  !scene.blocked(me + pickup.move, scene.units[1].p),
+              "take a short clear detour around cover for a nearby cube");
+    }
+    {
         auto scene = duel(390);
         auto &foe = scene.units[1];
         foe.id = 2;

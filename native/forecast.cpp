@@ -181,7 +181,18 @@ void CombatForecast::choose(const Scene &s, const Object &player, const Object &
     }
     const bool danger = projected >= 2 || damageRace || s.ammoEmpty ||
                         (d.enemyStyle == "aggressive" && len(target.p - me) < range * .85);
+    if (danger && t < evasionUntil && len(evasion) > .5) {
+        const double previous = risk(evasion);
+        if (previous < 1e5 && previous <= best + 10 && previous <= base + 3) {
+            d.move = evasion * 100;
+            d.reason = "avoiding predicted fire";
+            baitTarget = 0;
+            return;
+        }
+    }
     if (danger && best + 16 < base && best < 1e5) {
+        evasion = chosen;
+        evasionUntil = t + .50;
         d.move = chosen * 100;
         d.reason = "avoiding predicted fire";
         baitTarget = 0;

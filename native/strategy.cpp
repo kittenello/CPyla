@@ -328,8 +328,14 @@ void BattleStrategy::move(const Scene &s, const Object &player, const Object *en
         return;
     if (plan == "retreat" && (routes <= 1 || hp < .60 || d.localDanger > 1.35 ||
                               (d.survivalSeconds > 0 && d.survivalSeconds < 1.5))) {
-        if (!apply(-forward * 100, "keeping an escape route") && d.move.dot(delta) > 0)
+        if (apply(-forward * 100, "keeping an escape route"))
+            return;
+        if (d.move.dot(delta) > 0) {
+            for (V direction : {side * flank, -side * flank})
+                if (exits(s, me + direction * 90) >= 2 && apply(direction * 90, "sidestepping a blocked retreat"))
+                    return;
             d.move = {};
+        }
         return;
     }
     if (t - maneuverAt > 1.25 || maneuverTarget != enemy->id || hp < .7 || d.localDanger > 1.2)
@@ -337,7 +343,8 @@ void BattleStrategy::move(const Scene &s, const Object &player, const Object *en
     const bool clear = !s.blocked(me, enemy->p, true);
     if (maneuver.empty() && hp >= .77 && routes >= 3 && t - maneuverAt > 3 && d.localDanger < 1.1 &&
         d.predictedAttackers < 2 && !enemy->shielded) {
-        if (!clear && !repeatedLoss("switch") && plan == "flank" && gap < range + 85 &&
+        if (!clear && !repeatedLoss("switch") && plan == "flank" &&
+            gap >= std::max(300., range * .55) && gap < range + 85 &&
             safeStep(s, me, me + side * 90) && safeStep(s, me, me - side * 90)) {
             maneuver = "switch";
             flank = plannedMove.dot(side) >= 0 ? 1 : -1;
@@ -390,6 +397,10 @@ void BattleStrategy::move(const Scene &s, const Object &player, const Object *en
     }
     if (plan == "hold" && gap > range && d.move.dot(delta) > 0 &&
         (routes < 3 || risk(me + forward * 120) > .8) && !enemy->reloading) {
+        for (V direction : {side * flank, -side * flank, -forward}) {
+            if (exits(s, me + direction * 90) >= 2 && apply(direction * 90, "repositioning outside enemy range"))
+                return;
+        }
         d.move = {};
         d.reason = "declining an exposed approach";
         return;

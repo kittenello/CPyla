@@ -144,6 +144,44 @@ static V escapeGas(const Scene &scene, V from) {
     return {};
 }
 
+static V safeSoloDirection(const Scene &s, V me, V prior, const BattleStrategy &strategy) {
+    V inward{};
+    for (int i = 0; i < 16; ++i) {
+        const V axis(std::cos(i * CV_PI / 8), std::sin(i * CV_PI / 8));
+        for (double r : {95., 175., 255., 335.}) {
+            if (s.nearTile(me + axis * r, Tile::gas, 42)) {
+                inward -= axis * (410 - r);
+                break;
+            }
+        }
+    }
+    inward = len(s.gas) > 1 ? norm(s.gas, 1) : norm(inward, 1);
+    V best{};
+    double score = -1e9;
+    for (int i = 0; i < 16; ++i) {
+        const V axis(std::cos(i * CV_PI / 8), std::sin(i * CV_PI / 8));
+        const V next = me + axis * 100;
+        if (!clearEscape(s, me, axis * 100) || s.nearTile(next, Tile::gas, 60))
+            continue;
+        double value = 84 * axis.dot(inward) + 32 * axis.dot(prior) - 48 * strategy.risk(next);
+        if (s.nearTile(next, Tile::bush, 24))
+            value += 30;
+        if (s.nearTile(next, Tile::gas, 120))
+            value -= 85;
+        for (double r : {180., 270.}) {
+            const auto goal = me + axis * r;
+            if (s.blocked(next, goal) || s.nearTile(goal, Tile::gas, 75))
+                break;
+            value += 23;
+        }
+        if (value > score) {
+            score = value;
+            best = axis;
+        }
+    }
+    return best;
+}
+
 static V exploreRoute(const Scene &scene, V from, V preferred) {
     const V forward = norm(preferred, 1);
     const V side(-forward.y, forward.x);
@@ -766,6 +804,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     map.update(s, camera, t);
     if (lastActive < 0 || t - lastActive > .65) {
         firstActive = t;
+        coverSince = patrolUntil = -1;
+        patrolDirection = {};
         nextMovementRetry = t + .10;
         motionSince = centeredSince = -1;
         motionAccepted = false;
@@ -1758,6 +1798,25 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                    !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
             d.reason = "collecting a nearby power cube";
+        } else if (objectives && !unsafePickup && cube && cube->confidence >= .7 && !enemy && !occluded &&
+                   s.mode == "solo_showdown" && d.reason == "no visible target" &&
+                   len(cube->p - me) <= 390 && !s.blocked(cube->p, cube->p) && !s.nearTile(me, Tile::gas, 110)) {
+            const V forward = norm(cube->p - me, 1);
+            const V side(-forward.y, forward.x);
+            double best = 1e9;
+            for (double offset : {64., -64., 110., -110.}) {
+                const auto step = forward * std::min(95., .45 * len(cube->p - me)) + side * offset;
+                const V via = me + step;
+                if (!clearEscape(s, me, step) || s.blocked(via, cube->p) ||
+                    s.nearTile(via, Tile::gas, 70) || strategy.risk(via) > .7)
+                    continue;
+                const auto cost = len(step) + len(cube->p - via) - 30 * heading.dot(norm(step, 1));
+                if (cost < best) {
+                    d.move = step;
+                    d.reason = "going around cover for a power cube";
+                    best = cost;
+                }
+            }
         } else if (objectives && crate && !s.ballGame && !hostileNearby && !shot &&
                    len(crate->p - me) < 510 && !s.nearTile(crate->p, Tile::gas, 50)) {
             const auto offset = crate->p - me;
@@ -1901,7 +1960,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             const bool poorTrade = exposed && !finish &&
                                    (exposedReload || advantage < (finals ? -.42 : -.30) + .05 * s.caution ||
                                     (stronger && nearbyAllies == 0) || outnumbered);
-            if (waiting || lastCircle || poorTrade) {
+            if (lastCircle) {
+                d.reason = "holding safe showdown ground";
+                d.move = {};
+            } else if (waiting || poorTrade) {
                 struct Threat {
                     V position, future;
                     double distance;
@@ -1929,16 +1991,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     double value = (s.nearTile(goal, Tile::bush) ? 38 : 0) - .08 * len(step);
                     if (s.nearTile(goal, Tile::wall, 65))
                         value += lob ? 36 : 18;
-                    if (lastCircle) {
-                        if (s.nearTile(goal, Tile::gas, 105))
-                            continue;
-                        const V forward = norm(s.gas, 1);
-                        value += 16 * forward.dot(norm(step, 1));
-                        if (melee && s.nearTile(goal, Tile::bush))
-                            value += 28;
-                        if (longRange && len(forward) > 0 && !s.blocked(goal, goal + forward * 280, true))
-                            value += 20;
-                    }
                     V pressure{};
                     int openLines = 0;
                     for (size_t j = 0; j < count; ++j) {
@@ -1966,9 +2018,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     }
                 }
                 d.move = best;
-                d.reason = waiting      ? "waiting in cover for respawn"
-                           : lastCircle ? "holding safe showdown ground"
-                                        : "surviving showdown pressure";
+                d.reason = waiting ? "waiting in cover for respawn" : "surviving showdown pressure";
                 escapeUntil = headingAt = -1;
             } else if ((duo || trio) && nearbyFoes <= nearbyAllies + 1) {
                 const Object *help = nullptr, *second = nullptr;
@@ -2066,6 +2116,37 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (d.reason != prior)
             headingAt = detourUntil = -1;
     }
+    const bool soloPatrol = script.commands.empty() && terrainAware && s.mode == "solo_showdown" &&
+                            !enemy && !ally && !occluded && !cube && !crate && !d.healing &&
+                            (d.reason == "holding safe showdown ground" || d.reason == "moving ahead of gas" ||
+                             (d.reason == "no visible target" && (rush || survive) &&
+                              (t < patrolUntil || s.nearTile(me, Tile::gas, 340))));
+    if (soloPatrol) {
+        const bool hidden = s.nearTile(me, Tile::bush, 12) && !s.nearTile(me, Tile::gas, 150);
+        if (!hidden)
+            coverSince = -1;
+        else if (coverSince < 0)
+            coverSince = t;
+        if (hidden && t - coverSince < 1.1 && t >= patrolUntil) {
+            d.move = {};
+            d.reason = "holding safe showdown ground";
+        } else {
+            const V next = me + patrolDirection * 116;
+            if (t >= patrolUntil || len(patrolDirection) < .5 || !clearEscape(s, me, next - me) ||
+                s.nearTile(next, Tile::gas, 75) || patrolDirection.dot(norm(s.gas, 1)) < -.2) {
+                patrolDirection = safeSoloDirection(s, me, patrolDirection, strategy);
+                patrolUntil = t + 1.1;
+            }
+            if (len(patrolDirection) > .5) {
+                d.move = patrolDirection * 100;
+                d.reason = s.nearTile(me, Tile::gas, 150) ? "moving ahead of gas"
+                                                          : "holding safe showdown ground";
+            }
+        }
+    } else {
+        coverSince = patrolUntil = -1;
+        patrolDirection = {};
+    }
     if (opts.value("unstuck", false) && opts.value("camera_compensation", false) && !s.terrain.empty() &&
         len(d.move) > 1) {
         travel -= camera;
@@ -2076,7 +2157,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         }
         const auto forward = norm(d.move, 92);
         const double configuredDelay = opts.value("stuck_delay", 2.4);
-        const double stuckDelay = s.blocked(me, me + forward) ? std::min(configuredDelay, .85) : configuredDelay;
+        const bool stalled = showdown && script.commands.empty() && s.cameraReliable && motionSince >= 0 &&
+                             t - motionSince > .55 && !d.healing && hold < 0;
+        const double stuckDelay = stalled ? std::min(configuredDelay, .72)
+                                          : s.blocked(me, me + forward) ? std::min(configuredDelay, .85)
+                                                                         : configuredDelay;
         if (t >= escapeUntil && t - watchSince >= stuckDelay) {
             auto side = norm(V(-d.move.y, d.move.x), 88);
             if (escape.dot(side) > 0)
@@ -2100,7 +2185,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     escape = attempt;
                 }
             }
-            escapeUntil = t + std::clamp(opts.value("escape_time", 1.4), .15, 2.);
+            if (soloPatrol && len(escape) > 1) {
+                patrolDirection = norm(escape, 1);
+                patrolUntil = t + 1.15;
+            }
+            escapeUntil = t + std::clamp(opts.value("escape_time", 1.4), .15, stalled ? .68 : 2.);
             watchSince = escapeUntil;
             watchOrigin = me;
             travel = {};

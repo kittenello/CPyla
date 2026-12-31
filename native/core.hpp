@@ -244,7 +244,8 @@ struct CombatForecast {
     double health = -1, healthAt = -1, hurtAt = -1, damageRate = 0;
     double baitAt = -10;
     int baitTarget = 0;
-    V baitStep{};
+    V baitStep{}, evasion{};
+    double evasionUntil = -1;
     void observe(const Scene &, const Object &, double, Decision &);
     void fired(const Object &, V, double);
     double correction(const Object &, double) const;
@@ -305,7 +306,8 @@ struct Brain {
     double hold = -1, attackAt = -1, gadgetAt = -1, hyperAt = -1, watchSince = -1, escapeUntil = 0;
     V watchOrigin{}, travel{}, escape{}, detour{}, detourIntent{};
     double detourUntil = 0;
-    V exploration{};
+    V exploration{}, patrolDirection{};
+    double patrolUntil = -1, coverSince = -1;
     double exploreUntil = 0, lastActive = -1;
     double protectUntil = -1;
     int bannerFrames = 0;
