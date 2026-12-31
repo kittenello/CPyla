@@ -340,20 +340,33 @@ bool showdownResult(const cv::Mat &rgb) {
     cv::inRange(banner, cv::Scalar(174, 215, 120), cv::Scalar(179, 255, 205), redWrap);
     cv::bitwise_or(mask, redWrap, mask);
     const bool red = cv::countNonZero(mask) >= .78 * banner.total();
+    bool purple = false;
     if (!red) {
         cv::inRange(banner, cv::Scalar(106, 220, 220), cv::Scalar(119, 255, 255), mask);
-        if (cv::countNonZero(mask) < .78 * banner.total())
-            return false;
+        if (cv::countNonZero(mask) < .78 * banner.total()) {
+            cv::inRange(banner, cv::Scalar(139, 195, 145), cv::Scalar(150, 255, 222), mask);
+            if (cv::countNonZero(mask) < .78 * banner.total())
+                return false;
+            purple = true;
+        }
     }
+    if (red)
+        cv::inRange(title, cv::Scalar(8, 175, 219), cv::Scalar(27, 255, 255), mask);
+    else if (purple)
+        cv::inRange(title, cv::Scalar(0, 0, 180), cv::Scalar(179, 70, 255), mask);
+    else
+        cv::inRange(title, cv::Scalar(18, 30, 222), cv::Scalar(40, 155, 255), mask);
     for (const int x : {12, 47, 81, 115, 145}) {
-        const auto letters = title(cv::Rect(x, 6, 24, 53));
-        if (red)
-            cv::inRange(letters, cv::Scalar(8, 175, 219), cv::Scalar(27, 255, 255), mask);
-        else
-            cv::inRange(letters, cv::Scalar(18, 30, 222), cv::Scalar(40, 155, 255), mask);
-        if (cv::countNonZero(mask) < (x == 145 ? .09 : .12) * letters.total())
+        const auto letters = mask(cv::Rect(x, 6, 24, 53));
+        if (cv::countNonZero(letters) >= (x == 145 ? .09 : .12) * letters.total())
+            continue;
+        if (!red || x != 145 || cv::countNonZero(mask(cv::Rect(138, 19, 16, 16))) < 60 ||
+            cv::countNonZero(mask(cv::Rect(132, 38, 15, 15))) < 60)
             return false;
     }
+    if (purple && (cv::countNonZero(mask(cv::Rect(169, 38, 23, 8))) < 78 ||
+                   cv::countNonZero(mask(cv::Rect(200, 15, 24, 44))) < 270))
+        return false;
     cv::cvtColor(scaled(cv::Rect(770, 477, 155, 42)), button, cv::COLOR_RGB2HSV);
     cv::inRange(button, cv::Scalar(99, 193, 244), cv::Scalar(119, 255, 255), mask);
     return cv::countNonZero(mask) >= .69 * button.total();
@@ -751,6 +764,91 @@ std::optional<double> healthFraction(const cv::Mat &hud, int cx, std::string_vie
         *confidence = samples.size() >= 5 ? 1. : .65;
     return median;
 }
+static std::optional<double> compressedBar(const cv::Mat &hud, int cx, bool enemy, V &anchor,
+                                           double &confidence) {
+    const int half = enemy ? 37 : 41;
+    if (cx < half + 4 || cx + half + 4 >= hud.cols)
+        return {};
+    const auto fill = [enemy](cv::Vec3b color) {
+        const int r = color[0], g = color[1], b = color[2];
+        if (!enemy)
+            return (g >= 155 && g > r + 28 && g > b + 69 && b < 148) ||
+                   (r >= 163 && g >= 160 && std::abs(r - g) < 70 && b < 92) ||
+                   (r >= 160 && g <= 48 && b <= 59 && r > b + 114);
+        return (r >= 150 && r > g + 61 && r > b + 52 && b < 110) ||
+               (r > 156 && g > 126 && std::abs(r - g) < 70 && std::min(r, g) > b + 62);
+    };
+    const int start = std::max(47, hud.rows - 101);
+    const int stop = hud.rows - (enemy ? 28 : 53);
+    for (int y = start; y < stop; ++y) {
+        const auto *pixels = hud.ptr<cv::Vec3b>(y);
+        int x = cx - half - 9;
+        while (x <= cx - half + 12 && (x < 0 || !fill(pixels[x])))
+            ++x;
+        if (x > cx - half + 12 || x + half * 2 > hud.cols)
+            continue;
+        const int mid = x + half;
+        int label = 0, digits = 0, lines = 0;
+        for (int row = y - 45; row < y - 17; ++row) {
+            const auto *line = hud.ptr<cv::Vec3b>(row);
+            for (int i = mid - 32; i < mid + 32; ++i) {
+                const auto c = line[i];
+                label += enemy ? (c[0] > 145 && c[0] > c[2] + 25 && c[0] > c[1] + 12 && c[1] > 55)
+                               : (c[1] > 141 && c[1] > c[0] + 49 && c[1] > c[2] + 48);
+            }
+        }
+        if (label < (enemy ? 42 : 75))
+            continue;
+        for (int row = y - 21; row < y; ++row) {
+            const auto *line = hud.ptr<cv::Vec3b>(row);
+            int runs = 0, white = 0;
+            bool prior = false;
+            for (int i = mid - 22; i < mid + 22; ++i) {
+                const auto c = line[i];
+                const bool ink = std::min({c[0], c[1], c[2]}) >= 188;
+                runs += ink && !prior;
+                white += ink;
+                prior = ink;
+            }
+            digits += white;
+            lines += runs >= 2 && white < 37;
+        }
+        if (lines < 3 || digits < 35 || digits > 530)
+            continue;
+        vector<int> widths;
+        for (int row = y; row < y + 6; ++row) {
+            const auto *line = hud.ptr<cv::Vec3b>(row);
+            int edge = 0, colored = 0, dark = 0, shield = 0, red = 0, yellow = 0;
+            for (int i = 0; i < 2 * half; ++i) {
+                const auto c = line[x + i];
+                if (fill(c)) {
+                    edge = i + 1;
+                    ++colored;
+                    red += c[1] < 55;
+                    yellow += c[1] > 137;
+                } else if (c[0] < 102 && c[1] < 94 && c[2] < 146 && c[2] > c[1] + 14)
+                    ++dark;
+                else if (barPixel(c) == BarPixel::shield)
+                    ++shield;
+            }
+            const bool mixed = (enemy && red >= 6 && yellow >= 9) || (!enemy && red >= 4 && edge > 18);
+            if (!mixed && edge >= (enemy ? 7 : 4) && colored >= .83 * edge &&
+                colored + dark >= 1.72 * half && shield < 5)
+                widths.push_back(edge);
+        }
+        if (widths.size() < 3)
+            continue;
+        std::ranges::sort(widths);
+        const int width = widths[widths.size() / 2];
+        if (widths.back() - widths.front() > 8)
+            continue;
+        anchor = {double(mid), y + 2.5};
+        confidence = widths.size() >= 4 && width >= 10 ? .86 : .65;
+        return double(width) / (2 * half);
+    }
+    return {};
+}
+
 std::optional<double> fullHealthBar(const cv::Mat &hud, int cx) {
     const auto green = [](cv::Vec3b c) {
         return c[1] >= 205 && c[1] >= c[0] + 85 && c[1] >= c[2] + 100 && c[2] <= 110;
@@ -935,7 +1033,7 @@ static int remainingCount(const cv::Mat &rgb, bool solo) {
     }
     if (first == 1 && zero)
         return 10;
-    return first >= 2 && first <= (solo ? 9 : 5) ? first : -1;
+    return first >= (solo ? 2 : 1) && first <= (solo ? 9 : 5) ? first : -1;
 }
 static int cubeCount(const cv::Mat &hud, int center) {
     if (hud.empty())
@@ -1025,6 +1123,10 @@ void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene) {
         scene.playerHealth = healthFraction(hud, center, "player", nullptr, &scene.healthConfidence, true);
     if (!hud.empty() && !scene.playerHealth)
         scene.playerHealth = fullHealthBar(hud, center);
+    if (!hud.empty() && !scene.playerHealth) {
+        V bar;
+        scene.playerHealth = compressedBar(hud, center, false, bar, scene.healthConfidence);
+    }
 }
 
 static bool spawnBubble(const cv::Mat &rgb, V point) {
@@ -1079,8 +1181,19 @@ void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player) {
         if (unit.kind == "enemy")
             unit.bubble = spawnBubble(rgb, unit.p);
         bool shielded = false;
-        const auto hp = hud.empty() ? std::nullopt
-                                    : healthFraction(hud, center, unit.kind, &bar, nullptr, false, &shielded);
+        auto hp = hud.empty() ? std::nullopt
+                              : healthFraction(hud, center, unit.kind, &bar, nullptr, false, &shielded);
+        if (!hp && unit.kind == "enemy" && !hud.empty()) {
+            if (std::ranges::any_of(scene.units, [&](const Object &other) {
+                    return &unit != &other && other.kind == unit.kind &&
+                           std::abs(other.p.x - unit.p.x) < 74 && std::abs(other.p.y - unit.p.y) < 34;
+                })) {
+                unit.ambiguousHealth = true;
+                continue;
+            }
+            double confidence = 0;
+            hp = compressedBar(hud, center, true, bar, confidence);
+        }
         if (!hp)
             continue;
         bar.x += cvRound(unit.p.x / 1.2) - center;

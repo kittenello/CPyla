@@ -133,6 +133,39 @@ void detailedBars() {
     check(correct == readable && !mistaken && !falseLow && bound == 3, "detailed HUD cases");
 }
 
+void compressedShowdownBars() {
+    for (bool enemy : {false, true}) {
+        const int half = enemy ? 37 : 41;
+        const int y = enemy ? 364 : 333;
+        for (auto color : {cv::Scalar(188, 16, 45), cv::Scalar(229, 205, 55)}) {
+            const int fill = color[1] < 100 ? 12 : 32;
+            cv::Mat screen(900, 1600, CV_8UC3, cv::Scalar(74, 34, 120));
+            auto label = screen({760, y - 37, 80, 10});
+            label.setTo(enemy ? cv::Scalar(213, 139, 123) : cv::Scalar(40, 211, 52));
+            screen({800 - half, y, 2 * half, 10}).setTo(cv::Scalar(51, 48, 98));
+            screen({800 - half, y, fill, 10}).setTo(color);
+            for (int x : {784, 794, 804, 814})
+                screen({x, y - 14, 5, 10}).setTo(cv::Scalar::all(213));
+            Scene s;
+            s.units = {{"player", {600, 540}}, {"enemy", {960, 540}}};
+            const auto read = [&]() {
+                cv::Mat frame;
+                cv::resize(screen, frame, {800, 450}, 0, 0, cv::INTER_AREA);
+                if (enemy) {
+                    readTeamHealth(frame, s, s.units.front().p);
+                    return s.units[1].health;
+                }
+                readPlayerHud(frame, {960, 540}, s);
+                return s.playerHealth;
+            };
+            check(std::abs(read().value_or(-1) - double(fill) / (2 * half)) < .07,
+                  "read compressed narrow showdown bar");
+            label.setTo(cv::Scalar(42, 171, 238));
+            check(!read(), "ignore a compressed bar carrying an allied label");
+        }
+    }
+}
+
 void repositoryFrame() {
     const auto frame = picture("docs/debug_view.png");
     for (auto size : {cv::Size(1280, 720), cv::Size(1600, 900), cv::Size(1920, 1080)}) {
@@ -151,6 +184,7 @@ void repositoryFrame() {
 }
 } // namespace
 void hudContracts() {
+    compressedShowdownBars();
     const vector<Bar> bars = {
         {"low", 27, true},          {"healthy", 76, true},        {"critical", 19, true},
         {"damage", 27, true},       {"critical-trail", 18, true}, {"partial", 27, true},
