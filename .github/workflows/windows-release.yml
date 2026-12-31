@@ -100,19 +100,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(Get-ChildItem packages/CPyla-*-win64.zip -File | Sort-Object Name)
           if ($files.Count -ne 3) { throw 'Expected all three tested archives' }
-          $notes = @'
-          • для обычного запуска скачайте CPyla-native-win64.zip, распакуйте целиком и запустите CPyla.exe.
-          • CPyla-flask-win64.zip содержит вариант с flask. CPyla-core-only-win64.zip предназначен для терминала.
-          '@
           $published = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name'
           if ($LASTEXITCODE) { throw 'Could not list previous releases' }
           $previous = git tag --merged HEAD --sort=-version:refname |
             Where-Object { $_ -in $published -and $_ -ne $env:RELEASE_TAG } | Select-Object -First 1
           $base = if ($previous) { $previous } else { '602395d' }
-          $changes = @(git log "$base..HEAD" --no-merges --format='- %s (%h)')
+          $changes = @(git log "$base..HEAD" --no-merges --format="- %s ([%h]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/commit/%H))")
           if ($LASTEXITCODE) { throw 'Could not generate the changelog' }
-          if ($changes.Count) { $notes += "`n`n## изменения в версии`n`n" + ($changes -join "`n") }
-          $argsList = @('release','create',$env:RELEASE_TAG,'--repo',$env:GITHUB_REPOSITORY,'--verify-tag','--generate-notes','--title',"CPyla $env:RELEASE_TAG",'--notes',$notes)
+          $notes = "## What's Changed`n`n" + ($changes -join "`n")
+          $argsList = @('release','create',$env:RELEASE_TAG,'--repo',$env:GITHUB_REPOSITORY,'--verify-tag','--title',"CPyla $env:RELEASE_TAG",'--notes',$notes)
           if ($env:RELEASE_TAG -match '-') { $argsList += '--prerelease' }
           $argsList += @($files | ForEach-Object FullName)
           gh @argsList
