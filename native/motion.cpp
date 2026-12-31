@@ -1353,10 +1353,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             return;
         }
         d.aim = norm(*shot, 95);
-        if (tactical && predictive && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty() &&
+        if (enemy && tactical && predictive && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty() &&
             !enemy->bubble && !enemy->invulnerable && enemy->confidence >= .75)
             d.flight = latency + len(*shot) / projectileSpeed;
-        if (isolated && d.target == enemy->id && d.actions.empty()) {
+        if (enemy && isolated && d.target == enemy->id && d.actions.empty()) {
             if (!hits.target) {
                 hits.target = enemy->id;
                 hits.fighter = name;
@@ -1760,6 +1760,14 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         exploreUntil = 0;
                 }
             }
+        }
+        if (showdown && occluded && !exitPoint && !lob && !melee && charge <= 0 && !d.healing &&
+            !occluded->invulnerable && !occluded->bubble && occluded->confidence >= .36 &&
+            t - occluded->seen <= .32 && attackAt <= occluded->seen && t - attackAt >= .24 &&
+            len(occluded->p - me) >= 1 && len(occluded->p - me) <= std::min(range, 195.) &&
+            !s.blocked(me, occluded->p, true) && !screened(s, me, occluded->p - me, *occluded)) {
+            shot = occluded->p - me;
+            attack();
         }
         const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
         const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);

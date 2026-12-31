@@ -25,6 +25,27 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(120);
+        scene.mode = "duo_showdown";
+        scene.units[1].confidence = .98;
+        scene.units.push_back({"teammate", me + V(0, 250)});
+        cv::rectangle(scene.terrain, {350, 168}, {385, 192}, int(Tile::bush), cv::FILLED);
+        Brain brain;
+        const auto play = [&](Brain &bot, double t) {
+            return bot.decide(scene, t, smart, "gene", catalog.at("gene"), cfg);
+        };
+        play(brain, 1.);
+        scene.units.erase(scene.units.begin() + 1);
+        auto blocked = brain;
+        auto late = brain;
+        auto shot = play(brain, 1.26);
+        check(has(shot, "attack") && shot.aim.x > 90 && !has(play(brain, 1.31), "attack"),
+              "fire once at a nearby bush entry even with a teammate");
+        check(!has(play(late, 1.45), "attack"), "ignore stale bush contact");
+        cv::rectangle(scene.terrain, {333, 165}, {343, 195}, int(Tile::wall), cv::FILLED);
+        check(!has(play(blocked, 1.26), "attack"), "avoid firing through walls into bushes");
+    }
+    {
         auto scene = duel(95);
         scene.mode = "duo_showdown";
         scene.units[1].confidence = .95;
