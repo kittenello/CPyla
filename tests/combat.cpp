@@ -522,6 +522,11 @@ void combatContracts() {
         model.plannedMove = {0, 90};
         d.reason = "blocked firing line";
         model.observe(scene, scene.units[0], {}, 1.3, 546, d);
+        auto committed = model;
+        auto steady = d;
+        committed.move(scene, scene.units[0], &foe, nullptr, 546, 1.3, steady, {0, 1});
+        check(steady.move.y > 0 && steady.reason == "flanking from cover",
+              "do not reverse an ongoing flank for a new feint");
         model.move(scene, scene.units[0], &foe, nullptr, 546, 1.3, d);
         check(d.strategy == "switch" && d.move.y < 0, "show opposite flank first");
         d.reason = "blocked firing line";

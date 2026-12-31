@@ -164,6 +164,17 @@ void courses(const J &cfg) {
     brain.decide(opening, 1.08, plain, "elprimo", fighter, cfg);
     auto resume = brain.decide(opening, 1.16, plain, "elprimo", fighter, cfg);
     check(resume.move.x > 0 && resume.reason != "going around obstacle", "discard detour after wall removal");
+    Scene scout = arena();
+    scout.units.resize(1);
+    scout.mode = "solo_showdown";
+    scout.terrain.rowRange(138, 158).setTo(int(Tile::wall));
+    Brain moving;
+    moving.headingAt = 1;
+    moving.heading = {-1, 0};
+    const auto juju = load("cfg/brawlers_info.json").at("juju");
+    auto along = moving.decide(scout, 1.1, Script{"universal_smart"}, "juju", juju, cfg);
+    check(along.move.x < -50 && !scout.blocked(me, me + along.move),
+          "Preserve the previous side when two clear routes lead around a wall");
     auto exposed = arena();
     exposed.terrain.rowRange(0, 189).setTo(int(Tile::gas));
     exposed.gas = exposed.gasDirection(me);

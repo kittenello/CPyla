@@ -247,7 +247,7 @@ bool BattleStrategy::rescue(const Scene &s, const Object &player, const Object &
 }
 
 void BattleStrategy::move(const Scene &s, const Object &player, const Object *enemy, const Object *cube,
-                          double range, double t, Decision &d) {
+                          double range, double t, Decision &d, V priorCourse) {
     const auto me = player.p;
     if (!enemy) {
         maneuver.clear();
@@ -344,6 +344,7 @@ void BattleStrategy::move(const Scene &s, const Object &player, const Object *en
     if (maneuver.empty() && hp >= .77 && routes >= 3 && t - maneuverAt > 3 && d.localDanger < 1.1 &&
         d.predictedAttackers < 2 && !enemy->shielded) {
         if (!clear && !repeatedLoss("switch") && plan == "flank" &&
+            priorCourse.dot(norm(plannedMove, 1)) < .55 &&
             gap >= std::max(300., range * .55) && gap < range + 85 &&
             safeStep(s, me, me + side * 90) && safeStep(s, me, me - side * 90)) {
             maneuver = "switch";

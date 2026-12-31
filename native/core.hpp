@@ -271,7 +271,8 @@ struct BattleStrategy {
     double risk(V) const;
     void evaluate(const Scene &, const Object &, const Object &, double, double, bool, const CombatForecast &,
                   Decision &);
-    void move(const Scene &, const Object &, const Object *, const Object *, double, double, Decision &);
+    void move(const Scene &, const Object &, const Object *, const Object *, double, double, Decision &,
+              V priorCourse = {});
     bool rescue(const Scene &, const Object &, const Object &, const Object &, double, Decision &) const;
 };
 struct Brain {

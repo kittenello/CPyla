@@ -182,7 +182,7 @@ static V safeSoloDirection(const Scene &s, V me, V prior, const BattleStrategy &
     return best;
 }
 
-static V exploreRoute(const Scene &scene, V from, V preferred) {
+static V exploreRoute(const Scene &scene, V from, V preferred, V prior) {
     const V forward = norm(preferred, 1);
     const V side(-forward.y, forward.x);
     constexpr double diagonal = .7071067811865475;
@@ -197,6 +197,10 @@ static V exploreRoute(const Scene &scene, V from, V preferred) {
             clearance = distance;
         }
         double quality = clearance + 24 * dir.dot(forward);
+        if (len(prior) > .5) {
+            const double alignment = dir.dot(prior);
+            quality += 65 * alignment - (alignment < -.5 ? 105 : 0);
+        }
         if (clearance > 0 && quality > score) {
             best = dir * 100;
             score = quality;
@@ -230,7 +234,7 @@ static V findFiringPosition(const Scene &scene, V from, V enemy, double range, d
     return best;
 }
 
-static std::optional<V> indirectCover(const Scene &s, V from, V enemy, double range, double safe) {
+static std::optional<V> indirectCover(const Scene &s, V from, V enemy, double range, double safe, V prior) {
     if (s.blocked(from, enemy, true) && !s.blocked(from, from))
         return V{};
     const V ahead = norm(enemy - from, 1), side(-ahead.y, ahead.x);
@@ -245,7 +249,9 @@ static std::optional<V> indirectCover(const Scene &s, V from, V enemy, double ra
             if (remaining > range || remaining < std::min(safe, len(from - enemy)) ||
                 !s.blocked(to, enemy, true) || !clearEscape(s, from, step))
                 continue;
-            const auto cost = distance + .35 * std::abs(remaining - .8 * range);
+            const double alignment = direction.dot(prior);
+            const auto cost = distance + .35 * std::abs(remaining - .8 * range) -
+                              48 * alignment + (alignment < -.45 ? 60 : 0);
             if (cost < bestCost) {
                 bestCost = cost;
                 best = step;
@@ -831,6 +837,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     }
     tracks.update(s, t, opts.value("tracking", true), camera, inferred);
     auto me = p->p;
+    const V priorCourse = headingAt >= 0 && t >= headingAt && t - headingAt < .32 ? heading : V{};
     auto &style = script.name;
     bool rush = style.starts_with("universal_smart"), survive = style.starts_with("showdown_survivor"),
          team = style.starts_with("team_showdown"), follower = style.starts_with("follower");
@@ -1691,8 +1698,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.reason = "target in range";
             else
                 d.reason = targetLineClear ? "closing on target" : "blocked firing line";
-            if (terrainAware && indirect && shot) {
-                if (auto cover = indirectCover(s, me, enemy->p, range, safe)) {
+            if (terrainAware && indirect && shot && !immune && len(mobilityAim) < 1) {
+                const auto prior = target == previousTarget ? priorCourse : V{};
+                if (auto cover = indirectCover(s, me, enemy->p, range, safe, prior)) {
                     d.move = *cover;
                     d.reason = len(*cover) > 1 ? "seeking cover for indirect fire" : "firing from cover";
                 }
@@ -2112,7 +2120,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (forecasting && hold < 0 && !d.protectAttack && superAt != t && t >= escapeUntil &&
         (!enemy || (real && !immune && !lob))) {
         const auto prior = d.reason;
-        strategy.move(s, *p, enemy, cube, range, t, d);
+        strategy.move(s, *p, enemy, cube, range, t, d, priorCourse);
         if (d.reason != prior)
             headingAt = detourUntil = -1;
     }
@@ -2158,7 +2166,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const auto forward = norm(d.move, 92);
         const double configuredDelay = opts.value("stuck_delay", 2.4);
         const bool stalled = showdown && script.commands.empty() && s.cameraReliable && motionSince >= 0 &&
-                             t - motionSince > .55 && !d.healing && hold < 0;
+                             t - motionSince > .55 && !d.healing && hold < 0 &&
+                             (motionAccepted || t - firstActive > 1.15);
         const double stuckDelay = stalled ? std::min(configuredDelay, .72)
                                           : s.blocked(me, me + forward) ? std::min(configuredDelay, .85)
                                                                          : configuredDelay;
@@ -2178,12 +2187,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                         score += 1;
                 if (s.nearTile(next, Tile::gas, 70))
                     score -= 5;
-                if (s.mode.ends_with("showdown"))
+                if (showdown) {
                     score -= strategy.risk(next);
+                    if (norm(attempt, 1).dot(priorCourse) < -.6)
+                        score -= 1.5;
+                }
                 if (score > bestExit) {
                     bestExit = score;
                     escape = attempt;
                 }
+            }
+            if (showdown && !real && !cube && !crate && !occluded && len(escape) > 1) {
+                exploration = norm(escape);
+                exploreUntil = t + 1.35;
             }
             if (soloPatrol && len(escape) > 1) {
                 patrolDirection = norm(escape, 1);
@@ -2222,18 +2238,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (opts.value("pathfinding", false)) {
         if (script.commands.empty() && d.reason == "no visible target" && !occluded && !ally && !survive &&
             len(d.move) > 1 && len(s.gas) < 1) {
-            if (t < exploreUntil && len(exploration) > 1 && !s.blocked(me, me + norm(exploration, 96))) {
+            if (t < exploreUntil && len(exploration) > 1 && clearEscape(s, me, norm(exploration, 96))) {
                 d.move = exploration;
                 d.reason = "exploring clear ground";
-            } else if (s.blocked(me, me + norm(d.move, 110))) {
-                exploration = exploreRoute(s, me, d.move);
+            } else if (s.blocked(me, me + norm(d.move, 110)) ||
+                       (showdown && priorCourse.dot(norm(d.move, 1)) < -.45)) {
+                exploration = exploreRoute(s, me, d.move, showdown ? priorCourse : V{});
                 if (len(exploration) > 1) {
                     exploreUntil = t + 2.8;
                     d.move = exploration;
                     d.reason = "exploring clear ground";
                 }
             }
-        } else
+        } else if (d.reason != "recovering from no movement")
             exploreUntil = 0;
         const bool pursuing = enemy && distance > len(d.move) && norm(delta, 1).dot(norm(d.move, 1)) > .999 &&
                               script.commands.empty();
@@ -2278,16 +2295,25 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             d.reason != "surviving showdown pressure" && d.reason != "taking cover from multiple enemies" &&
             d.reason != "regrouping in knockout" &&
             d.reason != "seeking cover instead of contesting a cube" &&
-            d.reason != "seeking cover for indirect fire" && d.reason != "falling back with the gem lead" &&
+            d.reason != "falling back with the gem lead" &&
             d.reason != "covering the gem carrier" && d.reason != "going around obstacle" &&
             d.reason != "recovering from no movement") {
             const double angle = std::atan2(heading.cross(desired), heading.dot(desired));
-            const double turn = 720. * elapsed * (CV_PI / 180.);
+            const bool steady = showdown && !d.healing && len(s.gas) < 1 && !s.nearTile(me, Tile::gas, 135) &&
+                                (!real || (distance > std::max(155., .7 * safe) && target == previousTarget)) &&
+                                (d.reason == "exploring clear ground" || d.reason == "no visible target" ||
+                                 d.reason == "waiting for ammo" || d.reason == "uncertain ammo retry delay" ||
+                                 d.reason == "target in range" || d.reason == "seeking cover for indirect fire");
+            const double turn = (steady ? 355. : 720.) * elapsed * (CV_PI / 180.);
             if (std::abs(angle) > turn) {
                 const double step = std::copysign(turn, angle);
                 const V smoothed(heading.x * std::cos(step) - heading.y * std::sin(step),
                                  heading.x * std::sin(step) + heading.y * std::cos(step));
-                if (!s.blocked(me, me + smoothed * std::min(len(d.move), 95.)))
+                const auto stepPoint = me + smoothed * std::min(len(d.move), 95.);
+                if (!s.blocked(me, stepPoint) &&
+                    (!steady || !real || len(stepPoint - enemy->p) >= std::min(safe, distance - 10)) &&
+                    (d.reason != "seeking cover for indirect fire" ||
+                     s.blocked(me + smoothed * len(d.move), enemy->p, true)))
                     d.move = smoothed * len(d.move);
             }
         }
