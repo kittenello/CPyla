@@ -109,6 +109,7 @@ struct Scene {
     bool ballGame = false, carryingBall = false;
     int fallen = 0, remaining = -1;
     int caution = 0;
+    double aimScale = 1, measuredSpeed = 0;
     bool gemGame = false, gemLead = false;
     string gemSource;
     std::optional<std::array<int, 2>> gems;
@@ -209,7 +210,7 @@ struct Decision {
     string enemyStyle, strategy, role, matchup;
     int escapeRoutes = -1;
     double localDanger = 0;
-    double damageFraction = 0;
+    double damageFraction = 0, flight = 0;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
@@ -446,9 +447,21 @@ J selfTest(const J &);
 struct MatchReview {
     string mode, mapId;
     int caution = 0;
+    int hits = 0, misses = 0, shortLeads = 0, longLeads = 0, escapes = 0;
+    double aimScale = 1, measuredSpeed = 0, nextEscape = 0;
+    double farthestHit = 0;
+    vector<double> speeds;
+    struct Attempt {
+        int target = 0;
+        double time = -1, eta = 0, health = 0, distance = 0;
+        V origin{}, direction{}, velocity{};
+        bool measured = false;
+    } shot;
+    void measure(const Scene &, const Decision &, double, V, std::span<const Brain::ProjectileTrack>);
+    void apply(Scene &) const;
     struct Sample {
         double time;
-        bool low, empty, surrounded, gas, close;
+        bool low, empty, surrounded, gas, close, trapped, hazard;
     };
     vector<Sample> samples;
     struct Outcome {
@@ -467,7 +480,7 @@ struct Flow {
     string state = "unknown", candidate, lastResult, picked, selecting, resultAction;
     int count = 0, pick = 0;
     double lastClick = -10, matchStart = 0, restUntil = 0;
-    double lastBattle = -1;
+    double lastBattle = -1, defeatAt = -1;
     bool inMatch = false;
     bool placementUpdated = false;
     double cardTap = -100;

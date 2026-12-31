@@ -338,6 +338,56 @@ void combatContracts() {
         check(d.strategy == "ambush" && len(d.move) == 0, "hide by cube on a recently occupied route");
     }
     {
+        auto arena = duel(360);
+        arena.mode = "solo_showdown";
+        arena.units[1].id = 2;
+        arena.units[1].health = .9;
+        arena.units[1].velocity = {0, 170};
+        Decision attempt;
+        attempt.actions = {"attack"};
+        attempt.target = 2;
+        attempt.flight = .3;
+        attempt.aim = {95, 0};
+        MatchReview review;
+        J history = J::array();
+        review.observe(arena, 0, history, "colt");
+        Brain::ProjectileTrack track;
+        track.observations = 3;
+        track.fromAlly = true;
+        track.velocity = {1280, 0};
+        track.sample.point = me + V(200, 0);
+        const std::array tracks{track};
+        for (int i = 1; i <= 4; ++i) {
+            arena.units[1].p = me + V(360, 0);
+            review.measure(arena, attempt, i, {}, {});
+            arena.units[1].p.y += 34;
+            review.measure(arena, {}, i + .2, {}, tracks);
+            arena.units[1].p.y += 43;
+            review.measure(arena, {}, i + .45, {}, {});
+        }
+        check(review.shortLeads == 4 && review.misses == 4 && review.speeds.size() == 4, "lead error and speed");
+        review.measure(arena, attempt, 5, {}, {});
+        arena.units[1].health = .65;
+        review.measure(arena, {}, 5.3, {}, {});
+        check(review.hits == 1 && review.farthestHit > 350, "isolated damage after projectile arrival");
+        review.measure(arena, attempt, 6, {}, {});
+        arena.units[1].shielded = true;
+        arena.units[1].health = .45;
+        review.measure(arena, {}, 6.3, {}, {});
+        check(review.hits == 1 && review.misses == 4, "discard shield ambiguity");
+        J entry = {{"brawler", "colt"}, {"result", "defeat"}};
+        review.record(entry, 7.);
+        history.push_back(entry);
+        MatchReview learned;
+        learned.observe(arena, 8, history, "colt");
+        learned.apply(arena);
+        check(arena.measuredSpeed == 1280 && arena.aimScale > 1 && arena.aimScale <= 1.12, "bounded aim");
+        arena.mode = "trio_showdown";
+        learned.observe(arena, 9, history, "colt");
+        learned.apply(arena);
+        check(arena.measuredSpeed == 0 && arena.aimScale == 1, "do not leak calibration between modes");
+    }
+    {
         auto scene = duel(375);
         scene.mode = "solo_showdown";
         scene.units[1].id = 2;

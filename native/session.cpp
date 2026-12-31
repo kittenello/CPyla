@@ -3,6 +3,50 @@
 #include <winhttp.h>
 #include <set>
 namespace {
+struct BattleClip {
+    struct Frame {
+        double time;
+        J state;
+        vector<uchar> jpg;
+    };
+    std::deque<Frame> frames;
+    void sample(const cv::Mat &rgb, const Scene &scene, const Decision &d, double t) {
+        if (!scene.mode.ends_with("showdown") || !scene.battleHud || !scene.get("player"))
+            return;
+        if (!frames.empty() && t - frames.back().time < .24)
+            return;
+        while (!frames.empty() && t - frames.front().time > 10)
+            frames.pop_front();
+        cv::Mat scaled;
+        cv::resize(rgb, scaled, {800, 450}, 0, 0, cv::INTER_LINEAR);
+        cv::cvtColor(scaled, scaled, cv::COLOR_RGB2BGR);
+        Frame frame{t, {{"decision", d.json()}, {"mode", scene.mode}, {"remaining", scene.remaining},
+                        {"hp", scene.playerHealth ? J(*scene.playerHealth) : J(nullptr)},
+                        {"ammo_empty", scene.ammoEmpty}, {"gas", xy(scene.gas)},
+                        {"missiles", scene.projectiles.size()}, {"hazards", scene.activeHazards.size()}}};
+        if (cv::imencode(".jpg", scaled, frame.jpg, {cv::IMWRITE_JPEG_QUALITY, 78}))
+            frames.push_back(std::move(frame));
+    }
+    void save(const fs::path &root, const J &result) {
+        if (frames.empty())
+            return;
+        const auto dir = root / "training" / std::to_string(int64_t(epoch() * 1000));
+        fs::create_directories(dir);
+        J timeline = J::array();
+        for (auto &frame : frames) {
+            const string file = std::to_string(timeline.size()) + ".jpg";
+            frame.state["t"] = frame.time - frames.back().time;
+            frame.state["image"] = file;
+            std::ofstream out(dir / file, std::ios::binary);
+            out.exceptions(std::ios::failbit | std::ios::badbit);
+            out.write(reinterpret_cast<const char *>(frame.jpg.data()), frame.jpg.size());
+            timeline.push_back(std::move(frame.state));
+        }
+        writeFile(dir / "review.json", J{{"match", result}, {"frames", timeline}}.dump());
+        frames.clear();
+    }
+};
+
 J error(int status, string code, string msg) {
     return {{"_status", status}, {"ok", false}, {"code", code}, {"message", msg}};
 }
@@ -368,6 +412,8 @@ struct Session {
                 Brain brain;
                 Flow flow;
                 GameRecovery recovery;
+                BattleClip clip;
+                bool recording = native.value("training_clips", false);
                 InputCalibration calibration;
                 const double configuredDelay = native.value("latency_ms", 65.);
                 bool unchanged = false;
@@ -542,8 +588,18 @@ struct Session {
                         auto n = data["history"].size();
                         bool was = flow.inMatch;
                         auto d = flow.process(s, f.received, data, cfg, allowMenu);
-                        s.caution = flow.review.caution;
-                        s.planBias = flow.review.bias;
+                        flow.review.apply(s);
+                        if (!was && flow.inMatch)
+                            clip.frames.clear();
+                        if (recording && was && !flow.inMatch && !flow.lastResult.empty() &&
+                            !data["history"].empty()) {
+                            try {
+                                clip.save(dir, data["history"].back());
+                            } catch (const std::exception &e) {
+                                recording = false;
+                                log(string("Training capture stopped: ") + e.what());
+                            }
+                        }
                         stat["showdown_caution"] = s.caution;
                         if (flow.placementUpdated)
                             save();
@@ -594,7 +650,16 @@ struct Session {
                         auto choice = brain.decide(s, f.received, script, name, catalog.at(name), native, shift,
                                                    now() - f.received);
                         brain.recoverMovement(s, choice, f.received, shift);
+                        flow.review.measure(s, choice, f.received, shift, brain.projectileTracks);
                         flow.review.assess(s, choice, f.received);
+                        if (recording) {
+                            try {
+                                clip.sample(rgb, s, choice, f.received);
+                            } catch (const std::exception &e) {
+                                recording = false;
+                                log(string("Training capture stopped: ") + e.what());
+                            }
+                        }
                         stat["movement_stationary"] = choice.stationary;
                         if (choice.regrabMovement)
                             stat["movement_reacquisitions"] = stat.value("movement_reacquisitions", 0) + 1;

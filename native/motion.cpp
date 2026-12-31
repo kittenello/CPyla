@@ -546,6 +546,9 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
                 u.matches = std::min(l.matches + 1, 5);
             if (u.bubble && l.bubble && t - l.seen <= .22 && !u.ambiguousHealth && !l.ambiguousHealth)
                 u.invulnerable = true;
+            if (!u.shielded && !u.health && l.shielded && !l.ambiguousHealth && !u.ambiguousHealth &&
+                t - l.seen <= .18 && len(u.p - l.p - shift) <= 65 && l.health)
+                u.shielded = true;
             u.ammoEstimate = l.ammoEstimate;
             u.lastVolley = l.lastVolley;
             u.refillAt = l.refillAt;
@@ -613,8 +616,13 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         const auto &previous = last[j];
         if (used[j] || memory.size() >= 64)
             continue;
-        const double memoryTime =
-            previous.kind == "enemy" ? (s.nearTile(previous.p + shift, Tile::bush, 32) ? 1.35 : .42) : .18;
+        const bool enteredCover = previous.kind == "enemy" && s.cameraReliable && previous.predictable &&
+                                  len(previous.velocity) > 60 &&
+                                  s.nearTile(previous.p + shift + previous.velocity * .12, Tile::bush, 16) &&
+                                  !s.blocked(previous.p + shift, previous.p + shift + previous.velocity * .12);
+        const double memoryTime = previous.kind != "enemy" ? .18 :
+                                  s.nearTile(previous.p + shift, Tile::bush, 32) ? 1.35 :
+                                  enteredCover ? .8 : .42;
         if (t - previous.seen < memoryTime) {
             auto ghost = last[j];
             ghost.confidence *= .7;
@@ -1025,6 +1033,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             if (info.value("attack_projectile_speed_unit", "") == "px/s" &&
                 parameter("attack_projectile_speed") > 0)
                 speed = parameter("attack_projectile_speed");
+            if (forecasting && s.measuredSpeed >= 300 && s.measuredSpeed <= 1900)
+                speed = s.measuredSpeed;
             if (opts.contains("speeds") && opts["speeds"].contains(name) &&
                 opts["speeds"][name].is_number() && opts["speeds"][name].get<double>() > 0)
                 speed = opts["speeds"][name].get<double>();
@@ -1035,7 +1045,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         const V velocity = compensated ? unit.velocity : unit.velocity - p->velocity;
         if (distance > range && (distance > range + 95 || offset.dot(velocity) >= 0))
             return {};
-        auto aim = intercept(atFiring, velocity, projectileSpeed, latency, range);
+        const double scale = forecasting && unit.kind == "enemy" ? std::clamp(s.aimScale, .88, 1.12) : 1.;
+        auto aim = intercept(atFiring, velocity * scale, projectileSpeed, latency, range);
         if (!aim)
             return {};
         if (forecasting && unit.kind == "enemy") {
@@ -1291,6 +1302,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             return;
         }
         d.aim = norm(*shot, 95);
+        if (isolated && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty())
+            d.flight = latency + len(*shot) / projectileSpeed;
         if (isolated && d.target == enemy->id && d.actions.empty()) {
             if (!hits.target) {
                 hits.target = enemy->id;
@@ -2003,6 +2016,20 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
+        if (objectives && showdown && !real && len(s.gas) > 0 && s.nearTile(me, Tile::gas, 115) &&
+            !s.nearTile(me, Tile::gas, 24) &&
+            (d.reason == "holding safe showdown ground" || d.reason == "waiting in cover for respawn" ||
+             len(d.move) <= 1)) {
+            const V inward = norm(s.gas);
+            for (V step : {inward, norm(inward + V(-inward.y, inward.x)), norm(inward + V(inward.y, -inward.x))}) {
+                if (clearEscape(s, me, step) && !s.nearTile(me + step, Tile::gas, 65)) {
+                    d.move = step;
+                    d.reason = "moving ahead of gas";
+                    headingAt = -1;
+                    break;
+                }
+            }
+        }
         if (objectives && showdown && len(d.move) > 1 && d.reason != "waiting in cover for respawn" &&
             d.reason != "surviving showdown pressure" && s.nearTile(me + norm(d.move, 125), Tile::gas, 84) &&
             !s.nearTile(me, Tile::gas, 24)) {
@@ -2051,11 +2078,24 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             if (escape.dot(side) > 0)
                 side = -side;
             escape = {};
-            for (V attempt : {side, -side, -norm(d.move, 80)})
-                if (clearEscape(s, me, attempt)) {
+            double bestExit = -1e6;
+            for (V attempt : {side, -side, -norm(d.move, 80), norm(side - forward), norm(-side - forward)}) {
+                if (!clearEscape(s, me, attempt))
+                    continue;
+                const V next = me + attempt;
+                double score = 0;
+                for (V extension : {attempt, forward, norm(attempt + forward)})
+                    if (len(extension) > 1 && !s.blocked(next, next + extension))
+                        score += 1;
+                if (s.nearTile(next, Tile::gas, 70))
+                    score -= 5;
+                if (s.mode.ends_with("showdown"))
+                    score -= strategy.risk(next);
+                if (score > bestExit) {
+                    bestExit = score;
                     escape = attempt;
-                    break;
                 }
+            }
             escapeUntil = t + std::clamp(opts.value("escape_time", 1.4), .15, 2.);
             watchSince = escapeUntil;
             watchOrigin = me;

@@ -69,13 +69,12 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
     if (!player || !s.mode.ends_with("showdown"))
         return;
     if (mode != s.mode || mapId != s.mapId) {
+        *this = {};
         mode = s.mode;
         mapId = s.mapId;
-        samples.clear();
-        bias.clear();
-        outcomes = J::object();
-        pending = {};
-        int matches = 0, losses = 0, reviewed = 0;
+        int matches = 0, losses = 0, observations = 0;
+        int shortCount = 0, longCount = 0, goodHits = 0;
+        vector<double> priorSpeeds;
         for (auto it = history.rbegin(); it != history.rend() && matches < 8; ++it) {
             const auto &entry = *it;
             if (!entry.contains("review") || !entry["review"].is_object() ||
@@ -84,8 +83,24 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
             const auto &review = entry["review"];
             if (review.value("mode", "") != mode || review.value("map", "") != mapId)
                 continue;
-            if (reviewed < 8 && review.contains("decisions") && review["decisions"].is_object()) {
-                ++reviewed;
+            if (++observations > 8)
+                break;
+            if (review.contains("aim") && review["aim"].is_object()) {
+                const auto &aim = review["aim"];
+                const auto count = [&](const char *key) {
+                    const auto value = aim.value(key, J(nullptr));
+                    return value.is_number_integer() ? std::clamp(value.get<int>(), 0, 100) : 0;
+                };
+                shortCount += count("short");
+                longCount += count("long");
+                goodHits += count("hits");
+                if (aim.contains("speed_px_s") && aim["speed_px_s"].is_number() && count("tracks") >= 3) {
+                    const double v = aim["speed_px_s"];
+                    if (v >= 300 && v <= 1900)
+                        priorSpeeds.push_back(v);
+                }
+            }
+            if (review.contains("decisions") && review["decisions"].is_object()) {
                 for (const auto &[key, score] : review["decisions"].items()) {
                     if (score.is_number_integer() && key.size() < 80)
                         bias[key] += std::clamp(score.get<int>(), -1, 1);
@@ -101,6 +116,12 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
                 losses += review["exposure"] == true;
             }
         }
+        if (shortCount + longCount >= 4 && std::abs(shortCount - longCount) >= 3)
+            aimScale += .12 * (shortCount - longCount) / (shortCount + longCount + goodHits);
+        if (!priorSpeeds.empty()) {
+            std::ranges::sort(priorSpeeds);
+            measuredSpeed = priorSpeeds[priorSpeeds.size() / 2];
+        }
         caution = matches < 3 ? 0 : std::clamp(2 * losses - matches, 0, 3);
     }
     if (!samples.empty() && t - samples.back().time < .10)
@@ -115,8 +136,88 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
         ++visible;
         close |= len(u.p - player->p) < 225;
     }
-    samples.push_back({t, s.playerHealth.value_or(1) <= .35, s.ammoEmpty && visible > 0, visible >= 2,
-                       s.nearTile(player->p, Tile::gas, 20), close});
+    samples.push_back({t, s.healthConfidence >= .8 && s.playerHealth.value_or(1) <= .35,
+                       s.ammoEmpty && visible > 0, visible >= 2, s.nearTile(player->p, Tile::gas, 20),
+                       close, t < nextEscape, s.hazardous(player->p, player->p)});
+}
+
+void MatchReview::apply(Scene &s) const {
+    s.caution = caution;
+    s.planBias = bias;
+    s.aimScale = aimScale;
+    s.measuredSpeed = measuredSpeed;
+}
+
+void MatchReview::measure(const Scene &s, const Decision &d, double t, V camera,
+                          std::span<const Brain::ProjectileTrack> tracks) {
+    const auto *player = s.get("player");
+    if (mode.empty() || mode != s.mode || !player || !s.cameraReliable || len(camera) > 320) {
+        shot = {};
+        return;
+    }
+    if (d.reason == "recovering from no movement" && t >= nextEscape) {
+        ++escapes;
+        nextEscape = t + 1.5;
+    }
+    if (shot.target) {
+        const double age = t - shot.time;
+        shot.origin += camera;
+        const auto who = std::ranges::find_if(s.units, [&](const Object &u) {
+            return u.id == shot.target && u.kind == "enemy";
+        });
+        if (who == s.units.end() || who->confidence < .75 || !who->health || who->shielded ||
+            who->ambiguousHealth || who->bubble || who->invulnerable || age <= 0 ||
+            age > shot.eta + .36 || *who->health > shot.health + .035 ||
+            s.nearTile(who->p, Tile::gas, 28) || s.blocked(shot.origin, who->p, true) ||
+            std::ranges::any_of(s.units, [&](const Object &u) {
+                return u.id != shot.target && (u.kind == "enemy" || u.kind == "teammate" ||
+                       u.kind == "enemy_spawnable") && len(u.p - who->p) < 720;
+            })) {
+            shot = {};
+        } else {
+            for (const auto &track : tracks) {
+                if (shot.measured || speeds.size() >= 64)
+                    break;
+                const V path = track.sample.point - shot.origin;
+                const double v = len(track.velocity);
+                if (track.observations < 3 || !track.fromAlly || track.fromEnemy || v < 300 || v > 1900 ||
+                    norm(track.velocity, 1).dot(shot.direction) < .97 ||
+                    std::abs(path.cross(shot.direction)) > 48 || path.dot(shot.direction) < 110 ||
+                    len(path) > std::min(shot.distance + 60, age * v + 70))
+                    continue;
+                speeds.push_back(v);
+                shot.measured = true;
+            }
+            if (shot.health - *who->health >= .06) {
+                if (age >= .55 * shot.eta && shot.health - *who->health <= .8) {
+                    ++hits;
+                    farthestHit = std::max(farthestHit, shot.distance);
+                }
+                shot = {};
+            } else if (age >= shot.eta + .10) {
+                const double lateral = shot.direction.cross(shot.velocity);
+                const V impact = who->p - who->velocity * (age - shot.eta) - shot.origin;
+                const double error = shot.direction.cross(impact);
+                if (who->predictable && len(shot.velocity - who->velocity) < 90 &&
+                    std::abs(lateral) > 90 && std::abs(error) > 28 && std::abs(error) < 100) {
+                    ++misses;
+                    if (error * lateral > 0)
+                        ++shortLeads;
+                    else
+                        ++longLeads;
+                }
+                shot = {};
+            }
+        }
+    }
+    if (std::ranges::find(d.actions, "attack") == d.actions.end())
+        return;
+    shot = {};
+    if (d.actions.size() != 1 || d.flight < .08 || d.flight > .9 || len(d.aim) < 1 || !d.target)
+        return;
+    for (const auto &u : s.units)
+        if (u.kind == "enemy" && u.id == d.target && u.health && u.predictable)
+            shot = {u.id, t, d.flight, *u.health, len(u.p - player->p), player->p, norm(d.aim, 1), u.velocity};
 }
 
 void MatchReview::assess(const Scene &s, const Decision &d, double t) {
@@ -165,6 +266,20 @@ void MatchReview::record(J &entry, double t) const {
         return;
     auto &review = entry["review"];
     review = {{"mode", mode}, {"map", mapId}, {"caution", caution}};
+    review["escapes"] = escapes;
+    if (hits || misses || !speeds.empty()) {
+        auto &aim = review["aim"];
+        aim = {{"hits", hits}, {"misses", misses}, {"short", shortLeads}, {"long", longLeads},
+               {"scale", aimScale}, {"farthest_hit_px", farthestHit}, {"tracks", speeds.size()}};
+        if (speeds.size() >= 3) {
+            auto sorted = speeds;
+            std::ranges::sort(sorted);
+            const double mid = sorted[sorted.size() / 2];
+            if (std::ranges::count_if(sorted, [&](double v) { return std::abs(v - mid) <= .15 * mid; }) * 4 >=
+                sorted.size() * 3)
+                aim["speed_px_s"] = mid;
+        }
+    }
     if (!outcomes.empty())
         review["decisions"] = outcomes;
     if (samples.size() < 3 || t - samples.back().time > 5)
@@ -175,6 +290,10 @@ void MatchReview::record(J &entry, double t) const {
     const bool low = sustained(&Sample::low), empty = sustained(&Sample::empty),
                surrounded = sustained(&Sample::surrounded), gas = sustained(&Sample::gas),
                close = sustained(&Sample::close);
+    review["end_risk"] = gas ? "gas" : sustained(&Sample::hazard) ? "hazard" :
+                         sustained(&Sample::trapped) ? "stuck" : surrounded ? "crossfire" :
+                         empty ? "out_of_ammo" : low && close ? "close_range" :
+                         low ? "low_health" : "unknown";
     review["low_health"] = low;
     review["empty_under_fire"] = empty;
     review["multiple_enemies"] = surrounded;
@@ -204,7 +323,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     state = observed;
     auto &queue = data.at("queue");
     if (state == "lineup") {
-        if (allowMenu && !inMatch && !queue.empty() && (s.lineup == 10 || s.lineup == 12) &&
+        if ((allowMenu || cfg.at("native").value("read_lineup", false)) && !inMatch && !queue.empty() &&
+            (s.lineup == 10 || s.lineup == 12) &&
             s.identified == 0 && t - cardTap > 8 && s.menuPoint) {
             d.menuTap = s.menuPoint;
             d.input = InputIntent::apply;
@@ -264,6 +384,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     if (state == "match") {
         lastBattle = t;
+        defeatAt = -1;
         if (!inMatch) {
             review = {};
             matchStart = t;
@@ -274,6 +395,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             review.observe(s, t, data.at("history"), name);
         return {};
     }
+    if (state == "showdown_exit" && inMatch && defeatAt < 0 && !review.mode.empty())
+        defeatAt = t;
     if (resultScreen) {
         if (inMatch) {
             inMatch = false;
@@ -309,7 +432,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                                {"trophy_source", after.is_null() ? "unknown" : "estimated"},
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
-            review.record(history.back(), t);
+            review.record(history.back(), defeatAt >= matchStart ? defeatAt : t);
             if (const int place = placement(state))
                 history.back()["place"] = place;
             if (history.size() > 5000)
