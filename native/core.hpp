@@ -484,7 +484,7 @@ struct Flow {
     double lastBattle = -1, defeatAt = -1;
     bool inMatch = false;
     bool placementUpdated = false;
-    double cardTap = -100;
+    double cardTap = -100, giftSwipe = -100;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);
     Decision expire(Brain &brain, const Scene &scene, double t) const;

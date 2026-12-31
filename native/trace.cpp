@@ -120,6 +120,8 @@ Scene observations(const J &f) {
                                          "showdown_result",
                                          "star_drop",
                                          "daily_wins",
+                                         "daily_gift",
+                                         "daily_reward",
                                          "trophies_screen",
                                          "brawler_menu_search",
                                          "brawler_menu_heart",

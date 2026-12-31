@@ -4,6 +4,53 @@
 void modeTests(const J &cfg) {
     {
         Flow flow;
+        Brain brain;
+        Scene gift;
+        gift.state = "daily_gift";
+        gift.battleHud = false;
+        J data = {{"queue", J::array()}, {"history", J::array()}};
+        InputTimeline timeline(cfg.at("buttons"), .09, 1);
+        vector<Event> events;
+        auto send = [&](const Event &event) { events.push_back(event); };
+        auto step = [&](double t, bool enabled = true) {
+            auto d = flow.process(gift, t, data, cfg, enabled);
+            flow.interrupt(brain, gift, t, d);
+            timeline.submit(d, t, 1, t, 1, send);
+        };
+        step(.8, false);
+        step(.9, false);
+        check(events.empty(), "no reward gesture with menu input disabled");
+        for (double t : {1., 2.4, 3.8}) {
+            step(t);
+            step(t + .04);
+            step(t + .09);
+            timeline.tick(t + .15, 1, send);
+            check(events.size() == 10 && events.front().action == 0 && events.back().action == 1 &&
+                      events.front().point.x - events.back().point.x > 500 && timeline.controls.active.empty(),
+                  "repeat the full swipe while a gift is visible");
+            events.clear();
+            step(t + .4);
+            check(events.empty(), "wait for the gift animation");
+        }
+        gift.state = "unknown";
+        step(5.2);
+        step(5.3);
+        check(events.empty(), "never swipe outside the gift screen");
+        gift.state = "daily_reward";
+        step(5.5);
+        step(5.6);
+        timeline.tick(5.7, 1, send);
+        check(events.size() == 2 && events.front().point == vec(cfg.at("buttons").at("middle")),
+              "dismiss the revealed reward");
+        events.clear();
+        gift.state = "daily_gift";
+        step(7.);
+        step(7.1);
+        timeline.tick(7.25, 1, send);
+        check(events.size() == 10 && timeline.controls.active.empty(), "open the next gift");
+    }
+    {
+        Flow flow;
         J data = {{"queue", J::array({"colt"})}};
         Scene cards;
         cards.state = "lineup";

@@ -1119,6 +1119,41 @@ static int cubeCount(const cv::Mat &hud, int center) {
     }
     return -1;
 }
+static bool dailyReward(const cv::Mat &rgb) {
+    cv::Mat hsv, mask;
+    cv::resize(rgb, hsv, {480, 270}, 0, 0, cv::INTER_AREA);
+    cv::cvtColor(hsv, hsv, cv::COLOR_RGB2HSV);
+    for (int x : {12, 380}) {
+        cv::inRange(hsv(cv::Rect(x, 6, 88, 75)), cv::Scalar(110, 75, 218), cv::Scalar(147, 205, 255), mask);
+        if (cv::countNonZero(mask) < .88 * mask.total())
+            return false;
+        cv::inRange(hsv(cv::Rect(x, 180, 88, 78)), cv::Scalar(91, 85, 208), cv::Scalar(122, 220, 255), mask);
+        if (cv::countNonZero(mask) < .88 * mask.total())
+            return false;
+    }
+    cv::inRange(hsv, cv::Scalar(0, 0, 222), cv::Scalar(179, 52, 255), mask);
+    if (cv::countNonZero(mask(cv::Rect(85, 24, 310, 45))) < 240 ||
+        cv::countNonZero(mask(cv::Rect(134, 184, 212, 56))) < 160)
+        return false;
+    cv::inRange(hsv, cv::Scalar::all(0), cv::Scalar(179, 255, 104), mask);
+    return cv::countNonZero(mask(cv::Rect(158, 74, 164, 110))) > 210 &&
+           cv::countNonZero(mask(cv::Rect(134, 184, 212, 56))) > 100;
+}
+
+static bool dailyGift(const cv::Mat &rgb) {
+    cv::Mat hsv, mask;
+    cv::resize(rgb, hsv, {480, 270}, 0, 0, cv::INTER_AREA);
+    cv::cvtColor(hsv, hsv, cv::COLOR_RGB2HSV);
+    auto fraction = [&](cv::Rect area, cv::Scalar low, cv::Scalar high) {
+        cv::inRange(hsv(area), low, high, mask);
+        return double(cv::countNonZero(mask)) / area.area();
+    };
+    return fraction({58, 125, 100, 115}, {34, 120, 70}, {86, 255, 255}) > .40 &&
+           fraction({350, 55, 120, 190}, {90, 85, 40}, {145, 255, 225}) > .54 &&
+           fraction({186, 136, 45, 46}, {8, 110, 142}, {36, 255, 255}) > .24 &&
+           fraction({180, 79, 120, 95}, {0, 112, 112}, {180, 255, 255}) > .42;
+}
+
 bool hasBrawlerResult(const cv::Mat &screen) {
     const auto top = screen(cv::Rect(174, 89, 150, 6));
     if (cv::countNonZero(top <= 43) >= .25 * top.total())
@@ -1603,6 +1638,8 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             if (cv::countNonZero(yellow) >= .64 * yellow.total())
                 return "powerpoint";
         }
+        if ((best == "daily_wins" || best == "present_tree_star") && dailyGift(rgb))
+            return "daily_gift";
         if (roster.empty() || (best != "brawl_pass_house" && best != "brawler_menu_search" &&
                                best != "brawler_menu_heart"))
             return best;
@@ -1717,6 +1754,8 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
                         s.state = menu;
                     else
                         s.menuPoint.reset();
+                    if (s.state == "unknown" && !s.movementHud && dailyReward(rgb))
+                        s.state = "daily_reward";
                     if (namedResult || s.state == "showdown_result")
                         v.lineup = {};
                     if (s.state == "unknown" && s.movementHud) {

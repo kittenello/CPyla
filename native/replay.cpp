@@ -408,7 +408,24 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             tap("proceed");
         return d;
     }
-    if (!lastResult.empty() && (state == "star_drop" || state == "daily_wins" || state == "trophies_screen")) {
+    if (state == "daily_reward" && !inMatch) {
+        if (tap("middle"))
+            giftSwipe = t;
+        return d;
+    }
+    if (state == "daily_gift" && !inMatch && allowMenu) {
+        if (tap("open_daily_gift"))
+            giftSwipe = t;
+        else if (t - giftSwipe < .22) {
+            d.input = InputIntent::apply;
+            d.reason = "opening daily gift";
+        }
+        return d;
+    }
+    if (state == "match" || state == "lobby_menu")
+        giftSwipe = -100;
+    if ((!lastResult.empty() || t - giftSwipe < 15) &&
+        (state == "star_drop" || state == "daily_wins" || state == "trophies_screen")) {
         tap(state == "daily_wins" ? "middle" : "proceed");
         return d;
     }
@@ -609,7 +626,8 @@ void Flow::interrupt(Brain &brain, const Scene &scene, double t, Decision &d) co
     if (safe) {
         d.input = InputIntent::bridge;
         d.reason = weakHud ? "brief control occlusion" : "brief player occlusion";
-    } else if (d.actions.empty() && !d.menuTap) {
+    } else if (d.actions.empty() && !d.menuTap &&
+               !(state == "daily_gift" && d.input == InputIntent::apply && t - giftSwipe < .22)) {
         d.input = InputIntent::release;
         d.reason =
             (lostPlayer || weakHud) && recentlySeen && !safe ? "unsafe movement during occlusion" : "release";

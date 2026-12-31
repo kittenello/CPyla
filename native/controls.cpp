@@ -79,6 +79,16 @@ void Controls::apply(const Decision &d, double t) {
         add(6, 1, *d.menuTap, t + .028);
     }
     for (auto a : d.actions) {
+        if (a == "open_daily_gift") {
+            if (!busy(6)) {
+                const V start(1172, 594), finish(644, 594);
+                add(6, 0, start, t);
+                for (int i = 1; i <= 8; ++i)
+                    pending.push_back({6, 2, start + (finish - start) * (i / 8.), t + i * .016, {}});
+                add(6, 1, finish, t + .14);
+            }
+            continue;
+        }
         if (a.starts_with("text:")) {
             pending.push_back({0, 0, {}, t, a.substr(5)});
             pending.push_back({0, 0, {}, t, {}, 66});
@@ -263,7 +273,10 @@ bool InputTimeline::submit(const Decision &d, double received, uint64_t source, 
     const double hold = std::clamp(std::max({1.25 * maxAge, 2 * age, 1.4 * cadence + .02}), .145, .285);
     controls.apply(d, t);
     const bool charging = controls.attack == Controls::Attack::charging;
-    deadline = std::max(received + maxAge, t + (moving || charging ? hold : .035));
+    const bool swiping = std::ranges::any_of(controls.pending, [](const Event &e) {
+        return e.pointer == 6 && e.action == 2;
+    });
+    deadline = std::max(received + maxAge, t + (swiping ? .16 : moving || charging ? hold : .035));
     if (startCharge) {
         if (charging)
             chargeSource = received;
