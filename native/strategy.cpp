@@ -396,7 +396,8 @@ void BattleStrategy::move(const Scene &s, const Object &player, const Object *en
                                               gap <= range && gap > .6 * range && routes >= 3 &&
                                               len(mate->p - me) < 285 && hp > .62 && !repeatedLoss("flank")) {
         const V split = side * (side.dot(mate->p - me) > 0 ? -90. : 90.);
-        if (len(delta - split) < range && !s.blocked(me + split, enemy->p, true) &&
+        if (priorCourse.dot(norm(split, 1)) >= -.5 && len(delta - split) < range &&
+            !s.blocked(me + split, enemy->p, true) &&
             apply(split, "opening a second firing angle")) {
             d.strategy = "flank";
             return;

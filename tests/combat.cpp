@@ -717,6 +717,11 @@ void combatContracts() {
         model.move(scene, scene.units.front(), &scene.units[1], nullptr, 450, 1., d);
         check(d.role == "flank" && d.move.y < 0 && d.strategy == "flank",
               "open a distinct allied firing angle");
+        d.reason = "target in range";
+        d.move = {0, 100};
+        model.move(scene, scene.units.front(), &scene.units[1], nullptr, 450, 1., d, {0, 1});
+        check(d.reason != "opening a second firing angle" && d.move.y > 0,
+              "do not reverse an ongoing dodge to split firing angles");
     }
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
