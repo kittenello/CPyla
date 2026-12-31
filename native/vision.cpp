@@ -54,19 +54,23 @@ int readLobbyTrophies(const cv::Mat &rgb) {
     cv::Mat badge, gold, ink;
     cv::resize(rgb(cv::Rect(cv::Point(cvRound(640 * sx), cvRound(120 * sy)),
                             cv::Point(cvRound(960 * sx), cvRound(180 * sy)))), badge, {320, 60});
-    cv::inRange(badge, cv::Scalar(184, 85, 0), cv::Scalar(255, 220, 105), gold);
     vector<vector<cv::Point>> contours;
-    cv::findContours(gold, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     cv::Rect cup;
-    for (const auto &shape : contours) {
-        const auto box = cv::boundingRect(shape);
-        if (box.width < 34 || box.width > 45 || box.height < 24 || box.height > 34 ||
-            box.x < 36 || box.x > 165 || std::abs(box.y + box.height / 2 - 30) > 5 ||
-            cv::countNonZero(gold(box)) < 470)
-            continue;
+    for (int green : {85, 108}) {
+        cv::inRange(badge, cv::Scalar(184, green, 0), cv::Scalar(255, 220, 105), gold);
+        cv::findContours(gold, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+        for (const auto &shape : contours) {
+            const auto box = cv::boundingRect(shape);
+            if (box.width < 34 || box.width > 45 || box.height < 24 || box.height > 34 ||
+                box.x < 36 || box.x > 165 || std::abs(box.y + box.height / 2 - 30) > 5 ||
+                cv::countNonZero(gold(box)) < 470)
+                continue;
+            if (!cup.empty())
+                return -1;
+            cup = box;
+        }
         if (!cup.empty())
-            return -1;
-        cup = box;
+            break;
     }
     if (cup.empty())
         return -1;
