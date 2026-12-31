@@ -618,6 +618,9 @@ int main(int argc, char **argv) try {
     check(transition("brawler_search_input") == vector<string>{"text:El Primo"}, "Display name");
     check(transition("brawler_menu_search").empty(), "Wait until the search returns a result");
     check(transition("brawler_search_results") == vector<string>{"first_brawler_icon"}, "Pick search result");
+    check(transition("brawler_search_empty").empty(), "do not tap on an empty search");
+    check(transition("brawler_search_results") == vector<string>{"first_brawler_icon"}, "retry missed card tap");
+    check(transition("brawler_search_results").empty(), "limit card retries");
     check(transition("powerpoint") == vector<string>{"select_brawler"}, "Confirm brawler");
     transition("lobby_menu");
     check(flow.picked == "elprimo", "Return to lobby after selection");

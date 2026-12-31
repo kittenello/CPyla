@@ -159,6 +159,7 @@ struct Vision {
 cv::Mat picture(fs::path path);
 void readPlayerHud(const cv::Mat &rgb, V player, Scene &scene);
 void readThreats(const cv::Mat &rgb, Scene &scene, V player);
+bool hasBrawlerResult(const cv::Mat &screen);
 void readShowdownHud(const cv::Mat &rgb, Scene &scene);
 void readTeamHealth(const cv::Mat &rgb, Scene &scene, V player);
 void readBallHud(const cv::Mat &rgb, Scene &scene);

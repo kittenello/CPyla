@@ -531,6 +531,9 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 pick = 3;
         } else if (pick == 3 && state == "brawler_search_results" && tap("first_brawler_icon"))
             pick = 5;
+        else if (pick == 5 && state == "brawler_search_results" && t - lastClick >= 1.8 &&
+                 tap("first_brawler_icon"))
+            pick = 6;
         else if (pick == 1 && filtered && s.menuPoint)
             tap("clear_brawler_search");
         else if (pick == 1 && state == "brawler_search_input")
@@ -542,7 +545,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             if (selectionAttempts >= 3)
                 d.reason = "Brawler selection timed out. Select manually or restart the session.";
         }
-    } else if (state == "powerpoint" && pick == 5) {
+    } else if (state == "powerpoint" && (pick == 5 || pick == 6)) {
         if (tap("select_brawler"))
             pick = 4;
     } else if (!inMatch && (state == "close_popup" || state == "go_back_arrow" || state == "brawl_pass_house") &&

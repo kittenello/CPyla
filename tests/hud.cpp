@@ -184,6 +184,18 @@ void repositoryFrame() {
 }
 } // namespace
 void hudContracts() {
+    {
+        cv::Mat1b roster(540, 960, uchar(95));
+        check(!hasBrawlerResult(roster), "empty search");
+        roster(cv::Rect(175, 88, 150, 5)).setTo(255);
+        check(!hasBrawlerResult(roster), "ignore a bright line without a card");
+        roster(cv::Rect(209, 202, 132, 17)).setTo(22);
+        roster(cv::Rect(298, 187, 29, 6)).setTo(240);
+        check(hasBrawlerResult(roster), "selected card with a glowing rim");
+        roster.setTo(95);
+        roster(cv::Rect(174, 89, 150, 3)).setTo(0);
+        check(hasBrawlerResult(roster), "unselected card with a dark rim");
+    }
     compressedShowdownBars();
     const vector<Bar> bars = {
         {"low", 27, true},          {"healthy", 76, true},        {"critical", 19, true},

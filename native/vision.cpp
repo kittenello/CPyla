@@ -1119,6 +1119,18 @@ static int cubeCount(const cv::Mat &hud, int center) {
     }
     return -1;
 }
+bool hasBrawlerResult(const cv::Mat &screen) {
+    const auto top = screen(cv::Rect(174, 89, 150, 6));
+    if (cv::countNonZero(top <= 43) >= .25 * top.total())
+        return true;
+    const auto base = screen(cv::Rect(214, 205, 121, 13));
+    const auto name = screen(cv::Rect(292, 181, 47, 21));
+    const auto rim = screen(cv::Rect(177, 86, 145, 10));
+    return cv::countNonZero(base < 62) >= .70 * base.total() &&
+           cv::countNonZero(name > 205) >= .045 * name.total() &&
+           cv::countNonZero(rim > 210) >= .10 * rim.total();
+}
+
 void readShowdownHud(const cv::Mat &rgb, Scene &s) {
     if (!s.mode.ends_with("showdown"))
         return;
@@ -1605,9 +1617,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
         cv::bitwise_or(red, redWrap, red);
         if (cv::countNonZero(red) >= .26 * red.total()) {
             s.menuPoint = V(1716, 48);
-            cv::Mat edge;
-            cv::inRange(screen(cv::Rect(174, 89, 150, 6)), cv::Scalar(0), cv::Scalar(43), edge);
-            return cv::countNonZero(edge) >= .25 * edge.total() ? "brawler_search_results" : "brawler_search_empty";
+            return hasBrawlerResult(screen) ? "brawler_search_results" : "brawler_search_empty";
         }
         s.menuPoint = rosterPoint;
         return roster;
