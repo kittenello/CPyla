@@ -188,7 +188,8 @@ J historyView(const J &list, J since, const J &q) {
         if (row["trophy_after"].is_number()) {
             g["current_trophies"] = row["trophy_after"];
             g["trophy_points"].push_back({{"value", row["trophy_after"]}, {"date_time", date}});
-            g["trophy_delta"] = g.value("trophy_delta", 0) + row.value("trophy_delta", 0);
+            if (row["trophy_delta"].is_number_integer())
+                g["trophy_delta"] = g.value("trophy_delta", 0) + row.at("trophy_delta").get<int>();
         }
     }
     auto rate = [](int k, int total) { return total ? std::round(1000. * k / total) / 10 : 0.; };
@@ -438,7 +439,8 @@ struct Session {
                                     }
                                     brain = {};
                                     background.release();
-                                    flow.count = flow.pick = flow.selectionAttempts = 0;
+                                    flow.count = flow.pick = flow.selectionAttempts = flow.trophyFrames = 0;
+                                    flow.picked.clear();
                                     flow.candidate.clear();
                                     flow.lastBattle = -1;
                                     lastChange = missing = tick;
@@ -563,7 +565,10 @@ struct Session {
                             clip = {};
                         const bool finished = was && !flow.inMatch && !flow.lastResult.empty() &&
                                               !data["history"].empty();
-                        if (flow.placementUpdated || (finished && clip.frames.empty()))
+                        if (flow.placementUpdated || (flow.trophiesUpdated && !flow.lastResult.empty() &&
+                                                      !data["history"].empty() &&
+                                                      data["history"].back().at("brawler") == name) ||
+                            (finished && clip.frames.empty()))
                             reviseClip();
                         if (recording && !clip.frames.empty() &&
                             (finished || (was && !flow.inMatch) || f.received - clip.frames.back().time > 5)) {
@@ -582,7 +587,11 @@ struct Session {
                             }
                         }
                         stat["showdown_caution"] = s.caution;
-                        if (flow.placementUpdated)
+                        if (flow.trophiesUpdated) {
+                            save();
+                            log(name + " trophies " + std::to_string(flow.trophyBaseline) +
+                                (flow.trophyGoal ? " - target reached" : ""));
+                        } else if (flow.placementUpdated)
                             save();
                         if (data["queue"].empty())
                             queueCompletedAt = f.received;
@@ -599,17 +608,20 @@ struct Session {
                         stat["latency_samples"] = calibration.count;
                         stat["effective_latency_ms"] = native.at("latency_ms");
                         stat["match"] = data["history"].size() + int(flow.inMatch);
-                        if (was && !flow.inMatch && !flow.lastResult.empty() && !data["history"].empty()) {
-                            data["history"].back()["session"] = started;
-                            save();
-                            string msg = name + " " + flow.lastResult;
-                            log(msg);
+                        if (finished || flow.trophyGoal) {
+                            string msg = name + " trophy target reached: " + std::to_string(flow.trophyBaseline);
+                            if (finished) {
+                                data["history"].back()["session"] = started;
+                                save();
+                                msg = name + " " + flow.lastResult;
+                                log(msg);
+                            }
                             auto w = cfg["webhook"];
                             auto every = w.value("ping_every_x_match", 0);
                             bool goal =
                                 data["queue"].empty() || data["queue"][0]["brawler"].get<string>() != name;
                             if (((goal && w.value("ping_when_target_is_reached", true)) ||
-                                 (every > 0 && (n + 1) % every == 0)) &&
+                                 (finished && every > 0 && (n + 1) % every == 0)) &&
                                 !notifying.exchange(true)) {
                                 notifier = std::jthread([this, w, msg] {
                                     try {

@@ -336,7 +336,9 @@ void MatchReview::record(J &entry, double t) const {
 }
 
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
-    placementUpdated = false;
+    placementUpdated = trophiesUpdated = trophyGoal = false;
+    if (s.state != "lobby_menu")
+        trophyFrames = 0;
     Decision d;
     d.reason = "release";
     d.input = InputIntent::release;
@@ -435,8 +437,20 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     string name = item.at("brawler");
     if (name != selecting) {
         selecting = name;
-        pick = selectionAttempts = 0;
+        pick = selectionAttempts = trophyFrames = 0;
+        trophyBaseline = -1;
+        pendingTrophies = false;
     }
+    const int target = item.value("push_until", 0);
+    const bool trackTrophies = item.value("type", "wins") == "trophies" && target > 0;
+    auto advance = [&] {
+        queue.erase(queue.begin());
+        picked.clear();
+        selecting.clear();
+        pick = 0;
+        if (!queue.empty() && !queue.front().value("automatically_pick", false))
+            restUntil = t + 10;
+    };
     if (state == "match") {
         lastBattle = t;
         defeatAt = -1;
@@ -464,7 +478,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             } else if (result == "defeat")
                 item["win_streak"] = 0;
             J before = nullptr, after = nullptr, delta = nullptr;
-            if (cfg["native"].value("estimate_trophies", false) && item.contains("trophies")) {
+            pendingTrophies = trackTrophies;
+            if (!trackTrophies && cfg["native"].value("estimate_trophies", false) && item.contains("trophies")) {
                 int old = item.at("trophies").get<int>();
                 auto next = estimateTrophies(old, item.value("win_streak", 0), result,
                                              cfg["general"].value("trophies_multiplier", 1));
@@ -492,17 +507,11 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 history.back()["place"] = confirmedPlace;
             if (history.size() > 5000)
                 history.erase(history.begin());
-            auto type = item.value("type", "wins");
-            bool completed =
-                item.value("push_until", 0) > 0 && item.value(type, 0) >= item.value("push_until", 0);
-            bool again = cfg["bot"].value("play_again_on_win", false) && result == "victory" && !completed;
-            if (completed) {
-                queue.erase(queue.begin());
-                picked.clear();
-                pick = 0;
-                if (!queue.empty() && !queue.front().value("automatically_pick", false))
-                    restUntil = t + 10;
-            }
+            const bool completed = !trackTrophies && target > 0 && item.value("wins", 0) >= target;
+            bool again = !trackTrophies && cfg["bot"].value("play_again_on_win", false) &&
+                         result == "victory" && !completed;
+            if (completed)
+                advance();
             auto pause = cfg["native"].value("break_seconds", 0);
             if (pause > 0) {
                 restUntil = std::max(restUntil, t + pause);
@@ -533,7 +542,42 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                     pick = 1;
                 }
             }
-        } else if (t - lastClick > 4)
+            return d;
+        }
+        if (trackTrophies) {
+            const int value = s.lobbyTrophies;
+            if (value < 0 || !trophyFrames || trophySample != value) {
+                trophySample = value;
+                trophySince = t;
+                trophyFrames = 0;
+            }
+            if (value < 0 || ++trophyFrames < 3 || t - trophySince < .5) {
+                d.reason = "Waiting for a stable brawler trophy count";
+                return d;
+            }
+            trophiesUpdated = trophyBaseline != value || pendingTrophies;
+            item["trophies"] = value;
+            if (pendingTrophies && !data.at("history").empty()) {
+                auto &row = data["history"].back();
+                if (row.at("brawler") == name) {
+                    if (trophyBaseline >= 0) {
+                        row["trophy_before"] = trophyBaseline;
+                        row["trophy_delta"] = value - trophyBaseline;
+                    }
+                    row["trophy_after"] = value;
+                    row["trophy_source"] = "lobby";
+                }
+            }
+            pendingTrophies = false;
+            trophyBaseline = value;
+            if (value >= target) {
+                trophyGoal = true;
+                d.reason = "Trophy target reached";
+                advance();
+                return d;
+            }
+        }
+        if (t - lastClick > 4)
             tap("proceed");
     } else if (state.starts_with("brawler_") &&
                item.value("automatically_pick", false) && picked != name) {

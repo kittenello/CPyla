@@ -587,7 +587,7 @@ int main(int argc, char **argv) try {
     cfg["native"]["estimate_trophies"] = true;
     data = {
         {"queue",
-         J::array({J{{"brawler", "shelly"}, {"type", "trophies"}, {"trophies", 995}, {"push_until", 1005}}})},
+         J::array({J{{"brawler", "shelly"}, {"type", "wins"}, {"trophies", 995}, {"push_until", 1}}})},
         {"history", J::array()}};
     screen.state = "match";
     flow.process(screen, 1, data, cfg, true);
@@ -597,13 +597,68 @@ int main(int argc, char **argv) try {
     flow.process(screen, 3, data, cfg, true);
     check(data["queue"].empty() && data["history"][0]["trophy_after"] == 1005 &&
               data["history"][0]["trophy_delta"] == 10 && data["history"][0]["trophy_source"] == "estimated",
-          "Estimated trophy goal");
+          "Estimated trophy history for a win goal");
     check(flow.process(screen, 7.25, data, cfg, true).actions == vector<string>{"proceed"},
           "Retry the results button after the final queued goal");
     screen.state = "trophies_screen";
     flow.process(screen, 8, data, cfg, true);
     check(flow.process(screen, 9, data, cfg, true).actions == vector<string>{"proceed"},
           "Leave the trophy screen after the final queued goal");
+    flow = {};
+    data = {{"queue", J::array({J{{"brawler", "gene"}, {"type", "trophies"}, {"trophies", 35},
+                                  {"push_until", 30}, {"automatically_pick", true}}})},
+            {"history", J::array()}};
+    auto frame = [&](string state, double time, int trophies = -1) {
+        screen.state = state;
+        screen.lobbyTrophies = trophies;
+        return flow.process(screen, time, data, cfg, true);
+    };
+    frame("lobby_menu", 1, 900);
+    check(frame("lobby_menu", 2, 900).actions == vector<string>{"brawlers_menu"} &&
+              data["queue"][0]["trophies"] == 35, "Ignore previous brawler trophies");
+    flow.pick = 4;
+    frame("lobby_menu", 3, 900);
+    frame("lobby_menu", 8, 35);
+    frame("lobby_menu", 9, 35);
+    check(frame("lobby_menu", 10).actions.empty() && !data["queue"].empty(),
+          "Unreadable count resets the confirmation before Play");
+    frame("lobby_menu", 11, 25);
+    frame("lobby_menu", 11.3, 25);
+    check(frame("lobby_menu", 11.6, 25).actions == vector<string>{"proceed"} &&
+              data["queue"][0]["trophies"] == 25, "Replace stale starting trophies");
+    cfg["bot"]["play_again_on_win"] = true;
+    frame("match", 15);
+    frame("match", 16);
+    frame("victory", 20);
+    check(frame("victory", 21).actions == vector<string>{"proceed"} && !data["queue"].empty() &&
+              data["queue"][0]["trophies"] == 25, "Do not stop or replay on estimated trophies");
+    frame("lobby_menu", 26);
+    frame("lobby_menu", 27, 24);
+    frame("lobby_menu", 27.3, 24);
+    frame("lobby_menu", 27.6, 24);
+    check(data["history"].back()["trophy_delta"] == -1 && data["queue"][0]["trophies"] == 24,
+          "Record observed decreases");
+    frame("match", 30);
+    frame("match", 31);
+    frame("showdown_result", 35);
+    frame("showdown_result", 36);
+    frame("lobby_menu", 41);
+    frame("lobby_menu", 42, 35);
+    frame("lobby_menu", 42.3, 35);
+    auto stopped = frame("lobby_menu", 42.6, 35);
+    check(flow.trophyGoal && data["queue"].empty() && !stopped.menuTap && stopped.actions.empty() &&
+              data["history"].back()["trophy_source"] == "lobby" &&
+              data["history"].back()["trophy_delta"] == 11, "Stop after Showdown without a placement");
+    flow = {};
+    data["queue"] = J::array({J{{"brawler", "gene"}, {"type", "trophies"}, {"trophies", 0},
+                                {"push_until", 35}}, J{{"brawler", "colt"}, {"automatically_pick", true}}});
+    frame("lobby_menu", 1);
+    frame("lobby_menu", 2, 35);
+    frame("lobby_menu", 2.3, 35);
+    check(frame("lobby_menu", 2.6, 35).actions.empty() && data["queue"].size() == 1 &&
+              frame("lobby_menu", 3, 35).actions == vector<string>{"brawlers_menu"},
+          "Skip a completed trophy goal before playing and select the next brawler");
+    cfg["bot"]["play_again_on_win"] = false;
     flow = {};
     data["queue"] = J::array({J{{"brawler", "elprimo"}, {"automatically_pick", true}}});
     double t = 10;

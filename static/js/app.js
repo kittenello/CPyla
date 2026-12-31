@@ -2223,7 +2223,7 @@ async function refreshRuntimeState() {
         // dedicated History poller can be throttled by an embedded WebView, and
         // refreshMatchHistory de-duplicates overlapping requests.
         if (result.runtime.is_running) await refreshMatchHistory();
-        if (result.runtime.is_running) await refreshRunningQueue();
+        if (result.runtime.is_running || previousState === "running" || previousState === "paused") await refreshRunningQueue();
         if (previousState !== result.runtime.state) {
             renderDashboard();
             renderQueueDock();

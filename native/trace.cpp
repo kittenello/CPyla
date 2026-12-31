@@ -500,6 +500,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                   : shot.side == ProjectileSide::enemy ? "enemy"
                                                                        : "unknown"}});
     detail["perception"] = {{"screen", s.state},
+                            {"lobby_trophies", s.lobbyTrophies},
                             {"mode", s.mode},
                             {"fallen", s.fallen},
                             {"remaining", s.remaining},

@@ -85,7 +85,9 @@ struct ProjectileObservation {
     V point{}, axis{};
     ProjectileSide side = ProjectileSide::unknown;
 };
+int readLobbyTrophies(const cv::Mat &rgb);
 struct Scene {
+    int lobbyTrophies = -1;
     vector<Object> units;
     vector<ProjectileObservation> projectiles;
     vector<Hazard> hazards, activeHazards;
@@ -485,7 +487,10 @@ struct Flow {
     double lastClick = -10, matchStart = 0, restUntil = 0;
     double lastBattle = -1, defeatAt = -1;
     bool inMatch = false;
-    bool placementUpdated = false;
+    bool placementUpdated = false, trophiesUpdated = false, trophyGoal = false;
+    int trophySample = -1, trophyFrames = 0, trophyBaseline = -1;
+    double trophySince = -1;
+    bool pendingTrophies = false;
     double cardTap = -100, giftSwipe = -100;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);

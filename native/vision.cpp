@@ -13,6 +13,87 @@ cv::Mat picture(fs::path p) {
     cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
     return rgb;
 }
+static int trophyDigit(const cv::Mat &ink) {
+    constexpr unsigned char masks[10][12] = {
+        {0x3c, 0x7e, 0xff, 0xe7, 0xe7, 0xe7, 0xe7, 0xe7, 0xe7, 0xff, 0x7e, 0x3c},
+        {0xff, 0xff, 0xff, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f, 0x1f},
+        {0x7c, 0xfe, 0xfe, 0x0e, 0x0e, 0x1e, 0x1c, 0x3c, 0x78, 0xff, 0xff, 0xfe},
+        {0x7e, 0xfe, 0x7e, 0x0e, 0x0e, 0x3c, 0x3e, 0x07, 0x0f, 0xff, 0xfe, 0x3c},
+        {0x1e, 0x3e, 0x3e, 0x3e, 0x7e, 0xee, 0xee, 0xff, 0xff, 0x0e, 0x0e, 0x0c},
+        {0xfe, 0xfe, 0xfe, 0xe0, 0xf8, 0xfe, 0x7e, 0x0f, 0x0f, 0xfe, 0xfe, 0x78},
+        {0x1e, 0x3e, 0x7e, 0xf0, 0xe0, 0xfe, 0xff, 0xe7, 0xe7, 0xff, 0x7e, 0x3c},
+        {0xfe, 0xff, 0xff, 0x0e, 0x0e, 0x1e, 0x1e, 0x1c, 0x3c, 0x3c, 0x38, 0x38},
+        {0x3c, 0x7e, 0x7e, 0xe6, 0x7e, 0x7e, 0x7e, 0xe7, 0xe7, 0xff, 0x7e, 0x3c},
+        {0x3c, 0x7e, 0xfe, 0xe7, 0xe7, 0xef, 0x7f, 0x0f, 0x06, 0x7e, 0x7e, 0x78}};
+    cv::Mat glyph;
+    cv::resize(ink, glyph, {8, 12}, 0, 0, cv::INTER_AREA);
+    int best = 255 * 96, second = best, digit = -1;
+    for (int i = 0; i < 10; ++i) {
+        int error = 0;
+        for (int y = 0; y < 12; ++y)
+            for (int x = 0; x < 8; ++x) {
+                int pixel = glyph.at<uchar>(y, x);
+                error += masks[i][y] & (128 >> x) ? 255 - pixel : pixel;
+            }
+        if (error < best) {
+            second = best;
+            best = error;
+            digit = i;
+        } else
+            second = std::min(second, error);
+    }
+    return best <= 255 * 17 && second - best >= 255 * 2 ? digit : -1;
+}
+
+int readLobbyTrophies(const cv::Mat &rgb) {
+    if (rgb.cols < 800 || rgb.rows < 450)
+        return -1;
+    const double sx = rgb.cols / 1600., sy = rgb.rows / 900.;
+    cv::Mat badge, gold, ink;
+    cv::resize(rgb(cv::Rect(cv::Point(cvRound(640 * sx), cvRound(120 * sy)),
+                            cv::Point(cvRound(960 * sx), cvRound(180 * sy)))), badge, {320, 60});
+    cv::inRange(badge, cv::Scalar(184, 85, 0), cv::Scalar(255, 220, 105), gold);
+    vector<vector<cv::Point>> contours;
+    cv::findContours(gold, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    cv::Rect cup;
+    for (const auto &shape : contours) {
+        const auto box = cv::boundingRect(shape);
+        if (box.width < 34 || box.width > 45 || box.height < 24 || box.height > 34 ||
+            box.x < 60 || box.x > 165 || std::abs(box.y + box.height / 2 - 30) > 5 ||
+            cv::countNonZero(gold(box)) < 470)
+            continue;
+        if (!cup.empty())
+            return -1;
+        cup = box;
+    }
+    if (cup.empty())
+        return -1;
+    cv::inRange(badge, cv::Scalar(160, 160, 160), cv::Scalar::all(255), ink);
+    const int top = cup.y + cup.height / 2 - 14;
+    int x = cup.br().x, value = 0, digits = 0;
+    while (x + 10 < ink.cols) {
+        const int start = x;
+        auto visible = [&](int col) { return cv::countNonZero(ink({col, top, 1, 30})) != 0; };
+        while (x < start + 10 && !visible(x))
+            ++x;
+        if (x == start + 10)
+            return digits ? value : -1;
+        const int left = x;
+        while (x < ink.cols && visible(x))
+            ++x;
+        const auto strip = ink({left, top, x - left, 30});
+        const auto r = cv::boundingRect(strip);
+        if (++digits > 5 || (digits > 1 && !value) || r.width < 7 || r.width > 20 ||
+            r.height < 18 || r.height > 26 || std::abs(r.y + r.height / 2 - 16) > 3)
+            return -1;
+        const int digit = trophyDigit(strip(r));
+        if (digit < 0)
+            return -1;
+        value = value * 10 + digit;
+    }
+    return -1;
+}
+
 namespace {
 struct Input {
     int w = 0, h = 0, x = 0, y = 0, rw = 0, rh = 0;
@@ -1671,6 +1752,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             s.state = menu;
             v.lineup = {};
             if (menu == "lobby_menu") {
+                s.lobbyTrophies = readLobbyTrophies(rgb);
                 const double sx = rgb.cols / 800., sy = rgb.rows / 450.;
                 const cv::Rect crop(cv::Point(cvRound(305 * sx), cvRound(375 * sy)),
                                     cv::Point(cvRound(371 * sx), cvRound(443 * sy)));
