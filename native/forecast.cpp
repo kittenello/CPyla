@@ -167,23 +167,28 @@ void CombatForecast::choose(const Scene &s, const Object &player, const Object &
     };
     const double base = risk(intended);
     const int projected = d.predictedAttackers;
+    const bool continuing = t < evasionUntil && len(evasion) > .5;
     double best = base;
+    double bestScore = INFINITY;
     V chosen = intended;
     for (int k = 1; k < 9; ++k) {
         const double turn = k * 2 * CV_PI / 9;
         const V dir(intended.x * std::cos(turn) - intended.y * std::sin(turn),
                     intended.y * std::cos(turn) + intended.x * std::sin(turn));
-        const double score = risk(dir) + 12 * (1 - dir.dot(intended));
-        if (score < best) {
-            best = score;
+        const double cost = risk(dir) + 12 * (1 - dir.dot(intended));
+        const double penalty = continuing ? 18 * (1 - dir.dot(evasion)) : 0.;
+        if (cost + penalty < bestScore && cost + 16 < base) {
+            bestScore = cost + penalty;
+            best = cost;
             chosen = dir;
         }
     }
     const bool danger = projected >= 2 || damageRace || s.ammoEmpty ||
                         (d.enemyStyle == "aggressive" && len(target.p - me) < range * .85);
-    if (danger && t < evasionUntil && len(evasion) > .5) {
+    if (danger && continuing) {
         const double previous = risk(evasion);
-        if (previous < 1e5 && previous <= best + 10 && previous <= base + 3) {
+        if (previous < 1e5 && previous <= best + 15 && previous <= base + 3 &&
+            !s.blocked(me, me + evasion * 100) && !s.nearTile(me + evasion * 100, Tile::gas, 35)) {
             d.move = evasion * 100;
             d.reason = "avoiding predicted fire";
             baitTarget = 0;

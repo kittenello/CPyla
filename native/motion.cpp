@@ -2157,9 +2157,15 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     const Object *guide = ally ? ally : s.get("teammate_indicator");
                     if (guide && guide->confidence >= .65) {
                         V anchor = trio && second ? (second->p + guide->p) * .5 : guide->p;
+                        if (trio && second && s.blocked(anchor, anchor))
+                            anchor = guide->p;
                         const V approach = norm(anchor - me);
-                        if (len(anchor - me) > (duo ? 185 : 220) && clearEscape(s, me, approach)) {
-                            d.move = approach;
+                        const bool direct = clearEscape(s, me, approach);
+                        const bool regroup = terrainAware && guide->kind == "teammate" &&
+                                             !s.nearTile(anchor, Tile::gas, 75) &&
+                                             !s.blocked(anchor, anchor) && strategy.risk(anchor) < .8;
+                        if (len(anchor - me) > (duo ? 185 : 220) && (direct || regroup)) {
+                            d.move = regroup && s.blocked(me, anchor) ? anchor - me : approach;
                             d.reason = duo ? "rejoining duo partner" : "regrouping with trio";
                         }
                     }

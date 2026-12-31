@@ -25,6 +25,16 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(420);
+        scene.mode = "duo_showdown";
+        scene.units[1].kind = "teammate";
+        cv::rectangle(scene.terrain, {346, 138}, {379, 213}, int(Tile::wall), cv::FILLED);
+        auto approach = Brain{}.decide(scene, 1., smart, "tara", catalog.at("tara"), cfg);
+        check(approach.reason == "going around obstacle" && std::abs(approach.move.y) > 80 &&
+                  !scene.blocked(me, me + approach.move),
+              "route to the partner beyond a thick wall");
+    }
+    {
         Brain brain;
         auto scene = duel(-820);
         scene.mode = "trio_showdown";
@@ -288,6 +298,20 @@ void combatContracts() {
         check(d.pathsEvaluated == 9 && d.predictedAttackers == 2 && d.move.x < 50 &&
                   !scene.blocked(me, me + d.move),
               "avoid projected crossfire");
+        auto committed = model;
+        auto next = d;
+        next.move = {100, 4};
+        committed.observe(scene, scene.units[0], 1.48, next);
+        committed.choose(scene, scene.units[0], scene.units[1], 546, 1.48, next);
+        check(d.move.dot(next.move) > 0, "keep evasion direction across slight aim changes");
+        auto obstructed = scene;
+        obstructed.terrain = scene.terrain.clone();
+        const auto stop = (me + norm(next.move, 55)) / 3;
+        cv::circle(obstructed.terrain, {cvRound(stop.x), cvRound(stop.y)}, 5, int(Tile::gas), cv::FILLED);
+        next.move = {100, 0};
+        committed.observe(obstructed, obstructed.units[0], 1.56, next);
+        committed.choose(obstructed, obstructed.units[0], obstructed.units[1], 546, 1.56, next);
+        check(!obstructed.blocked(me, me + next.move), "drop a committed dodge when gas closes the lane");
         scene.units[2].reloading = true;
         scene.units[2].refillAt = 3.;
         d = {};
