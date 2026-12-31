@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "duplicates.hpp"
+#include "brawltools.hpp"
 #include "battle_clip.hpp"
 #include <winhttp.h>
 #include <set>
@@ -219,14 +220,60 @@ J historyView(const J &list, J since, const J &q) {
               {"win_rate", rate(sw, sw + sl)},
               {"trophy_delta", 0}}}};
 }
+struct Internet {
+    HINTERNET h;
+    ~Internet() {
+        if (h)
+            WinHttpCloseHandle(h);
+    }
+};
+
+J fetchPlayer(const string &tag, const J &catalog) {
+    auto unavailable = [] { return error(502, "BRAWLTOOLS", "BrawlTools is unavailable. Try again later."); };
+    Internet client{WinHttpOpen(L"CPyla/1", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
+    if (!client.h || !WinHttpSetTimeouts(client.h, 1500, 2000, 1500, 3500))
+        return unavailable();
+    Internet conn{WinHttpConnect(client.h, L"api.brawltools.net", INTERNET_DEFAULT_HTTPS_PORT, 0)};
+    if (!conn.h)
+        return unavailable();
+    const auto path = path8("/players/" + tag.substr(1));
+    Internet req{WinHttpOpenRequest(conn.h, L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
+    DWORD disable = WINHTTP_DISABLE_REDIRECTS;
+    DWORD status = 0, size = sizeof status;
+    if (!req.h || !WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof disable) ||
+        !WinHttpSendRequest(req.h, nullptr, 0, nullptr, 0, 0, 0) || !WinHttpReceiveResponse(req.h, nullptr) ||
+        !WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status,
+                             &size, nullptr))
+        return unavailable();
+    if (status == 429)
+        return error(429, "RATE_LIMIT", "BrawlTools request limit reached. Try again later.");
+    if (status == 400 || status == 404 || status == 422)
+        return error(404, "PLAYER_NOT_FOUND", "Player not found. Check your Brawl Stars tag.");
+    if (status != 200)
+        return unavailable();
+    string bytes;
+    char buffer[16384];
+    DWORD read = 0;
+    do {
+        if (!WinHttpReadData(req.h, buffer, sizeof buffer, &read) || bytes.size() + read > 2 * 1024 * 1024)
+            return unavailable();
+        bytes.append(buffer, read);
+    } while (read);
+    try {
+        return brawltools::profile(J::parse(bytes), tag, catalog);
+    } catch (const std::exception &) {
+        return error(502, "INVALID_PROFILE", "BrawlTools returned incomplete player data.");
+    }
+}
+
+void sortQueue(J &queue, const string &order) {
+    if (order != "in_order")
+        std::stable_sort(queue.begin(), queue.end(), [&](const J &a, const J &b) {
+            return order == "lowest_to_highest" ? a["trophies"] < b["trophies"] : a["trophies"] > b["trophies"];
+        });
+}
+
 void notify(J w, string msg) {
-    struct Internet {
-        HINTERNET h;
-        ~Internet() {
-            if (h)
-                WinHttpCloseHandle(h);
-        }
-    };
     auto send = [&](const wchar_t *host, string path, J body) {
         Internet client{WinHttpOpen(L"CPyla/1", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0)};
         if (!client.h)
@@ -264,6 +311,8 @@ struct Session {
     std::atomic<uint64_t> gen = 0;
     std::atomic<bool> paused = false, running = false;
     J started = nullptr;
+    J player = J::object();
+    double playerFetched = -1;
     string lastError;
     std::jthread notifier;
     std::atomic<bool> notifying = false;
@@ -775,7 +824,7 @@ void Service::shutdown() {
 }
 J Service::dispatch(const J &r) try {
     auto &i = *impl;
-    lock_guard serialLock(i.guard);
+    std::unique_lock serialLock(i.guard);
     string path = r.at("path"), method = r.at("method"), id = r.value("device", "default");
     J body = r.value("body", J::object()), query = r.value("query", J::object());
     check(body.is_object(), "Expected JSON object");
@@ -787,6 +836,22 @@ J Service::dispatch(const J &r) try {
     if (path == "/api/runtime/stop" && post)
         s.stop();
     std::unique_lock lock(s.mx);
+    if (path == "/api/player" && get) {
+        const auto tag = brawltools::tag(query.value("tag", cfg.at("general").value("player_tag", "")));
+        check(!tag.empty(), "Enter a player tag");
+        if (s.player.value("player_tag", "") == tag && now() - s.playerFetched < 30)
+            return s.player;
+        auto catalog = s.catalog;
+        lock.unlock();
+        serialLock.unlock();
+        auto result = fetchPlayer(tag, catalog);
+        if (result.value("ok", false)) {
+            lock.lock();
+            s.player = result;
+            s.playerFetched = now();
+        }
+        return result;
+    }
     if (path == "/api/bootstrap" && get) {
         J catalog = J::array();
         for (auto &[name, info] : s.catalog.items())
@@ -904,6 +969,28 @@ J Service::dispatch(const J &r) try {
             throw;
         }
     };
+    if (path == "/api/player" && put) {
+        const auto tag = brawltools::tag(body.at("player_tag"));
+        auto next = cfg;
+        next["general"]["player_tag"] = tag;
+        auto updated = q;
+        if (!tag.empty()) {
+            check(s.player.value("player_tag", "") == tag && now() - s.playerFetched < 60,
+                  "Refresh the player data before saving");
+            brawltools::syncQueue(updated, s.player.at("stats"));
+            sortQueue(updated, next["general"].value("play_order", "in_order"));
+        }
+        q.swap(updated);
+        try {
+            commit(next);
+        } catch (...) {
+            q.swap(updated);
+            throw;
+        }
+        if (tag.empty())
+            s.player = J::object();
+        return {{"ok", true}, {"player_tag", tag}, {"items", queueView(q)}};
+    }
     if (path == "/api/queue" || path.starts_with("/api/queue/")) {
         auto next = q;
         if (path == "/api/queue/import" && post)
@@ -939,12 +1026,7 @@ J Service::dispatch(const J &r) try {
         } else
             return error(405, "METHOD", "Invalid queue operation");
         next = normalizeQueue(next, s.catalog);
-        string order = cfg["general"].value("play_order", "in_order");
-        if (order != "in_order")
-            std::stable_sort(next.begin(), next.end(), [&](auto &a, auto &b) {
-                return order == "lowest_to_highest" ? a["trophies"] < b["trophies"]
-                                                    : a["trophies"] > b["trophies"];
-            });
+        sortQueue(next, cfg["general"].value("play_order", "in_order"));
         q = next;
         s.save();
         return {{"ok", true}, {"items", queueView(q)}};

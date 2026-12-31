@@ -78,7 +78,9 @@ const state = {
     brawlerSortDirection: getStorageItem("brawlerSortDirection", "asc"),
     showAllBrawlers: getStorageItem("showAllBrawlers", "false") === "true",
     playerInfo: { ok: true, player_tag: "", player_name: "", stats: {} },
-    playerInfoCache: {},
+    playerTagDraft: null,
+    playerTagLoading: false,
+    playerCheckedAt: 0,
     historySearch: "",
     historySort: ["matches", "recent", "winrate", "name"].includes(getStorageItem("historySort", "matches"))
         ? getStorageItem("historySort", "matches")
@@ -92,8 +94,6 @@ const state = {
     playstyleFilter: "all",
     expandedPlaystyleDescriptions: new Set(),
     pendingSaves: {},
-    playerTagTimer: null,
-    playerTagLoading: false,
     brawlerScrollbarCleanup: null,
     queueScrollbarCleanup: null,
     playstyleScrollbarCleanup: null,
@@ -112,7 +112,7 @@ function renderSyncButton() { return ""; }
 
 const SETTINGS_META = {
     general: [
-        { key: "player_tag", label: "Player Tag", type: "text", placeholder: "#PLAYER", help: "Used to autofill live trophies and win streaks inside the brawler editor. Use your Brawl Stars player tag, not your Supercell ID." },
+
         { key: "default_trophy_target", label: "Default Trophy Target", type: "number", help: "Default trophy target used when adding a new brawler to the queue." },
         { key: "run_for_minutes", label: "Run Time", type: "number", suffix: "min", help: "How long Pyla runs before cooldown logic takes over." },
         { key: "interface_mode", label: "Interface Mode", type: "select", options: [{ value: "desktop", label: "Integrated window" }, { value: "browser", label: "System browser" }, { value: "headless", label: "Headless" }], help: "Choose what Pyla opens at startup. Headless opens no window or browser, but the local web UI remains available. Requires a full restart." },
@@ -311,7 +311,10 @@ async function bootstrap(cachedPayload = null) {
         setStorageItem("historySort", state.historySort);
     }
     state.selectedBrawler = state.selectedBrawler || payload.queue[0]?.brawler || payload.brawlers[0]?.name || "";
-    state.playerInfo = { ok: false, player_tag: "", player_name: "", stats: {}, message: "Premium player data is unavailable in the public edition." };
+    state.playerInfo = { ok: true, player_tag: "", player_name: "", stats: {} };
+    state.playerCheckedAt = 0;
+    state.playerTagDraft = null;
+    state.playerTagLoading = false;
     syncQueueFormState();
     renderNav();
     renderAll();
@@ -354,6 +357,10 @@ function setView(view) {
     document.getElementById("pageTitle").textContent = NAV_ITEMS[view].label;
     renderQueueDock();
 
+    if (view === "queue" && state.bootstrap.settings.general.player_tag && !state.playerTagLoading &&
+        state.playerTagDraft === null && Date.now() - state.playerCheckedAt >= 30000) {
+        refreshPlayerInfo(state.bootstrap.settings.general.player_tag, false);
+    }
     if (view === "logs") {
         refreshLogs();
     } else if (view === "history") {
@@ -644,12 +651,7 @@ function renderSupportLink(link, title, subtitle = "") {
 }
 
 function cleanPlayerTag(value) {
-    return String(value || "").trim().replace(/^%23/i, "").replaceAll("#", "").trim();
-}
-
-function formatPlayerTagInput(value) {
-    const cleanTag = cleanPlayerTag(value);
-    return cleanTag ? `#${cleanTag}` : "#";
+    return String(value || "").trim().replace(/^(?:%23|#)/i, "").trim().toUpperCase();
 }
 
 function ensurePlayerTagPrefix(value) {
@@ -658,49 +660,34 @@ function ensurePlayerTagPrefix(value) {
     return text.startsWith("#") ? text : `#${cleanPlayerTag(text)}`;
 }
 
-function formatSettingValue(field, value) {
-    if (field.key === "player_tag") {
-        return formatPlayerTagInput(value);
-    }
-    return value ?? "";
-}
-
 function getPlayerPillState() {
-    if (!state.bootstrap?.auth?.premium) {
-        return {
-            className: "premium-locked",
-            title: "Premium Required",
-            detail: "Get premium to sync live stats from Brawl Stars API.",
-        };
-    }
-
     if (state.playerTagLoading) {
         return {
             className: "is-loading",
             title: "Syncing player data...",
-            detail: "Checking player tag with the Brawl Stars API.",
+            detail: "BrawlTools",
         };
     }
 
     const cleanTag = cleanPlayerTag(state.playerInfo.player_tag || state.bootstrap.settings.general.player_tag || "");
-    if (state.playerInfo.ok === false && cleanTag) {
+    if (state.playerInfo.ok === false) {
         return {
             className: "has-error",
-            title: "Player tag is incorrect",
-            detail: "Use your Brawl Stars player tag, not your Supercell ID.",
+            title: "BrawlTools",
+            detail: state.playerInfo.message,
         };
     }
     if (state.playerInfo.player_name) {
         return {
             className: "has-player",
             title: state.playerInfo.player_name,
-            detail: `#${cleanTag}`,
+            detail: `#${cleanTag} · BrawlTools`,
         };
     }
     return {
         className: "",
         title: "Manual mode",
-        detail: "Enter a player tag to pull live trophies and streaks.",
+        detail: "Save your player tag to sync with BrawlTools.",
     };
 }
 
@@ -724,7 +711,7 @@ function renderQueue() {
     const view = document.getElementById("view-queue");
     const hasValidPlayerInfo = hasLivePlayerStats();
     if (["trophies", "win_streak", "power_level"].includes(state.brawlerSort)
-        && (!state.bootstrap?.auth?.premium || !hasValidPlayerInfo)) {
+        && !hasValidPlayerInfo && !state.bootstrap.settings.general.player_tag) {
         state.brawlerSort = "alphabetical";
         setStorageItem("brawlerSort", state.brawlerSort);
     }
@@ -743,7 +730,6 @@ function renderQueue() {
     const playerPill = getPlayerPillState();
     const defaultTarget = Number(state.bootstrap.settings.general.default_trophy_target || 1000);
     const playOrder = state.bootstrap.settings.general.play_order || "in_order";
-    const dynamicSortsLocked = !state.bootstrap?.auth?.premium;
     const targetHelp = `<span class="tooltip-anchor push-all-help" data-tooltip="Change this amount by editing Default Trophy Target in Settings." aria-label="How to change the Push All target">?</span>`;
     const pushAllButton = !state.bootstrap?.auth?.premium
         ? `<div class="push-all-control"><button id="pushAllQueueLockedBtn" class="btn btn-locked premium-locked-action" type="button">${iconMarkup("queue")} Push All to ${defaultTarget} <span class="premium-lock-icon">🔒</span></button>${targetHelp}</div>`
@@ -777,10 +763,14 @@ function renderQueue() {
                             <input id="brawlerSearch" type="search" placeholder="Search by brawler name" value="${escapeHtml(state.brawlerSearch)}">
                         </label>
                         ${pushAllButton}
-                        <label class="input-group ${!state.bootstrap?.auth?.premium ? "disabled-premium" : ""}">
-                            <span>Player Tag ${!state.bootstrap?.auth?.premium ? `<span class="premium-badge">Premium</span>` : ""}</span>
-                            <input id="playerTagInput" type="text" placeholder="${!state.bootstrap?.auth?.premium ? "Locked - Premium Only" : "#PLAYER"}" value="${!state.bootstrap?.auth?.premium ? "" : escapeHtml(formatPlayerTagInput(state.bootstrap.settings.general.player_tag || ""))}" ${!state.bootstrap?.auth?.premium ? "disabled" : ""}>
-                        </label>
+                        <form class="input-group" id="playerTagForm">
+                            <label for="playerTagInput"><span>Player Tag</span></label>
+                            <div class="player-tag-row">
+                                <input id="playerTagInput" type="text" placeholder="#PLAYER" autocomplete="off" spellcheck="false"
+                                    value="${escapeHtml(state.playerTagDraft ?? state.bootstrap.settings.general.player_tag ?? "")}" ${state.playerTagLoading ? "disabled" : ""}>
+                                <button id="savePlayerTagBtn" type="submit" class="btn btn-primary" ${state.playerTagLoading ? "disabled" : ""}>Save</button>
+                            </div>
+                        </form>
                     </div>
                     <div class="queue-toolbar-bottom">
                         <div class="toolbar-actions brawler-sort-actions">
@@ -790,9 +780,9 @@ function renderQueue() {
                                     <select id="brawlerSortSelect">
                                         <option value="alphabetical" ${state.brawlerSort === "alphabetical" ? "selected" : ""}>By name</option>
                                         <option value="rarity" ${state.brawlerSort === "rarity" ? "selected" : ""}>By rarity</option>
-                                        <option value="trophies" ${state.brawlerSort === "trophies" ? "selected" : ""}>${dynamicSortsLocked ? "🔒 " : ""}By trophies</option>
-                                        <option value="win_streak" ${state.brawlerSort === "win_streak" ? "selected" : ""}>${dynamicSortsLocked ? "🔒 " : ""}By win streak</option>
-                                        <option value="power_level" ${state.brawlerSort === "power_level" ? "selected" : ""}>${dynamicSortsLocked ? "🔒 " : ""}By power level</option>
+                                        <option value="trophies" ${state.brawlerSort === "trophies" ? "selected" : ""}>By trophies</option>
+                                        <option value="win_streak" ${state.brawlerSort === "win_streak" ? "selected" : ""}>By win streak</option>
+                                        <option value="power_level" ${state.brawlerSort === "power_level" ? "selected" : ""}>By power level</option>
                                     </select>
                                     <button id="brawlerSortDirectionBtn" class="sort-direction-btn" type="button" title="${state.brawlerSortDirection === "asc" ? "Ascending — click for descending" : "Descending — click for ascending"}" aria-label="${state.brawlerSortDirection === "asc" ? "Sort descending" : "Sort ascending"}">
                                         ${state.brawlerSortDirection === "asc" ? "↑" : "↓"}
@@ -844,8 +834,10 @@ function renderBrawlerCards() {
         if (state.brawlerSort === "rarity") {
             comparison = (BRAWLER_RARITIES[left.rarity]?.order ?? 999) - (BRAWLER_RARITIES[right.rarity]?.order ?? 999);
         } else if (statSort) {
-            comparison = Number(getLiveBrawlerStats(left.name)?.[state.brawlerSort] ?? -1)
-                - Number(getLiveBrawlerStats(right.name)?.[state.brawlerSort] ?? -1);
+            const a = getLiveBrawlerStats(left.name)[state.brawlerSort];
+            const b = getLiveBrawlerStats(right.name)[state.brawlerSort];
+            if (a == null || b == null) return a == b ? left.name.localeCompare(right.name) : a == null ? 1 : -1;
+            comparison = a - b;
         } else {
             comparison = left.name.localeCompare(right.name);
         }
@@ -859,7 +851,7 @@ function renderBrawlerCards() {
     return filtered.map((item) => {
         const liveValue = statSort ? getLiveBrawlerStats(item.name)?.[state.brawlerSort] : null;
         const rarityStyle = state.brawlerSort === "rarity" ? ` style="color: ${BRAWLER_RARITIES[item.rarity]?.color || BRAWLER_RARITIES.Unknown.color}"` : "";
-        const value = Number(liveValue ?? 0);
+        const value = liveValue == null ? "—" : Number(liveValue);
         const valueMarkup = state.brawlerSort === "trophies"
             ? `<small class="brawler-sort-value">${value}${trophyIconMarkup()}</small>`
             : state.brawlerSort === "win_streak"
@@ -894,7 +886,7 @@ function renderSelectedBrawlerEditor(brawler) {
                 <div>
                     <p class="eyebrow">Selected Brawler</p>
                     <h3 class="panel-title" data-i18n-skip>${escapeHtml(brawler.name)}</h3>
-                    <p class="meta-line">${state.playerInfo.player_name ? `Live values synced from ${escapeHtml(state.playerInfo.player_name)}` : "Manual values are available if you do not use a player tag."}</p>
+                    <p class="meta-line">${liveStats.trophies != null ? `BrawlTools · ${escapeHtml(state.playerInfo.player_name)}${liveStats.power_level != null ? ` · Lvl ${liveStats.power_level}` : ""}` : "Manual values are available if you do not use a player tag."}</p>
                 </div>
             </div>
 
@@ -1811,10 +1803,6 @@ function renderSettings() {
 }
 
 function renderShowAllBrawlersPreference() {
-    if (!state.bootstrap?.auth?.premium) {
-        return "";
-    }
-
     return `
         <div class="setting-row check-card check-card-right client-preference-row">
             <div class="check-info">
@@ -1879,23 +1867,22 @@ function renderSettingField(section, field, value) {
         `;
     }
 
-    const isPremiumLocked = !state.bootstrap?.auth?.premium && field.key === "player_tag";
     const secretStatus = state.bootstrap?.settings?.[section]?._secret_status?.[field.key];
     const configuredSecretPlaceholder = field.secret && secretStatus?.configured
         ? `Configured (${secretStatus.masked || "hidden"}) - enter a replacement`
         : field.placeholder || "";
     return `
-        <div class="setting-row ${field.emphasis ? "setting-emphasis" : ""} ${isPremiumLocked ? "setting-locked premium-locked-action" : ""}">
+        <div class="setting-row ${field.emphasis ? "setting-emphasis" : ""}">
             <div class="setting-copy">
                 <div class="setting-label" style="display: flex; align-items: center; gap: 6px;">
-                    <strong>${escapeHtml(field.label)} ${isPremiumLocked ? `<span class="premium-badge-inline">Premium</span>` : ""}</strong>
+                    <strong>${escapeHtml(field.label)}</strong>
                     <span class="tooltip-anchor" data-tooltip="${escapeHtml(field.help)}">?</span>
                     ${renderSyncButton(section, field.key)}
                 </div>
                 <p class="help-text">${escapeHtml(field.help)}</p>
             </div>
             <div class="setting-input-wrap setting-width-${field.width || "standard"} ${field.suffix ? "has-suffix" : ""} ${field.secret ? "has-secret-clear" : ""}">
-                <input data-setting-section="${section}" data-setting-key="${field.key}" type="${field.type}" step="${field.step || "1"}" placeholder="${isPremiumLocked ? "Locked - Premium Only" : escapeHtml(configuredSecretPlaceholder)}" value="${isPremiumLocked ? "" : escapeHtml(formatSettingValue(field, value))}" ${isPremiumLocked ? "readonly" : ""}>
+                <input data-setting-section="${section}" data-setting-key="${field.key}" type="${field.type}" step="${field.step || "1"}" placeholder="${escapeHtml(configuredSecretPlaceholder)}" value="${escapeHtml(value ?? "")}">
                 ${field.suffix ? `<span class="input-suffix">${escapeHtml(field.suffix)}</span>` : ""}
                 ${field.secret ? `<button class="secret-clear-button" type="button" data-clear-secret-section="${section}" data-clear-secret-key="${field.key}" data-clear-secret-label="${escapeHtml(field.label)}" aria-label="Clear ${escapeHtml(field.label)}" title="Clear ${escapeHtml(field.label)}">${iconMarkup("trash")}</button>` : ""}
             </div>
@@ -2608,18 +2595,12 @@ function bindQueueEvents() {
 
     document.getElementById("playerTagInput")?.addEventListener("input", (event) => {
         event.target.value = ensurePlayerTagPrefix(event.target.value);
+        state.playerTagDraft = event.target.value;
     });
 
-    document.getElementById("playerTagInput")?.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-            event.preventDefault();
-            event.target.blur();
-        }
-    });
-
-    document.getElementById("playerTagInput")?.addEventListener("blur", async (event) => {
-        event.target.value = formatPlayerTagInput(event.target.value);
-        await commitPlayerTagUpdate(event.target.value.trim());
+    document.getElementById("playerTagForm")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        return refreshPlayerInfo(document.getElementById("playerTagInput").value, true);
     });
 
     document.getElementById("brawlerSortSelect")?.addEventListener("change", handleBrawlerSortChange);
@@ -2668,11 +2649,6 @@ function bindBrawlerCardEvents() {
 function handleBrawlerSortChange(event) {
     const requestedSort = event.target.value;
     const requiresPlayerData = ["trophies", "win_streak", "power_level"].includes(requestedSort);
-    if (requiresPlayerData && !state.bootstrap?.auth?.premium) {
-        event.target.value = state.brawlerSort;
-        showPremiumModal();
-        return;
-    }
     const hasValidPlayerInfo = hasLivePlayerStats();
     if (requiresPlayerData && !hasValidPlayerInfo) {
         event.target.value = state.brawlerSort;
@@ -2915,15 +2891,6 @@ function bindSettingsEvents() {
 
     document.querySelectorAll("[data-setting-section]").forEach((input) => {
         const eventName = input.type === "checkbox" || input.type === "range" ? "input" : "change";
-        if (input.dataset.settingKey === "player_tag") {
-            input.addEventListener("input", () => {
-                input.value = ensurePlayerTagPrefix(input.value);
-            });
-            input.addEventListener("blur", () => {
-                input.value = formatPlayerTagInput(input.value);
-                scheduleAutosave(input);
-            });
-        }
         input.addEventListener(eventName, () => scheduleAutosave(input));
     });
 
@@ -3008,14 +2975,6 @@ function setSliderVisual(slider) {
     slider.style.background = `linear-gradient(90deg, rgba(255,42,68,1) 0%, rgba(255,112,137,1) ${percent}%, rgba(255,255,255,0.08) ${percent}%, rgba(255,255,255,0.08) 100%)`;
 }
 
-async function commitPlayerTagUpdate(tag) {
-    showPremiumModal();
-}
-
-async function updatePlayerTag(tag) {
-    showPremiumModal();
-}
-
 function setPlayerTagLoading(isLoading) {
     state.playerTagLoading = isLoading;
 
@@ -3027,6 +2986,8 @@ function setPlayerTagLoading(isLoading) {
         pill.innerHTML = `${spinnerHtml}<strong>${escapeHtml(pillState.title)}</strong><span>${escapeHtml(pillState.detail)}</span>`;
     }
 
+    const saveButton = document.getElementById("savePlayerTagBtn");
+    if (saveButton) saveButton.disabled = isLoading;
     const tagInput = document.getElementById("playerTagInput");
     if (tagInput) {
         tagInput.disabled = isLoading;
@@ -3034,17 +2995,51 @@ function setPlayerTagLoading(isLoading) {
     }
 }
 
-async function refreshPlayerInfo(tag, notify) {
-    state.playerInfo = {
-        ok: false,
-        player_tag: "",
-        player_name: "",
-        stats: {},
-        message: "Live player profiles are available in Premium.",
-    };
-    renderQueue();
-    if (notify) {
-        showPremiumModal();
+async function refreshPlayerInfo(value, save) {
+    if (state.playerTagLoading) return;
+    if (save && state.bootstrap.runtime?.is_running) {
+        showToast("Stop the bot before updating the player tag.", "error");
+        return;
+    }
+    const tag = cleanPlayerTag(value);
+    if (tag && !/^[0289PYLQGRJCUV]{3,15}$/.test(tag)) {
+        showToast(INVALID_PLAYER_TAG_MESSAGE, "error");
+        return;
+    }
+    const current = state.bootstrap;
+    const device = sessionStorage.getItem("cpyla.device");
+    const isCurrent = () => current === state.bootstrap && device === sessionStorage.getItem("cpyla.device");
+    setPlayerTagLoading(true);
+    try {
+        const profile = tag
+            ? await fetchJSON(`/api/player?tag=${encodeURIComponent(tag)}`)
+            : { ok: true, player_tag: "", player_name: "", stats: {} };
+        if (!isCurrent()) return;
+        if (save) {
+            const result = await fetchJSON("/api/player", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ player_tag: profile.player_tag }),
+            });
+            if (!isCurrent()) return;
+            current.settings.general.player_tag = result.player_tag;
+            current.queue = result.items;
+            state.playerTagDraft = null;
+            renderDashboard();
+        }
+        state.playerInfo = profile;
+        state.playerCheckedAt = Date.now();
+        renderQueue();
+        if (save) showToast(tag ? "BrawlTools · " + profile.player_name : "Manual mode");
+    } catch (error) {
+        if (!isCurrent()) return;
+        if (!save) {
+            state.playerCheckedAt = Date.now();
+            state.playerInfo = { ...state.playerInfo, ok: false, message: error.message };
+        }
+        showToast(error.message, "error");
+    } finally {
+        if (isCurrent()) setPlayerTagLoading(false);
     }
 }
 
@@ -3055,9 +3050,9 @@ async function saveQueueItem() {
         brawler: state.selectedBrawler,
         type: state.queueTargetType,
         push_until: Number(document.getElementById("queuePushUntil")?.value || 0),
-        trophies: Number(document.getElementById("queueTrophies")?.value || liveStats.trophies || existing?.trophies || 0),
+        trophies: Number(document.getElementById("queueTrophies")?.value || (liveStats.trophies ?? existing?.trophies ?? 0)),
         wins: Number(document.getElementById("queueWins")?.value || existing?.wins || 0),
-        win_streak: Number(document.getElementById("queueWinStreak")?.value || liveStats.win_streak || existing?.win_streak || 0),
+        win_streak: Number(document.getElementById("queueWinStreak")?.value || (liveStats.win_streak ?? existing?.win_streak ?? 0)),
         automatically_pick: document.getElementById("queueAutoPick")?.checked || false,
     };
 
@@ -3143,7 +3138,6 @@ async function autosaveSection(section) {
                 state.bootstrap.settings.bot = botSettings;
             }
         }
-        await refreshPlayerInfo(result.player_tag || "", false);
     }
 
     renderSettings();
@@ -3178,6 +3172,7 @@ async function resetSectionSettings(section) {
         state.bootstrap.settings[section] = result;
 
         if (section === "general") {
+            state.playerTagDraft = null;
             await refreshPlayerInfo(result.player_tag || "", false);
         }
 
@@ -3196,9 +3191,6 @@ function collectSectionPayload(section) {
         if (!key) return;
         if (input.type === "password" && !input.value) return;
         payload[key] = input.type === "checkbox" ? input.checked : input.value;
-        if (key === "player_tag") {
-            payload[key] = formatPlayerTagInput(input.value);
-        }
     });
 
     if (section === "debug" && payload.debug_view === false) {
@@ -3462,7 +3454,7 @@ function showPremiumModal() {
                 <div class="modal-header">
                     <p class="eyebrow premium-copy">Premium Feature</p>
                     <h3>Unlock more automation</h3>
-                    <p>Live player data, Push All and selected advanced controls are available in Pyla Premium. The public edition remains free and open-source.</p>
+                    <p>Push All and selected advanced controls are available in Pyla Premium. The public edition remains free and open-source.</p>
                 </div>
                 <div class="premium-modal-actions">
                     <a class="btn btn-primary w-full premium-cta" href="https://pyla-ai.angelfirela.dev/premium" target="_blank" rel="noreferrer">Explore Premium</a>

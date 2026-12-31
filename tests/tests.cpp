@@ -1,11 +1,39 @@
 #include "core.hpp"
 #include "spawn_health.hpp"
+#include "brawltools.hpp"
 void offlineTests();
 int main(int argc, char **argv) try {
     cv::setNumThreads(2);
     if (argc == 2 && std::string_view(argv[1]) == "--offline") {
         offlineTests();
         return 0;
+    }
+    {
+        const J catalog = {{"gene", {}}, {"8bit", {}}, {"larrylawrie", {}}};
+        const auto data = J::parse(R"({"tag":"#2PP","data":{"name":"Player","brawlers":[
+            {"name":"GENE","trophies":35,"highestTrophies":100,"power":8,"winStreak":0,"highestWinStreak":9},
+            {"name":"8-BIT","trophies":0,"power":1,"winStreak":2},
+            {"name":"LARRY & LAWRIE","trophies":200,"power":11},
+            {"name":"UNKNOWN","trophies":300}]}})");
+        auto stats = brawltools::profile(data, brawltools::tag("2pp"), catalog).at("stats");
+        check(stats.size() == 3 && stats.at("8bit").at("trophies") == 0 &&
+                  stats.at("gene").at("power_level") == 8 && !stats.at("larrylawrie").contains("win_streak"),
+              "Map BrawlTools names and distinguish missing stats from zero");
+        J queue = J::parse(R"([{"brawler":"gene","win_streak":5,"push_until":70,"wins":3},
+                               {"brawler":"colt","trophies":99}])");
+        brawltools::syncQueue(queue, stats);
+        check(queue[0]["trophies"] == 35 && queue[0]["win_streak"] == 0 && queue[0]["wins"] == 3 &&
+                  queue[0]["push_until"] == 70 && queue[1]["trophies"] == 99,
+              "Sync current stats without changing targets, wins or unrelated brawlers");
+        for (auto tag : {"#2PP/path", "#2PP?x", "#2PG", ""}) {
+            bool rejected = false;
+            try {
+                brawltools::profile(data, brawltools::tag(tag), catalog);
+            } catch (const runtime_error &) {
+                rejected = true;
+            }
+            check(rejected, "Reject invalid and mismatched player tags");
+        }
     }
     InputCalibration calibration;
     for (double t : {1., 2., 3.}) {
