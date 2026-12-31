@@ -44,6 +44,10 @@ $engine=(Get-Content "$env:LOCALAPPDATA/CPyla/*/engine.json" -Raw|ConvertFrom-Js
 try{
  Start-Panel; Assert-CPyla ($uiPid -eq $first) 'duplicate panel'
  $boot=Invoke-Panel bootstrap
+ $page=(Invoke-WebRequest "$url/" -NoProxy).Content
+ Assert-CPyla ($page.Contains('id="deviceChoice"') -and $page -notmatch 'profileOpen|tipsBand|sidebar-footer|official-note') 'manual device selection without profile or promotions'
+ $app=(Invoke-WebRequest "$url/static/js/app.js" -NoProxy).Content
+ Assert-CPyla ($app -notmatch 'profile-switcher-card|currentInstances|initializeTips') 'dashboard without profiles or tips'
  $asset=Invoke-WebRequest "$url/static/brand.jpg" -NoProxy
  Assert-CPyla ($asset.StatusCode -eq 200 -and $asset.Headers['Content-Type'] -match 'image/jpeg') 'static JPEG asset'
  Assert-CPyla ($boot.brawlers.Count -ge 100 -and $boot.playstyles.items.Count -ge 6) 'bootstrap'
@@ -61,11 +65,14 @@ try{
  $null=Invoke-Panel 'queue' DELETE -Serial 'fixture-22'
  Assert-CPyla ((Invoke-Panel queue -Serial 'fixture-22').items.Count -eq 0) 'isolation'
  $null=Invoke-Panel 'settings/webhook' PUT @{telegram_token="example-hidden"}
- Assert-CPyla (!((Invoke-Panel 'profile/export'|ConvertTo-Json -Depth 35).Contains('example-hidden'))) 'export'
+ Assert-CPyla (!((Invoke-Panel 'settings/webhook'|ConvertTo-Json -Depth 35).Contains('example-hidden'))) 'hide webhook secrets'
  $null=Invoke-Panel 'settings/webhook' PUT @{_clear_secrets=@("telegram_token")}
  $null=Invoke-Panel history
- $export=Invoke-Panel 'profile/export'
- $null=Invoke-Panel 'profile/import' POST $export
+ $null=Invoke-Panel 'profile/export' -Expected 404
+ $null=Invoke-Panel 'profile/import' POST @{} -Expected 404
+ $null=Invoke-Panel 'profile/clone' POST @{} -Expected 404
+ Assert-CPyla ((Invoke-Panel 'settings/native' -Serial 'fixture-defaults').menu) 'lobby enabled'
+ Assert-CPyla ((Invoke-Panel queue).items[0].automatically_pick) 'auto pick enabled'
  $null=Invoke-Panel 'playstyles/import' POST @{filename='../outside.pyla';content='{}'} -Expected 400
  $null=Invoke-Panel 'settings/native' PUT @{max_age_ms=10000} -Expected 400
  $null=Invoke-Panel 'queue/import' POST @{content='[{"brawler":"shelly","type":"wins","push_until":3}]'}
@@ -75,13 +82,15 @@ try{
  Assert-CPyla (!(Invoke-Panel 'settings/native').tracking) 'repeat id'
   $null=Invoke-Panel 'history?start_date=2020-02-31' -Expected 400
  $null=Invoke-Panel 'playstyles/active' PUT @{filename="default_up.pyla"}
- $null=Invoke-Panel 'settings/native' PUT @{confirmed=$false;tracking=$true;menu=$false}
- $null=Invoke-Panel 'runtime/start' POST -Expected 400
+ $null=Invoke-Panel 'settings/native' PUT @{tracking=$true;menu=$false}
+ $null=Invoke-Panel queue POST @{brawler="shelly";type="wins";push_until=3;automatically_pick=$false} -Serial 'default'
+ $null=Invoke-Panel 'runtime/start' POST -Serial 'default' -Expected 400
+ Assert-CPyla (!(Invoke-Panel queue -Serial 'default').items[0].automatically_pick) 'keep manual selection'
  if($Fixture){
   $ids="fixture-11","fixture-22","fixture-33"
   foreach($id in $ids){
    $null=Invoke-Panel queue POST @{brawler="shelly";type="wins";push_until=3} $id
-   $null=Invoke-Panel 'settings/native' PUT @{confirmed=$true;menu=$false;max_age_ms=350} $id
+   $null=Invoke-Panel 'settings/native' PUT @{menu=$false;max_age_ms=350} $id
    $null=Invoke-Panel 'runtime/start' POST -Serial $id
    $null=Invoke-Panel 'runtime/start' POST -Serial $id
   }

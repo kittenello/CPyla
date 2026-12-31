@@ -41,7 +41,7 @@ J normalize(J item, const J &catalog) {
         check(value >= 0 && value <= 10000000, "Invalid " + key);
         item[key] = value;
     }
-    item["automatically_pick"] = item.value("automatically_pick", false);
+    item["automatically_pick"] = item.value("automatically_pick", true);
     for (auto key : {"discord_bot_token", "telegram_token", "webhook_url", "token"})
         item.erase(key);
     return item;
@@ -291,6 +291,8 @@ struct Session {
                 auto saved = load(file());
                 check(saved.value("schema", 0) == 1 && saved.at("history").is_array(), "Bad profile");
                 config.merge_patch(saved.at("settings"));
+                if (config["native"].erase("confirmed"))
+                    config["native"]["menu"] = defaults.at("native").at("menu");
                 catalog = saved.at("catalog");
                 data["queue"] = normalizeQueue(saved.at("queue"), catalog);
                 data["history"] = saved.at("history");
@@ -339,7 +341,6 @@ struct Session {
             return;
         }
         check(serial != "default" && safeSerial(serial), "Select an ADB serial first");
-        check(config.at("native").value("confirmed", false), "Confirm button layout before input");
         string style = config.at("bot").at("current_playstyle");
         check(leaf(style), "Invalid playstyle");
         auto script = parseStyle(style, read(fs::path("playstyles") / path8(style)));
@@ -710,7 +711,7 @@ void validate(J &cfg) {
     auto &n = cfg.at("native");
     check(n.value("estimate_trophies", J(false)).is_boolean(), "Expected estimate_trophies checkbox");
     check(n.value("confirm_recovery", J(true)).is_boolean(), "Expected confirm_recovery checkbox");
-    for (string k : {"confirmed", "menu", "nvdec", "tracking", "predictive_aim", "pathfinding",
+    for (string k : {"menu", "nvdec", "tracking", "predictive_aim", "pathfinding",
                      "game_objects", "objectives", "target_lock"})
         check(n.at(k).is_boolean(), "Expected checkbox " + k);
     for (string k : {"left", "top", "max_age_ms", "latency_ms", "pixels_per_second"})
@@ -742,7 +743,7 @@ struct Service::Impl {
     Session &select(const string &serial) {
         check(safeSerial(serial), "Invalid device");
         if (!sessions.contains(serial)) {
-            check(sessions.size() < 64, "Profile limit");
+            check(sessions.size() < 64, "Device limit");
             sessions.emplace(serial, std::make_unique<Session>(serial, base, defaults));
         }
         return *sessions.at(serial);
@@ -878,13 +879,6 @@ J Service::dispatch(const J &r) try {
         auto k = path.substr(14);
         return exposed(cfg).at(k);
     }
-    if (path == "/api/profile/export" && get) {
-        auto safe = exposed(cfg);
-        safe.erase("webhook");
-        safe["general"].erase("player_tag");
-        safe["native"]["confirmed"] = false;
-        return {{"schema", 1}, {"settings", safe}, {"queue", queueView(q)}, {"brawlers", s.catalog}};
-    }
     if (s.running)
         return error(409, "ACTIVE", "Stop the device before editing");
     auto commit = [&](J next) {
@@ -967,56 +961,6 @@ J Service::dispatch(const J &r) try {
             return error(405, "METHOD", "Playstyle operation");
         return {{"ok", true}, {"filename", file}, {"playstyles", styles(cfg)}};
     }
-    if (path == "/api/profile/import" && post) {
-        check(body.value("schema", 0) == 1, "Expected profile version 1");
-        auto catalog = body.at("brawlers");
-        check(catalog.is_object() && catalog.size() <= 500, "Invalid brawlers");
-        for (auto &[name, info] : catalog.items()) {
-            check(leaf(name) && info.is_object(), "Invalid brawler");
-            for (auto key : {"safe_range", "attack_range", "super_range", "hold_attack"})
-                check(info.at(key).is_number() && info.at(key) >= 0 && info.at(key) <= 10000,
-                      "Invalid brawler range");
-        }
-        auto queue = normalizeQueue(body.at("queue"), catalog);
-        auto next = cfg;
-        auto prefs = body.at("settings");
-        check(prefs.is_object(), "Expected settings object");
-        for (auto &[section, value] : prefs.items())
-            if (next.contains(section) && section != "webhook" && section != "lobby") {
-                check(value.is_object(), "Invalid settings");
-                for (auto &[key, field] : value.items())
-                    if (next[section].contains(key) && key != "player_tag")
-                        next[section][key] = field;
-            }
-        next["native"]["confirmed"] = false;
-        next["native"]["menu"] = false;
-        next["general"]["usage_stats"] = false;
-        validate(next);
-        auto prev = s.catalog;
-        auto old = q;
-        s.catalog = catalog;
-        q = queue;
-        try {
-            commit(next);
-        } catch (...) {
-            s.catalog = prev;
-            q = old;
-            throw;
-        }
-        return {{"ok", true}};
-    }
-    if (path == "/api/profile/clone" && post) {
-        auto source = body.at("source").get<string>();
-        check(source != id, "Choose another device");
-        auto &other = i.select(source);
-        lock_guard otherLock(other.mx);
-        auto next = other.config;
-        next["webhook"] = cfg["webhook"];
-        next["general"]["player_tag"] = "";
-        next["native"]["confirmed"] = false;
-        commit(next);
-        return {{"ok", true}};
-    }
     if (path == "/api/settings/import" && post) {
         auto root = path8(body.at("folder_path"));
         check(root.is_absolute() && root.has_root_name() && !root.wstring().starts_with(L"\\\\"),
@@ -1038,8 +982,7 @@ J Service::dispatch(const J &r) try {
                         n++;
                     }
             }
-        next["native"]["confirmed"] = false;
-        next["native"]["menu"] = false;
+        next["native"]["menu"] = cfg.at("native").at("menu");
         auto old = data, oldCatalog = s.catalog;
         int bad = 0;
         try {
@@ -1066,7 +1009,7 @@ J Service::dispatch(const J &r) try {
             throw;
         }
         auto msg = "Imported " + std::to_string(n) + " fields. History rows skipped: " + std::to_string(bad) +
-                   ". Originals unchanged. Confirm controls again.";
+                   ". Originals unchanged.";
         s.log(msg);
         return {{"ok", true},
                 {"message", msg},

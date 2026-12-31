@@ -34,26 +34,6 @@ const GAMEMODE_LOGOS = new Set([
 ]);
 
 const INVALID_PLAYER_TAG_MESSAGE = "Player tag is incorrect. Use your Brawl Stars player tag, not your Supercell ID.";
-const TIP_ROTATION_MS = 30000;
-const PYLA_TIPS = [
-    { id: "brawler-queue", title: "Let the queue do the switching", text: "Add several brawlers to the queue and enable Auto Pick. Pyla switches to the next one when each target is reached.", view: "queue" },
-    { id: "threads", title: "Use less CPU", text: "Change Threads from auto to 1 in Settings to reduce CPU usage. Processing FPS may drop. Restart Pyla to apply the change.", view: "settings", setting: "used_threads" },
-    { id: "low-fps", title: "Running below 5 FPS?", text: "Try raising any timers below 0.4 seconds to 0.4 in Settings → Timers. Less frequent checks can help on slower PCs.", view: "settings", setting: "wall_detection" },
-    { id: "debug-view", title: "See what Pyla sees", text: "Enable Debug View in Settings to watch the frames Pyla is processing. It helps when you're figuring out why the bot is stuck or missing something.", view: "settings", setting: "debug_view" },
-    { id: "webhook", title: "Get updates without watching", text: "Add a Webhook URL in Settings → Webhook, then choose notifications for stuck runs, completed targets, or every few matches or minutes.", view: "settings", setting: "webhook_url" },
-    { id: "unsupported-modes", title: "Pick a supported mode", text: "Solo Showdown and Duels aren't supported in the free edition. Check your playstyle's gamemodes before starting a run.", view: "playstyles" },
-    { id: "game-language", title: "Keep Brawl Stars in English", text: "Set Brawl Stars' language to English so Pyla can read the game correctly. You can still use any language for Pyla's interface." },
-    { id: "mumu", title: "Try MuMu for better performance", text: "MuMu usually gives the best performance with Pyla. If your current emulator feels slow, it's worth trying." },
-    { id: "ldplayer-gas", title: "Walking into the gas on LDPlayer?", text: "Try switching to MuMu if Pyla keeps moving into Showdown gas on LDPlayer." },
-    { id: "boost-premium", audience: "free", title: "Get Premium with a server boost", text: "Boosting the official Discord while the server is below Level 3 gives you Premium access while your boost remains active. Check Discord for current details.", link: "discord" },
-    { id: "early-access-pathfinding", audience: "free", title: "Find a way around obstacles", text: "Early Access v1.1.0 plans routes around walls and water, avoids poison gas, and looks for a reachable position when its destination is blocked.", link: "early-access" },
-    { id: "early-access-bush-camper", audience: "free", title: "Try Showdown Bush Camper", text: "Early Access v1.1.0 includes Showdown Bush Camper. It moves between bushes towards the centre, keeps moving while hiding, and retreats or defends itself when enemies approach. Check its supported gamemodes.", link: "early-access" },
-    { id: "early-access-emulator-test", audience: "free", title: "Find out what's causing lag", text: "The model test runs locally on the bundled 720p frame. It reports processing time without performing device input.", link: "early-access" },
-    { id: "weekly-free-access", audience: "free", title: "Try Early Access free each week", text: "Try Early Access free for one day each week, with every Premium feature on the newest build. The day can change; check the official Discord for this week's announcement.", link: "discord" },
-    { id: "premium-instances", audience: "free", title: "Run more than one account", text: "Run multiple emulator instances at once with Stable v1.0 Premium or Early Access, each with its own Pyla profile and queue.", link: "pricing" },
-    { id: "premium-aiming", audience: "free", title: "Try predictive aiming", text: "Stable v1.0 Standard and Premium, or Early Access, include Aimbot playstyles that lead moving targets.", link: "pricing" },
-    { id: "premium-api", audience: "free", title: "Sync your Brawl Stars stats", text: "With Stable v1.0 Premium or Early Access, add your Player Tag to sync trophies and win streaks through the Brawl Stars API. Use Push All to queue brawlers below your target.", link: "pricing" },
-];
 const BRAWLER_RARITIES = {
     "Common": { order: 1, color: "#b8bec9" },
     "Rare": { order: 2, color: "#58d65c" },
@@ -117,7 +97,6 @@ const state = {
     brawlerScrollbarCleanup: null,
     queueScrollbarCleanup: null,
     playstyleScrollbarCleanup: null,
-    profileScrollbarCleanup: null,
     mainViewScrollbarCleanup: null,
     runtimePollTimer: null,
     historyPollTimer: null,
@@ -127,10 +106,6 @@ const state = {
     forceScrollLogs: false,
     adbDevices: null,
     scanningAdb: false,
-    tips: [],
-    tipIndex: 0,
-    tipsTimer: null,
-    tipsBound: false,
 };
 
 function renderSyncButton() { return ""; }
@@ -338,7 +313,7 @@ async function bootstrap(cachedPayload = null) {
     state.selectedBrawler = state.selectedBrawler || payload.queue[0]?.brawler || payload.brawlers[0]?.name || "";
     state.playerInfo = { ok: false, player_tag: "", player_name: "", stats: {}, message: "Premium player data is unavailable in the public edition." };
     syncQueueFormState();
-    updateChrome();
+    renderNav();
     renderAll();
     showPendingAnnouncements();
     showPrivacyPrompt();
@@ -346,15 +321,6 @@ async function bootstrap(cachedPayload = null) {
     startHistoryPolling();
 }
 
-
-function updateChrome() {
-    const { app } = state.bootstrap;
-    document.getElementById("sidebarVersion").textContent = `${app.name} v${app.version}`;
-    const discordUrl = state.bootstrap.links?.discord?.url || "#";
-    document.getElementById("sidebarDiscordLink")?.setAttribute("href", discordUrl);
-    document.getElementById("officialDiscordLink")?.setAttribute("href", discordUrl);
-    renderNav();
-}
 
 function runtimeLabel(runtime) {
     if (runtime.state === "running") return "Running";
@@ -398,7 +364,6 @@ function setView(view) {
 }
 
 function renderAll() {
-    initializeTips();
     renderAlerts();
     renderDashboard();
     renderQueue();
@@ -609,7 +574,6 @@ function renderDashboard() {
                 </section>
             </div>
 
-            <section class="panel profile-switcher-card"><div class="profile-heading-copy"><p class="eyebrow">Profiles</p><h3 class="panel-title" id="currentProfileName">${escapeHtml(runtime.device === "default" ? "Выберите эмулятор в верхнем меню ADB" : runtime.device)}</h3></div><div class="profile-list" id="currentInstances"></div></section>
         </div>`;
 
     document.getElementById("browsePlaystylesBtn")?.addEventListener("click", () => setView("playstyles"));
@@ -921,7 +885,7 @@ function renderSelectedBrawlerEditor(brawler) {
     const currentWins = existing?.wins ?? 0;
     const configuredDefaultTarget = Number(state.bootstrap.settings.general.default_trophy_target || 1000);
     const defaultTarget = currentType === "wins" ? Math.max(currentWins + 10, 25) : configuredDefaultTarget;
-    const autoPickDefault = existing ? Boolean(existing.automatically_pick) : state.bootstrap.queue.length > 0;
+    const autoPickDefault = existing?.automatically_pick ?? true;
 
     return `
         <div class="queue-editor">
@@ -970,7 +934,6 @@ function renderSelectedBrawlerEditor(brawler) {
                 <span class="check-box"></span>
                 <span class="check-info">
                     <strong>Automatically pick this brawler</strong>
-                    <span>Enabled by default once you already have another brawler queued ahead of it.</span>
                 </span>
             </label>
 
@@ -3499,7 +3462,7 @@ function showPremiumModal() {
                 <div class="modal-header">
                     <p class="eyebrow premium-copy">Premium Feature</p>
                     <h3>Unlock more automation</h3>
-                    <p>Profiles, live player data, Push All and selected advanced controls are available in Pyla Premium. The public edition remains free and open-source.</p>
+                    <p>Live player data, Push All and selected advanced controls are available in Pyla Premium. The public edition remains free and open-source.</p>
                 </div>
                 <div class="premium-modal-actions">
                     <a class="btn btn-primary w-full premium-cta" href="https://pyla-ai.angelfirela.dev/premium" target="_blank" rel="noreferrer">Explore Premium</a>
@@ -3759,86 +3722,4 @@ function openPublicDevicePicker() {
     buttons[0].addEventListener("click", () => scan(false));
     buttons[1].addEventListener("click", () => scan(true));
     scan(false);
-}
-
-function initializeTips() {
-    const band = document.getElementById("tipsBand");
-    if (!band) return;
-    if (!state.tips.length) {
-        state.tips = PYLA_TIPS.filter(tip => !tip.audience || tip.audience === "free");
-        const lastTip = getStorageItem("pylaLastTip", "");
-        const choices = state.tips.map((tip, index) => ({ tip, index })).filter(({ tip }) => tip.id !== lastTip);
-        state.tipIndex = choices[Math.floor(Math.random() * choices.length)]?.index || 0;
-        renderTip();
-    }
-    band.classList.remove("hidden");
-    if (!state.tipsBound) {
-        state.tipsBound = true;
-        document.getElementById("previousTipBtn")?.addEventListener("click", () => changeTip(-1, true));
-        document.getElementById("nextTipBtn")?.addEventListener("click", () => changeTip(1, true));
-        band.addEventListener("mouseenter", stopTipsRotation);
-        band.addEventListener("mouseleave", scheduleTipsRotation);
-        band.addEventListener("focusin", stopTipsRotation);
-        band.addEventListener("focusout", () => {
-            // Wait for focus to reach its next element before deciding whether to rotate.
-            requestAnimationFrame(scheduleTipsRotation);
-        });
-        band.addEventListener("keydown", (event) => {
-            if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-            event.preventDefault();
-            changeTip(event.key === "ArrowLeft" ? -1 : 1, true);
-        });
-        document.addEventListener("visibilitychange", scheduleTipsRotation);
-    }
-    scheduleTipsRotation();
-}
-
-function stopTipsRotation() {
-    clearTimeout(state.tipsTimer);
-    state.tipsTimer = null;
-}
-
-function scheduleTipsRotation() {
-    stopTipsRotation();
-    const band = document.getElementById("tipsBand");
-    if (!band || document.hidden || band.matches(":hover") || band.contains(document.activeElement)) return;
-    state.tipsTimer = setTimeout(() => changeTip(1), TIP_ROTATION_MS);
-}
-
-function changeTip(direction, manual = false) {
-    if (!state.tips.length) return;
-    state.tipIndex = (state.tipIndex + direction + state.tips.length) % state.tips.length;
-    renderTip(manual);
-    scheduleTipsRotation();
-}
-
-function renderTip(manual = false) {
-    const tip = state.tips[state.tipIndex];
-    const content = document.getElementById("tipContent");
-    if (!tip || !content) return;
-    content.setAttribute("aria-live", manual ? "polite" : "off");
-    const viewLabels = { settings: "Open Settings", queue: "Open Brawlers", playstyles: "Browse Playstyles", dashboard: "Open Dashboard" };
-    const linkUrl = tip.link === "discord"
-        ? safeExternalUrl(state.bootstrap.links?.discord?.url)
-        : tip.link === "early-access" ? "https://pyla-ai.angelfirela.dev/pricing#early-access"
-        : tip.link === "pricing" ? "https://pyla-ai.angelfirela.dev/pricing" : "";
-    const linkLabel = tip.link === "discord" ? "Open Discord"
-        : tip.link === "early-access" ? "Explore Early Access" : "Compare plans";
-    const action = tip.view
-        ? `<button id="tipActionBtn" class="tips-link" type="button">${escapeHtml(viewLabels[tip.view])}<span aria-hidden="true">→</span></button>`
-        : linkUrl ? `<a class="tips-link" href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer">${linkLabel}<span aria-hidden="true">↗</span></a>` : "";
-    content.innerHTML = `<strong class="tips-title">${escapeHtml(tip.title)}</strong><p class="tips-text">${escapeHtml(tip.text)}</p>${action}`;
-    document.getElementById("tipCounter").textContent = `${state.tipIndex + 1} / ${state.tips.length}`;
-    setStorageItem("pylaLastTip", tip.id);
-    document.getElementById("tipActionBtn")?.addEventListener("click", () => {
-        if (tip.view === "settings") {
-            state.settingsSearch = "";
-            renderSettings();
-        }
-        setView(tip.view);
-        const target = tip.setting
-            ? document.querySelector(`#view-settings [data-setting-key="${tip.setting}"]`)?.closest(".setting-row, .timer-box")
-            : null;
-        target?.scrollIntoView({ block: "center" });
-    });
 }

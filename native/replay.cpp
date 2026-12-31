@@ -18,6 +18,8 @@ J settings(fs::path cfg) {
     auto again = b.value("play_again_on_win", J(false));
     b["play_again_on_win"] = again == "yes" || again == true;
     out["general"]["usage_stats"] = false;
+    if (out["native"].erase("confirmed"))
+        out["native"]["menu"] = true;
     out["native"]["hold_extra"] = b.value("seconds_to_hold_attack_after_reaching_max", 1.5);
     out["native"]["stuck_delay"] = b.value("unstuck_movement_delay", 2.4);
     out["native"]["escape_time"] = b.value("unstuck_movement_hold_time", 1.4);
