@@ -33,6 +33,22 @@ void combatContracts() {
         check(approach.reason == "going around obstacle" && std::abs(approach.move.y) > 80 &&
                   !scene.blocked(me, me + approach.move),
               "route to the partner beyond a thick wall");
+        cv::rectangle(scene.terrain, {265, 148}, {286, 233}, int(Tile::wall), cv::FILLED);
+        Brain brain;
+        auto step = [&](double t, bool contact) {
+            auto view = scene;
+            if (contact)
+                view.units.push_back({"enemy", {445, 540}});
+            return brain.decide(view, t, smart, "tara", catalog.at("tara"), cfg);
+        };
+        const auto initial = step(1., false);
+        for (int i = 1; i <= 4; ++i) {
+            const auto follow = step(1. + .16 * i, i % 2);
+            check(follow.move.dot(initial.move) > 0 && !scene.blocked(me, me + follow.move),
+                  "Keep the safe partner route through isolated contacts behind another wall");
+        }
+        step(1.8, true);
+        check(step(1.96, true).reason != "going around obstacle", "React to a sustained flank contact");
     }
     {
         Brain brain;

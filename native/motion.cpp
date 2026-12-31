@@ -2211,6 +2211,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (d.reason != prior)
             headingAt = detourUntil = -1;
     }
+    const double approachUntil = detourUntil;
     if (forecasting && hold < 0 && !d.protectAttack && superAt != t && t >= escapeUntil &&
         (!enemy || (real && !immune && !lob))) {
         const auto prior = d.reason;
@@ -2350,7 +2351,19 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                               script.commands.empty();
         const auto requested = pursuing ? delta : d.move;
         detour += camera;
-        if (len(requested) < 1 || !s.blocked(me, me + requested)) {
+        const bool keepRegroup = forecasting && ally && t < approachUntil && !previousTarget && real &&
+                                 !targetLineClear && !shot && distance > 300 && d.actions.empty() &&
+                                 !d.healing && d.localDanger < .25 && strategy.focusedAllyTarget != target &&
+                                 (d.reason == "flanking from cover" || d.reason == "blocked firing line" ||
+                                  d.reason == "moving to clear the shot") &&
+                                 detourIntent.dot(norm(ally->p - me, 1)) > .65 &&
+                                 priorCourse.dot(norm(detour - me, 1)) > .7 && len(detour - me) > 40 &&
+                                 !s.nearTile(me, Tile::gas, 135) && clearEscape(s, me, detour - me);
+        if (keepRegroup) {
+            detourUntil = approachUntil;
+            d.move = detour - me;
+            d.reason = "going around obstacle";
+        } else if (len(requested) < 1 || !s.blocked(me, me + requested)) {
             detour = {};
             detourUntil = 0;
         } else if (t < detourUntil && target == previousTarget && len(detour - me) > 22 &&
