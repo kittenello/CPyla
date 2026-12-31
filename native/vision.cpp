@@ -61,7 +61,7 @@ int readLobbyTrophies(const cv::Mat &rgb) {
     for (const auto &shape : contours) {
         const auto box = cv::boundingRect(shape);
         if (box.width < 34 || box.width > 45 || box.height < 24 || box.height > 34 ||
-            box.x < 60 || box.x > 165 || std::abs(box.y + box.height / 2 - 30) > 5 ||
+            box.x < 36 || box.x > 165 || std::abs(box.y + box.height / 2 - 30) > 5 ||
             cv::countNonZero(gold(box)) < 470)
             continue;
         if (!cup.empty())
@@ -128,7 +128,17 @@ int flameNumber(const cv::Mat &panel, bool lobby) {
         possible = true;
         if (box.height > 135 || box.width > 185 || box.y == 0 || box.br().y == red.rows)
             continue;
-        const auto mask = yellow(box);
+        cv::Mat mask = yellow(box);
+        bool bright = false;
+        if (lobby) {
+            cv::Mat white;
+            const auto expanded = cv::Rect(box.x, box.y, std::min(box.width + 12, panel.cols - box.x), box.height);
+            cv::inRange(panel(expanded), cv::Scalar::all(200), cv::Scalar::all(255), white);
+            if (cv::countNonZero(white) >= 300) {
+                mask = white;
+                bright = true;
+            }
+        }
         cv::Mat labels, stats, centers;
         const int count = cv::connectedComponentsWithStats(mask, labels, stats, centers);
         vector<int> digits;
@@ -143,7 +153,7 @@ int flameNumber(const cv::Mat &panel, bool lobby) {
             const cv::Rect r(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
                              stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
             if (r.height < .25 * box.height || r.height > .58 * box.height ||
-                r.y < .21 * box.height || r.br().y > .95 * box.height || r.x == 0 || r.br().x == box.width)
+                r.y < .21 * box.height || r.br().y > .95 * box.height || r.x == 0 || r.br().x == mask.cols)
                 return -1;
             cv::Mat upright;
             const cv::Matx23f skew(1, .12f, 0, 0, 1, 0);
@@ -153,7 +163,7 @@ int flameNumber(const cv::Mat &panel, bool lobby) {
                 return -1;
             value = value * 10 + digit;
         }
-        return value >= 2 ? value : -1;
+        return value >= (bright ? 6 : 2) ? value : -1;
     }
     if (lobby && !possible) {
         const cv::Rect center(115, 50, 65, 77);
@@ -167,7 +177,7 @@ int flameNumber(const cv::Mat &panel, bool lobby) {
 
 int resultMeter(const cv::Mat &panel) {
     cv::Mat gold, white;
-    cv::inRange(panel, cv::Scalar(184, 85, 0), cv::Scalar(255, 220, 105), gold);
+    cv::inRange(panel, cv::Scalar(184, 108, 0), cv::Scalar(255, 220, 105), gold);
     cv::inRange(panel, cv::Scalar::all(160), cv::Scalar::all(255), white);
     for (const auto &cup : scoreShapes(gold, 360)) {
         if (cup.width < 32 || cup.width > 44 || cup.height < 23 || cup.height > 35)
