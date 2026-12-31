@@ -379,6 +379,14 @@ void combatContracts() {
         scene.units.push_back({"enemy", {960, 880}});
         const auto switchTarget = Brain{}.decide(scene, 2., smart, "colt", colt, cfg);
         check(switchTarget.aim.y > 80, "prefer equivalent unshielded target");
+        auto respawn = scene;
+        respawn.mode = "duo_showdown";
+        respawn.units[1].p = me + V(100, 0);
+        respawn.units[1].shielded = false;
+        respawn.units[1].bubble = true;
+        const auto exposed = Brain{}.decide(respawn, 2., smart, "colt", colt, cfg);
+        check(has(exposed, "attack") && exposed.aim.y > 80,
+              "Prefer an exposed shot over a point-blank spawn bubble on first sight");
         scene.units.pop_back();
         const auto shield = Brain{}.decide(scene, 2., smart, "colt", colt, cfg);
         check(has(shield, "attack") && !has(shield, "super"), "damage shield is not immunity");
@@ -489,8 +497,14 @@ void combatContracts() {
         const auto distantTarget = duel(410);
         check(!has(play("tara", distantTarget), "super"), "save distant area super");
         auto pair = distantTarget;
-        pair.units.push_back({"enemy", {1350, 610}});
+        pair.units.push_back({"teammate", {900, 620}});
+        pair.units.push_back({"enemy", {1370, 610}});
         check(has(play("tara", pair), "super"), "catch grouped targets");
+        pair.units.back().bubble = true;
+        check(!has(play("tara", pair), "super"), "A spawning opponent is not a second damage target");
+        pair.units.back().bubble = false;
+        pair.units.back().shielded = true;
+        check(!has(play("tara", pair), "super"), "Do not spend an area super for a shielded second target");
         auto zone = duel(350);
         check(!has(play("lou", zone), "super"), "save zone control in open space");
         zone.terrain(180, 450) = int(Tile::bush);

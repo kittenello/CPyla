@@ -1253,6 +1253,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             cost -= 6000;
         if (u.invulnerable)
             cost += 12000;
+        else if (u.bubble && adaptiveCombat && showdown && aim)
+            cost += 1000;
         else if (u.shielded && aim)
             cost += 115;
         if (cost < score) {
@@ -1422,7 +1424,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool ignoresWalls =
         info.contains("ignore_walls_for_supers") && info["ignore_walls_for_supers"] == true;
     const bool grouped = tactical && s.super && std::ranges::any_of(s.units, [&](const Object &u) {
-                             return &u != enemy && u.kind == "enemy" && !u.invulnerable &&
+                             return &u != enemy && u.kind == "enemy" && !u.invulnerable && !u.bubble &&
+                                    !(type == "damage" && u.shielded) &&
                                     u.confidence >= .70 && len(u.p - enemy->p) < 170 && len(u.p - me) <= sr &&
                                     (ignoresWalls || !s.blocked(me, u.p, true));
                          });
