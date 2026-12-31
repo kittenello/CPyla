@@ -1795,14 +1795,32 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 }
             }
         }
-        if (showdown && occluded && !exitPoint && !lob && !melee && charge <= 0 && !d.healing &&
-            !occluded->invulnerable && !occluded->bubble && occluded->lastVisibleConfidence >= .7 &&
-            t - occluded->seen <= .32 && attackAt <= occluded->seen && t - attackAt >= .24 &&
-            len(occluded->p - me) >= 1 && len(occluded->p - me) <= std::min(range, 195.) &&
-            !s.blocked(me, occluded->p, true) && !screened(s, me, occluded->p - me, *occluded)) {
-            shot = occluded->p - me;
-            attack();
-            d.bushShot = std::ranges::find(d.actions, "attack") != d.actions.end();
+        if (showdown && !shot && !lob && !melee && charge == 0 && !d.healing && !d.protectAttack &&
+            d.actions.empty() && !s.ammoEmpty && s.cameraReliable && opts.value("tracking", true) &&
+            abilityReady(attackAt, .24)) {
+            double closest = std::min(range, 195.);
+            for (const auto &u : tracks.last) {
+                if (u.kind != "enemy" || t <= u.seen || t - u.seen > .32 || attackAt > u.seen ||
+                    u.invulnerable || u.bubble || u.lastVisibleConfidence < .7)
+                    continue;
+                const V offset = u.p - me;
+                const double gap = len(offset);
+                if (gap < 1 || gap > closest || !s.nearTile(u.p, Tile::bush) ||
+                    s.blocked(me, u.p, true) || screened(s, me, offset, u))
+                    continue;
+                closest = gap;
+                shot = offset;
+            }
+            if (shot) {
+                const int visibleTarget = d.target;
+                d.target = 0;
+                attack();
+                d.bushShot = std::ranges::find(d.actions, "attack") != d.actions.end();
+                if (!d.bushShot) {
+                    d.target = visibleTarget;
+                    shot.reset();
+                }
+            }
         }
         const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
         const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);

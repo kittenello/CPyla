@@ -94,6 +94,15 @@ void combatContracts() {
         auto blocked = brain;
         auto late = brain;
         auto rapid = brain;
+        auto distant = brain;
+        auto visible = brain;
+        scene.units.push_back({"enemy", me + V(0, 650)});
+        check(play(distant, 1.26).bushShot, "a distant opponent cannot suppress a close bush shot");
+        scene.units.back().p = me + V(0, 180);
+        auto direct = play(visible, 1.26);
+        check(!direct.bushShot && has(direct, "attack") && direct.aim.y > 90,
+              "prefer a visible opponent in range over a remembered one");
+        scene.units.pop_back();
         for (int i = 1; i <= 7; ++i)
             check(!has(play(rapid, 1. + i * .03), "attack"), "wait for the bush shot interval");
         check(has(play(rapid, 1.26), "attack"), "retain the same bush shot at high frame rates");
