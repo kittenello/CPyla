@@ -346,6 +346,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::atomic<int> dropped = 0, stale = 0;
             std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
             std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0, clearances = 0;
+            std::atomic<int> superPresses = 0, gadgetPresses = 0, hyperchargePresses = 0;
             std::atomic<int> bushShots = 0;
             std::atomic<double> inputAge = 0, dragSent = -1;
             std::atomic<int> skippedConversions = 0;
@@ -442,8 +443,16 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                         } else if (e.action == 1)
                             ++moveStops;
                     }
-                    if (e.pointer == 2 && e.action == 0)
-                        ++attackPresses;
+                    if (e.action == 0) {
+                        if (e.pointer == 2)
+                            ++attackPresses;
+                        else if (e.pointer == 3)
+                            ++superPresses;
+                        else if (e.pointer == 4)
+                            ++gadgetPresses;
+                        else if (e.pointer == 5)
+                            ++hyperchargePresses;
+                    }
                     if (e.bushShot && e.action == 1)
                         ++bushShots;
                     if (e.pointer == 3 && e.action == 2)
@@ -557,6 +566,9 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             {"movement_releases", moveStops.load()},
                             {"movement_timeouts", moveTimeouts.load()},
                             {"attack_presses", attackPresses.load()},
+                            {"super_presses", superPresses.load()},
+                            {"gadget_presses", gadgetPresses.load()},
+                            {"hypercharge_presses", hyperchargePresses.load()},
                             {"bush_shots", bushShots.load()},
                             {"aimed_supers", aimedSupers.load()},
                             {"ball_kicks", ballKicks.load()},
