@@ -1061,6 +1061,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const bool compensated = opts.value("camera_compensation", false);
     const double latency = std::max(opts.value("latency_ms", 65.) / 1000., frameAge);
     double projectileSpeed = 0, correction = 0;
+    const bool showdown = s.mode.ends_with("showdown");
     const auto shotAt = [&](const Object &unit, bool currentLineClear) -> std::optional<V> {
         correction = 0;
         const auto offset = unit.p - me;
@@ -1068,7 +1069,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (distance < 1 || !currentLineClear)
             return {};
         const auto direct = distance <= range ? std::optional<V>(offset) : std::nullopt;
-        if (!predictive || distance <= 40)
+        if (!predictive || distance <= 40 ||
+            (showdown && script.commands.empty() && !lob && distance <= 105 && direct))
             return direct;
         if (!unit.predictable) {
             if (s.mode.ends_with("showdown") && script.commands.empty() && distance > range * .67 &&
@@ -1125,7 +1127,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     double allyToBall = INFINITY, enemyToBall = INFINITY;
     const bool knockout = objectives && s.mode == "knockout";
     const bool adaptiveCombat = script.commands.empty() && terrainAware && (rush || survive || team);
-    const bool showdown = s.mode.ends_with("showdown");
     const bool finals = showdown && s.remaining == 2;
     using Plan = ::showdown::Plan;
     const auto profileIt =
@@ -1173,6 +1174,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (!aim)
             cost += currentLineClear ? 850 : 4000;
         if (adaptiveCombat && aim && u.kind == "enemy") {
+            if (showdown && !lob && !u.shielded && len(u.p - me) <= 135 && u.confidence >= .7)
+                cost -= 320;
             if (forecasting && strategy.focusedAllyTarget == u.id)
                 cost -= 145;
             if (!u.shielded && showdown && u.confidence >= .75 && !u.ambiguousHealth && u.health &&

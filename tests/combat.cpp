@@ -25,6 +25,22 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(95);
+        scene.mode = "duo_showdown";
+        scene.units[1].confidence = .95;
+        scene.units[1].predictable = true;
+        scene.units[1].velocity = {0, 350};
+        scene.units.push_back({"enemy", me + V(0, 205)});
+        scene.units.back().health = .1;
+        scene.units.push_back({"teammate", me + V(0, 320)});
+        scene.units.back().health = .2;
+        auto fire = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
+        check(has(fire, "attack") && fire.aim.x > 90, "shoot a close threat before assisting a distant ally");
+        cv::rectangle(scene.terrain, {333, 165}, {343, 195}, int(Tile::wall), cv::FILLED);
+        auto blocked = Brain{}.decide(scene, 2., smart, "gene", catalog.at("gene"), cfg);
+        check(blocked.aim.x < 40, "do not force a close shot through cover");
+    }
+    {
         auto solo = duel(400);
         solo.units.resize(1);
         solo.mode = "solo_showdown";
