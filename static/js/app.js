@@ -851,7 +851,8 @@ function renderBrawlerCards() {
     return filtered.map((item) => {
         const liveValue = statSort ? getLiveBrawlerStats(item.name)?.[state.brawlerSort] : null;
         const rarityStyle = state.brawlerSort === "rarity" ? ` style="color: ${BRAWLER_RARITIES[item.rarity]?.color || BRAWLER_RARITIES.Unknown.color}"` : "";
-        const value = liveValue == null ? "—" : Number(liveValue);
+        const low = state.brawlerSort === "win_streak" && getLiveBrawlerStats(item.name).win_streak_below_two;
+        const value = low ? "&lt;2" : liveValue == null ? "—" : Number(liveValue);
         const valueMarkup = state.brawlerSort === "trophies"
             ? `<small class="brawler-sort-value">${value}${trophyIconMarkup()}</small>`
             : state.brawlerSort === "win_streak"
@@ -873,7 +874,8 @@ function renderSelectedBrawlerEditor(brawler) {
     const existing = findExistingQueueItem(brawler.name);
     const currentType = state.queueTargetType;
     const currentTrophies = liveStats.trophies ?? existing?.trophies ?? 0;
-    const currentWinStreak = liveStats.win_streak ?? existing?.win_streak ?? 0;
+    const lowStreak = liveStats.win_streak_below_two ?? (liveStats.win_streak == null && existing?.win_streak_below_two);
+    const currentWinStreak = lowStreak ? "" : liveStats.win_streak ?? existing?.win_streak ?? 0;
     const currentWins = existing?.wins ?? 0;
     const configuredDefaultTarget = Number(state.bootstrap.settings.general.default_trophy_target || 1000);
     const defaultTarget = currentType === "wins" ? Math.max(currentWins + 10, 25) : configuredDefaultTarget;
@@ -886,7 +888,7 @@ function renderSelectedBrawlerEditor(brawler) {
                 <div>
                     <p class="eyebrow">Selected Brawler</p>
                     <h3 class="panel-title" data-i18n-skip>${escapeHtml(brawler.name)}</h3>
-                    <p class="meta-line">${liveStats.trophies != null ? `BrawlTools · ${escapeHtml(state.playerInfo.player_name)}${liveStats.power_level != null ? ` · Lvl ${liveStats.power_level}` : ""}` : "Manual values are available if you do not use a player tag."}</p>
+                    <p class="meta-line">${liveStats.observed_at ? "In-game stats" : liveStats.trophies != null ? `BrawlTools · ${escapeHtml(state.playerInfo.player_name)}${liveStats.power_level != null ? ` · Lvl ${liveStats.power_level}` : ""}` : "Manual values are available if you do not use a player tag."}</p>
                 </div>
             </div>
 
@@ -907,7 +909,7 @@ function renderSelectedBrawlerEditor(brawler) {
                     </label>
                     <label class="input-group">
                         <span>Current Win Streak</span>
-                        <input id="queueWinStreak" type="number" min="0" value="${currentWinStreak}">
+                        <input id="queueWinStreak" type="number" min="0" value="${currentWinStreak}" ${lowStreak ? 'placeholder="&lt;2"' : ""}>
                     </label>
                 ` : `
                     <label class="input-group">
@@ -2204,6 +2206,7 @@ async function refreshRuntimeState() {
         const result = await fetchJSON("/api/runtime/status", {}, true);
         if (!result.ok || !result.runtime) return;
         const previousState = state.bootstrap.runtime?.state;
+        const previousScore = state.bootstrap.runtime?.last_score?.observed_at;
         state.bootstrap.runtime = result.runtime;
         updateSessionTimer();
         // Keep this as a second refresh trigger while Pyla is running. The
@@ -2211,6 +2214,7 @@ async function refreshRuntimeState() {
         // refreshMatchHistory de-duplicates overlapping requests.
         if (result.runtime.is_running) await refreshMatchHistory();
         if (result.runtime.is_running || previousState === "running" || previousState === "paused") await refreshRunningQueue();
+        if (state.currentView === "queue" && previousScore !== result.runtime.last_score?.observed_at) renderQueue();
         if (previousState !== result.runtime.state) {
             renderDashboard();
             renderQueueDock();
@@ -3023,6 +3027,7 @@ async function refreshPlayerInfo(value, save) {
             });
             if (!isCurrent()) return;
             current.settings.general.player_tag = result.player_tag;
+            if (current.runtime) delete current.runtime.last_score;
             current.queue = result.items;
             state.playerTagDraft = null;
             renderDashboard();
@@ -3046,13 +3051,16 @@ async function refreshPlayerInfo(value, save) {
 async function saveQueueItem() {
     const existing = findExistingQueueItem(state.selectedBrawler);
     const liveStats = getLiveBrawlerStats(state.selectedBrawler);
+    const input = document.getElementById("queueWinStreak");
+    const unknown = (liveStats.win_streak_below_two ?? (liveStats.win_streak == null && existing?.win_streak_below_two)) && !input?.value;
     const payload = {
         brawler: state.selectedBrawler,
         type: state.queueTargetType,
         push_until: Number(document.getElementById("queuePushUntil")?.value || 0),
         trophies: Number(document.getElementById("queueTrophies")?.value || (liveStats.trophies ?? existing?.trophies ?? 0)),
         wins: Number(document.getElementById("queueWins")?.value || existing?.wins || 0),
-        win_streak: Number(document.getElementById("queueWinStreak")?.value || (liveStats.win_streak ?? existing?.win_streak ?? 0)),
+        win_streak: unknown ? 0 : Number(input?.value || (liveStats.win_streak ?? existing?.win_streak ?? 0)),
+        ...(unknown ? { win_streak_below_two: true } : {}),
         automatically_pick: document.getElementById("queueAutoPick")?.checked || false,
     };
 
@@ -3298,7 +3306,10 @@ function selectBrawlerFromQueue(brawlerName) {
 }
 
 function getLiveBrawlerStats(brawlerName) {
-    return state.playerInfo.stats[brawlerName] || {};
+    const api = state.playerInfo.stats[brawlerName] || {};
+    const score = state.bootstrap?.runtime?.last_score;
+    if (score?.brawler !== brawlerName || score.observed_at * 1000 < state.playerCheckedAt - 30000) return api;
+    return { ...api, ...score };
 }
 
 function hasLivePlayerStats() {

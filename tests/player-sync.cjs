@@ -62,6 +62,15 @@ async function test() {
             assert.deepEqual(values, [...values].sort((a, b) => direction === "asc" ? a - b : b - a));
         }
     }
+    state.bootstrap.runtime = { last_score: { brawler: "gene", observed_at: Date.now() / 1000,
+        trophies: 48, win_streak: 4 } };
+    const updated = ctx.renderSelectedBrawlerEditor({ name: "gene" });
+    assert.match(updated, /id="queueTrophies"[^>]*value="48"/);
+    assert.match(updated, /id="queueWinStreak"[^>]*value="4"/);
+    state.bootstrap.runtime.last_score.win_streak_below_two = true;
+    assert.match(ctx.renderSelectedBrawlerEditor({ name: "gene" }), /placeholder="&lt;2"/);
+    state.bootstrap.runtime.last_score.observed_at -= 60;
+    assert.equal(ctx.getLiveBrawlerStats("gene").win_streak, profile.stats.gene.win_streak);
     input.value = "#2QQQQ";
     await save();
     assert.equal(state.bootstrap.settings.general.player_tag, profile.player_tag);

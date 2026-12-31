@@ -45,7 +45,7 @@ static std::optional<int> estimateTrophies(int before, int streak, const string 
     int delta = 0;
     if (result == "victory") {
         auto [limit, gain] = *std::ranges::find_if(wins, [before](auto row) { return before <= row.first; });
-        delta = gain * multiplier + (before < 2000 ? std::clamp(streak - 1, 0, 10) : 0);
+        delta = gain * multiplier + std::clamp(streak - 1, 0, 10);
     } else if (result == "defeat") {
         auto [limit, loss] =
             *std::ranges::find_if(losses, [before](auto row) { return before <= row.first; });
@@ -336,9 +336,11 @@ void MatchReview::record(J &entry, double t) const {
 }
 
 Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool allowMenu) {
-    placementUpdated = trophiesUpdated = trophyGoal = false;
-    if (s.state != "lobby_menu")
-        trophyFrames = 0;
+    placementUpdated = trophiesUpdated = trophyGoal = streakUpdated = false;
+    if (candidate != s.state) {
+        cups = streak = {};
+        resultSince = -1;
+    }
     Decision d;
     d.reason = "release";
     d.input = InputIntent::release;
@@ -437,9 +439,10 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     string name = item.at("brawler");
     if (name != selecting) {
         selecting = name;
-        pick = selectionAttempts = trophyFrames = 0;
+        pick = selectionAttempts = 0;
+        cups = streak = {};
         trophyBaseline = -1;
-        pendingTrophies = false;
+        pendingTrophies = pendingStreak = false;
     }
     const int target = item.value("push_until", 0);
     const bool trackTrophies = item.value("type", "wins") == "trophies" && target > 0;
@@ -466,20 +469,54 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     if (state == "showdown_exit" && inMatch && defeatAt < 0 && !review.mode.empty())
         defeatAt = t;
+    auto setStreak = [&](int value) {
+        if (value == Scene::belowTwo) {
+            if (item.value("win_streak", 0) < 2)
+                return;
+            item["win_streak_below_two"] = true;
+            value = 0;
+        } else
+            item.erase("win_streak_below_two");
+        item["win_streak"] = value;
+    };
     if (resultScreen) {
         if (inMatch) {
+            const bool readCups = cups.observe(s.resultTrophies, t);
+            const bool readStreak = streak.observe(s.winStreak, t);
+            if (s.resultPanel && allowMenu) {
+                if (resultSince < 0)
+                    resultSince = t;
+                if (t - resultSince < (readCups && (readStreak || s.winStreak < 0) ? .85 : 2.)) {
+                    d.reason = "Reading match rewards";
+                    return d;
+                }
+            }
             inMatch = false;
             lastResult = state;
             string result =
                 state == "victory" || state == "defeat" || state == "draw" ? state : "unconfirmed";
-            if (result == "victory") {
+            if (readStreak && s.winStreak >= 2 && result == "unconfirmed" &&
+                (s.streakBonus > 0 || s.winStreak > item.value("win_streak", 0)))
+                result = "victory";
+            if (result == "victory")
                 item["wins"] = item.value("wins", 0) + 1;
-                item["win_streak"] = item.value("win_streak", 0) + 1;
-            } else if (result == "defeat")
-                item["win_streak"] = 0;
+            if (result == "defeat")
+                setStreak(0);
+            else if (readStreak)
+                setStreak(s.winStreak);
+            else if (result == "victory" && !item.value("win_streak_below_two", false))
+                setStreak(item.value("win_streak", 0) + 1);
             J before = nullptr, after = nullptr, delta = nullptr;
-            pendingTrophies = trackTrophies;
-            if (!trackTrophies && cfg["native"].value("estimate_trophies", false) && item.contains("trophies")) {
+            pendingTrophies = pendingStreak = true;
+            if (readCups) {
+                if (trophyBaseline >= 0) {
+                    before = trophyBaseline;
+                    delta = s.resultTrophies - trophyBaseline;
+                }
+                after = s.resultTrophies;
+                item["trophies"] = s.resultTrophies;
+            } else if (!trackTrophies && cfg["native"].value("estimate_trophies", false) &&
+                       item.contains("trophies") && !item.value("win_streak_below_two", false)) {
                 int old = item.at("trophies").get<int>();
                 auto next = estimateTrophies(old, item.value("win_streak", 0), result,
                                              cfg["general"].value("trophies_multiplier", 1));
@@ -499,9 +536,15 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                                {"trophy_before", before},
                                {"trophy_after", after},
                                {"trophy_delta", delta},
-                               {"trophy_source", after.is_null() ? "unknown" : "estimated"},
+                               {"trophy_source", readCups ? "result" : after.is_null() ? "unknown" : "estimated"},
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
+            if (item.value("win_streak_below_two", false))
+                history.back()["win_streak_below_two"] = true;
+            if (readStreak)
+                history.back()["streak_source"] = "result";
+            if (result == "victory" && !item.value("win_streak_below_two", false))
+                history.back()["streak_bonus"] = std::clamp(item.value("win_streak", 0) - 1, 0, 10);
             review.record(history.back(), defeatAt >= matchStart ? defeatAt : t);
             if (confirmedPlace)
                 history.back()["place"] = confirmedPlace;
@@ -512,6 +555,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                          result == "victory" && !completed;
             if (completed)
                 advance();
+            else if (again)
+                trophyBaseline = readCups ? s.resultTrophies : -1;
             auto pause = cfg["native"].value("break_seconds", 0);
             if (pause > 0) {
                 restUntil = std::max(restUntil, t + pause);
@@ -544,17 +589,38 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             }
             return d;
         }
-        if (trackTrophies) {
-            const int value = s.lobbyTrophies;
-            if (value < 0 || !trophyFrames || trophySample != value) {
-                trophySample = value;
-                trophySince = t;
-                trophyFrames = 0;
+        const bool stableStreak = streak.observe(s.winStreak, t);
+        if (stableStreak) {
+            const auto prior = item.value("win_streak", 0);
+            const bool wasLow = item.value("win_streak_below_two", false);
+            setStreak(s.winStreak);
+            bool low = item.value("win_streak_below_two", false);
+            streakUpdated = prior != item.value("win_streak", 0) || low != wasLow;
+            if (pendingStreak && !data.at("history").empty()) {
+                auto &row = data["history"].back();
+                if (row.at("brawler") == name && (s.winStreak >= 0 || streakUpdated)) {
+                    row["win_streak"] = item.at("win_streak");
+                    row["streak_source"] = "lobby";
+                    if (low)
+                        row["win_streak_below_two"] = true;
+                    else
+                        row.erase("win_streak_below_two");
+                    if (low || row.at("result") != "victory")
+                        row.erase("streak_bonus");
+                    else
+                        row["streak_bonus"] = std::clamp(item.value("win_streak", 0) - 1, 0, 10);
+                    streakUpdated = true;
+                }
             }
-            if (value < 0 || ++trophyFrames < 3 || t - trophySince < .5) {
-                d.reason = "Waiting for a stable brawler trophy count";
-                return d;
-            }
+            pendingStreak = false;
+        }
+        const int value = s.lobbyTrophies;
+        const bool stable = cups.observe(value, t);
+        if (trackTrophies && !stable) {
+            d.reason = "Waiting for a stable brawler trophy count";
+            return d;
+        }
+        if (stable) {
             trophiesUpdated = trophyBaseline != value || pendingTrophies;
             item["trophies"] = value;
             if (pendingTrophies && !data.at("history").empty()) {
@@ -570,14 +636,14 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             }
             pendingTrophies = false;
             trophyBaseline = value;
-            if (value >= target) {
+            if (trackTrophies && value >= target) {
                 trophyGoal = true;
                 d.reason = "Trophy target reached";
                 advance();
                 return d;
             }
         }
-        if (t - lastClick > 4)
+        if (t - lastClick > 4 && (s.winStreak == -1 || stableStreak))
             tap("proceed");
     } else if (state.starts_with("brawler_") &&
                item.value("automatically_pick", false) && picked != name) {

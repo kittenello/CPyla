@@ -87,7 +87,9 @@ struct ProjectileObservation {
 };
 int readLobbyTrophies(const cv::Mat &rgb);
 struct Scene {
-    int lobbyTrophies = -1;
+    static constexpr int belowTwo = -2;
+    int lobbyTrophies = -1, resultTrophies = -1, winStreak = -1, streakBonus = -1;
+    bool resultPanel = false;
     vector<Object> units;
     vector<ProjectileObservation> projectiles;
     vector<Hazard> hazards, activeHazards;
@@ -480,6 +482,18 @@ struct MatchReview {
     void observe(const Scene &, double, const J &, const string &);
     void record(J &, double) const;
 };
+struct ScoreSample {
+    int value = -1, frames = 0;
+    double since = 0;
+    bool observe(int reading, double t) {
+        if (reading == -1 || !frames || reading != value) {
+            value = reading;
+            since = t;
+            frames = 0;
+        }
+        return reading != -1 && ++frames >= 3 && t - since >= .5;
+    }
+};
 struct Flow {
     MatchReview review;
     string state = "unknown", candidate, lastResult, picked, selecting, resultAction;
@@ -488,9 +502,10 @@ struct Flow {
     double lastBattle = -1, defeatAt = -1;
     bool inMatch = false;
     bool placementUpdated = false, trophiesUpdated = false, trophyGoal = false;
-    int trophySample = -1, trophyFrames = 0, trophyBaseline = -1;
-    double trophySince = -1;
-    bool pendingTrophies = false;
+    ScoreSample cups, streak;
+    int trophyBaseline = -1;
+    double resultSince = -1;
+    bool pendingTrophies = false, pendingStreak = false, streakUpdated = false;
     double cardTap = -100, giftSwipe = -100;
     int selectionAttempts = 0;
     Decision process(const Scene &, double, J &, const J &, bool allowMenu);

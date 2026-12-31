@@ -688,6 +688,52 @@ int main(int argc, char **argv) try {
           "Skip a completed trophy goal before playing and select the next brawler");
     cfg["bot"]["play_again_on_win"] = false;
     flow = {};
+    data["queue"] = J::array({J{{"brawler", "juju"}, {"type", "trophies"}, {"trophies", 0},
+                                {"push_until", 36}, {"win_streak", 0}}});
+    screen.winStreak = 2;
+    for (double time : {1., 1.1, 1.4, 1.7})
+        frame("lobby_menu", time, 27);
+    check(data["queue"][0]["win_streak"] == 2, "Read the flame starting with the second victory");
+    frame("match", 4);
+    frame("match", 5);
+    screen.resultPanel = true;
+    screen.resultTrophies = 35;
+    screen.streakBonus = 2;
+    frame("showdown_result", 6);
+    check(frame("showdown_result", 6.1).actions.empty(), "Wait for reward animations");
+    screen.winStreak = 3;
+    screen.resultTrophies = 37;
+    for (double time : {6.3, 6.6, 6.9, 7.2})
+        frame("showdown_result", time);
+    check(data["queue"][0]["win_streak"] == 3 && data["queue"][0]["trophies"] == 37 &&
+              data["history"].back()["trophy_delta"] == 10 && data["history"].back()["streak_bonus"] == 2 &&
+              data["history"].back()["streak_source"] == "result", "Read the total once including bonus");
+    screen = {};
+    screen.winStreak = 3;
+    for (double time : {8., 8.1, 8.4, 8.7})
+        frame("lobby_menu", time, 37);
+    check(flow.trophyGoal && data["queue"].empty(), "Confirm the result in lobby before advancing");
+    for (int initial : {1, 5}) {
+        flow = {};
+        data["queue"] = J::array({J{{"brawler", "gene"}, {"win_streak", initial}}});
+        screen.winStreak = Scene::belowTwo;
+        for (double time : {1., 1.1, 1.4, 1.7})
+            frame("lobby_menu", time, 35);
+        check(initial == 1 ? data["queue"][0]["win_streak"] == 1
+                           : data["queue"][0].value("win_streak_below_two", false),
+              "A missing flame means zero or one, not a confirmed loss");
+    }
+    for (int next : {1, 2, 4, 10, 11, 12, 99}) {
+        flow = {};
+        screen = {};
+        data["queue"] = J::array({J{{"brawler", "gene"}, {"trophies", 35}, {"win_streak", next - 1}}});
+        frame("match", 1);
+        frame("match", 1.1);
+        frame("victory", 4);
+        frame("victory", 4.1);
+        check(data["queue"][0]["trophies"] == 45 + std::min(next - 1, 10), "Streak bonus cap");
+    }
+    flow = {};
     data["queue"] = J::array({J{{"brawler", "elprimo"}, {"automatically_pick", true}}});
     double t = 10;
     auto transition = [&](string state) {

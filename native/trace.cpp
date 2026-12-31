@@ -501,6 +501,9 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                                                                        : "unknown"}});
     detail["perception"] = {{"screen", s.state},
                             {"lobby_trophies", s.lobbyTrophies},
+                            {"result_trophies", s.resultTrophies},
+                            {"win_streak", s.winStreak},
+                            {"streak_bonus", s.streakBonus},
                             {"mode", s.mode},
                             {"fallen", s.fallen},
                             {"remaining", s.remaining},

@@ -42,7 +42,9 @@ static int trophyDigit(const cv::Mat &ink) {
         } else
             second = std::min(second, error);
     }
-    return best <= 255 * 17 && second - best >= 255 * 2 ? digit : -1;
+    const bool clear = best <= 255 * 17 && second - best >= 255 * 2;
+    const bool distinct = best <= 255 * 19 && second - best >= 255 * 6;
+    return clear || distinct ? digit : -1;
 }
 
 int readLobbyTrophies(const cv::Mat &rgb) {
@@ -95,6 +97,158 @@ int readLobbyTrophies(const cv::Mat &rgb) {
 }
 
 namespace {
+cv::Mat scoreRegion(const cv::Mat &rgb, cv::Rect area) {
+    auto point = [&](cv::Point p) {
+        return cv::Point(cvRound(p.x * rgb.cols / 1600.), cvRound(p.y * rgb.rows / 900.));
+    };
+    cv::Mat scaled;
+    cv::resize(rgb(cv::Rect(point(area.tl()), point(area.br()))), scaled, area.size());
+    return scaled;
+}
+
+vector<cv::Rect> scoreShapes(const cv::Mat &mask, int minArea) {
+    vector<vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    vector<cv::Rect> boxes;
+    for (const auto &shape : contours)
+        if (cv::contourArea(shape) >= minArea)
+            boxes.push_back(cv::boundingRect(shape));
+    std::ranges::sort(boxes, {}, &cv::Rect::x);
+    return boxes;
+}
+
+int flameNumber(const cv::Mat &panel, bool lobby) {
+    cv::Mat red, yellow;
+    cv::inRange(panel, cv::Scalar(200, 36, 20), cv::Scalar(255, 125, 120), red);
+    cv::inRange(panel, cv::Scalar(175, 193, 15), cv::Scalar(255, 255, 160), yellow);
+    bool possible = false;
+    for (const auto &box : scoreShapes(red, 600)) {
+        if (box.height < 65 || box.width < 42)
+            continue;
+        possible = true;
+        if (box.height > 135 || box.width > 185 || box.y == 0 || box.br().y == red.rows)
+            continue;
+        const auto mask = yellow(box);
+        cv::Mat labels, stats, centers;
+        const int count = cv::connectedComponentsWithStats(mask, labels, stats, centers);
+        vector<int> digits;
+        for (int i = 1; i < count; ++i)
+            if (stats.at<int>(i, cv::CC_STAT_AREA) >= 110)
+                digits.push_back(i);
+        if (digits.empty() || digits.size() > 5)
+            continue;
+        std::ranges::sort(digits, {}, [&](int i) { return stats.at<int>(i, cv::CC_STAT_LEFT); });
+        int value = 0;
+        for (int i : digits) {
+            const cv::Rect r(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
+                             stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
+            if (r.height < .25 * box.height || r.height > .58 * box.height ||
+                r.y < .21 * box.height || r.br().y > .95 * box.height || r.x == 0 || r.br().x == box.width)
+                return -1;
+            cv::Mat upright;
+            const cv::Matx23f skew(1, .12f, 0, 0, 1, 0);
+            cv::warpAffine(labels(r) == i, upright, skew, {r.width + 10, r.height});
+            int digit = trophyDigit(upright(cv::boundingRect(upright)));
+            if (digit < 0 || (!value && !digit))
+                return -1;
+            value = value * 10 + digit;
+        }
+        return value >= 2 ? value : -1;
+    }
+    if (lobby && !possible) {
+        const cv::Rect center(115, 50, 65, 77);
+        cv::Mat dark;
+        cv::inRange(panel(center), cv::Scalar::all(0), cv::Scalar::all(105), dark);
+        if (cv::countNonZero(dark) > .84 * center.area() && cv::countNonZero(red(center)) < 100)
+            return Scene::belowTwo;
+    }
+    return -1;
+}
+
+int resultMeter(const cv::Mat &panel) {
+    cv::Mat gold, white;
+    cv::inRange(panel, cv::Scalar(184, 85, 0), cv::Scalar(255, 220, 105), gold);
+    cv::inRange(panel, cv::Scalar::all(160), cv::Scalar::all(255), white);
+    for (const auto &cup : scoreShapes(gold, 360)) {
+        if (cup.width < 32 || cup.width > 44 || cup.height < 23 || cup.height > 35)
+            continue;
+        int x = cup.br().x;
+        const int y = cup.y + cup.height / 2 - 17;
+        if (y < 0 || y + 34 > white.rows || x + 150 > white.cols)
+            continue;
+        const auto digits = white(cv::Rect(x, y, 150, 34));
+        int value = 0, count = 0, end = 0;
+        for (auto r : scoreShapes(digits, 50)) {
+            if (r.x - end > (count ? 7 : 18) || r.height < 18 || r.height > 31)
+                break;
+            auto glyph = digits(r);
+            if (r.height >= 25 && r.width >= 11 && r.width <= 23 &&
+                cv::countNonZero(glyph) < .48 * r.area() &&
+                cv::countNonZero(glyph({0, 0, r.width / 2, r.height / 3})) <= 3 &&
+                cv::countNonZero(glyph({0, 2 * r.height / 3, r.width / 2, r.height / 3})) >= 12)
+                return count ? value : -1;
+            if (r.width < 7 || r.width > 21 || ++count > 5 || (count > 1 && !value))
+                break;
+            const int digit = trophyDigit(glyph);
+            if (digit < 0)
+                break;
+            value = value * 10 + digit;
+            end = r.br().x;
+        }
+    }
+    return -1;
+}
+
+int resultBonus(const cv::Mat &panel) {
+    cv::Mat white, gold;
+    cv::inRange(panel, cv::Scalar::all(160), cv::Scalar::all(255), white);
+    cv::inRange(panel, cv::Scalar(184, 85, 0), cv::Scalar(255, 220, 105), gold);
+    for (const auto &cup : scoreShapes(gold, 620)) {
+        if (cup.width < 40 || cup.width > 62 || cup.height < 30 || cup.height > 55)
+            continue;
+        const int x = cup.br().x, y = cup.y - 6;
+        if (y < 0 || y + 40 > white.rows || x + 70 > white.cols)
+            continue;
+        const cv::Mat field = white(cv::Rect(x, y, 70, 40));
+        auto boxes = scoreShapes(field, 65);
+        if (boxes.size() < 2 || boxes.size() > 3 || boxes[0].x > 12 ||
+            boxes[0].width < 13 || boxes[0].width > 23 || boxes[0].height > 22)
+            continue;
+        int value = 0;
+        for (size_t i = 1; i < boxes.size(); ++i) {
+            int digit = trophyDigit(field(boxes[i]));
+            if (digit < 0)
+                return -1;
+            value = 10 * value + digit;
+        }
+        if (value >= 1 && value <= 10)
+            return value;
+    }
+    return -1;
+}
+
+void readScore(const cv::Mat &rgb, Scene &s) {
+    if (s.state == "lobby_menu") {
+        s.lobbyTrophies = readLobbyTrophies(rgb);
+        s.winStreak = flameNumber(scoreRegion(rgb, {410, 735, 210, 155}), true);
+        if (s.winStreak == Scene::belowTwo && s.lobbyTrophies < 0)
+            s.winStreak = -1;
+    } else if (s.state == "showdown_result" || s.state == "victory" || s.state == "defeat" ||
+               s.state == "draw" || s.state == "1st" || s.state == "2nd" || s.state == "3rd" ||
+               s.state == "3rd_alt" || s.state == "4th") {
+        s.resultPanel = true;
+        s.resultTrophies = resultMeter(scoreRegion(rgb, {30, 190, 450, 155}));
+        s.winStreak = flameNumber(scoreRegion(rgb, {120, 85, 270, 156}), false);
+        s.streakBonus = resultBonus(scoreRegion(rgb, {400, 90, 370, 150}));
+        if (s.streakBonus > 0) {
+            if (s.winStreak >= 2 && std::min(s.winStreak - 1, 10) != s.streakBonus)
+                s.winStreak = -1;
+            else if (s.winStreak < 0 && s.streakBonus < 10)
+                s.winStreak = s.streakBonus + 1;
+        }
+    }
+}
+
 struct Input {
     int w = 0, h = 0, x = 0, y = 0, rw = 0, rh = 0;
     cv::Mat padded;
@@ -1752,7 +1906,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
             s.state = menu;
             v.lineup = {};
             if (menu == "lobby_menu") {
-                s.lobbyTrophies = readLobbyTrophies(rgb);
+                readScore(rgb, s);
                 const double sx = rgb.cols / 800., sy = rgb.rows / 450.;
                 const cv::Rect crop(cv::Point(cvRound(305 * sx), cvRound(375 * sy)),
                                     cv::Point(cvRound(371 * sx), cvRound(443 * sy)));
@@ -1838,6 +1992,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
                         s.menuPoint.reset();
                     if (s.state == "unknown" && !s.movementHud && dailyReward(rgb))
                         s.state = "daily_reward";
+                    readScore(rgb, s);
                     if (namedResult || s.state == "showdown_result")
                         v.lineup = {};
                     if (s.state == "unknown" && s.movementHud) {

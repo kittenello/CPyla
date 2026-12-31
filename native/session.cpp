@@ -42,6 +42,9 @@ J normalize(J item, const J &catalog) {
         check(value >= 0 && value <= 10000000, "Invalid " + key);
         item[key] = value;
     }
+    if (item.contains("win_streak_below_two") &&
+        (item["win_streak_below_two"] != true || item.at("win_streak") != 0))
+        item.erase("win_streak_below_two");
     item["automatically_pick"] = item.value("automatically_pick", true);
     for (auto key : {"discord_bot_token", "telegram_token", "webhook_url", "token"})
         item.erase(key);
@@ -488,7 +491,9 @@ struct Session {
                                     }
                                     brain = {};
                                     background.release();
-                                    flow.count = flow.pick = flow.selectionAttempts = flow.trophyFrames = 0;
+                                    flow.count = flow.pick = flow.selectionAttempts = 0;
+                                    flow.cups = flow.streak = {};
+                                    flow.resultSince = -1;
                                     flow.picked.clear();
                                     flow.candidate.clear();
                                     flow.lastBattle = -1;
@@ -614,10 +619,28 @@ struct Session {
                             clip = {};
                         const bool finished = was && !flow.inMatch && !flow.lastResult.empty() &&
                                               !data["history"].empty();
-                        if (flow.placementUpdated || (flow.trophiesUpdated && !flow.lastResult.empty() &&
-                                                      !data["history"].empty() &&
-                                                      data["history"].back().at("brawler") == name) ||
-                            (finished && clip.frames.empty()))
+                        const bool scoreChanged = flow.trophiesUpdated || flow.streakUpdated;
+                        const bool sameMatch = !flow.lastResult.empty() && !data["history"].empty() &&
+                                               data["history"].back().at("brawler") == name;
+                        if (finished || scoreChanged) {
+                            const auto &queue = data["queue"];
+                            const bool queued = !queue.empty() && queue.front().at("brawler") == name;
+                            J score = {{"brawler", name}, {"observed_at", epoch()}};
+                            if (queued || sameMatch) {
+                                const auto &row = queued ? queue.front() : data["history"].back();
+                                score["win_streak"] = row.value("win_streak", 0);
+                                score["win_streak_below_two"] = row.value("win_streak_below_two", false);
+                                if (queued)
+                                    score["trophies"] = row.at("trophies");
+                                else if (row.at("trophy_after").is_number())
+                                    score["trophies"] = row.at("trophy_after");
+                            } else if (flow.streak.value >= 2)
+                                score["win_streak"] = flow.streak.value;
+                            if (flow.trophiesUpdated)
+                                score["trophies"] = flow.trophyBaseline;
+                            stat["last_score"] = std::move(score);
+                        }
+                        if (flow.placementUpdated || (scoreChanged && sameMatch) || (finished && clip.frames.empty()))
                             reviseClip();
                         if (recording && !clip.frames.empty() &&
                             (finished || (was && !flow.inMatch) || f.received - clip.frames.back().time > 5)) {
@@ -640,7 +663,7 @@ struct Session {
                             save();
                             log(name + " trophies " + std::to_string(flow.trophyBaseline) +
                                 (flow.trophyGoal ? " - target reached" : ""));
-                        } else if (flow.placementUpdated)
+                        } else if (flow.placementUpdated || flow.streakUpdated)
                             save();
                         if (data["queue"].empty())
                             queueCompletedAt = f.received;
@@ -987,6 +1010,7 @@ J Service::dispatch(const J &r) try {
             q.swap(updated);
             throw;
         }
+        s.stat.erase("last_score");
         if (tag.empty())
             s.player = J::object();
         return {{"ok", true}, {"player_tag", tag}, {"items", queueView(q)}};
@@ -1020,8 +1044,11 @@ J Service::dispatch(const J &r) try {
                 auto entry = normalize(body, s.catalog);
                 if (it == next.end())
                     next.push_back(entry);
-                else
+                else {
+                    if (body.contains("win_streak"))
+                        it->erase("win_streak_below_two");
                     it->update(entry);
+                }
             }
         } else
             return error(405, "METHOD", "Invalid queue operation");

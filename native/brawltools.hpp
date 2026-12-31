@@ -52,8 +52,10 @@ inline void syncQueue(J &queue, const J &stats) {
             continue;
         const auto &values = stats.at(name);
         item["trophies"] = values.at("trophies");
-        if (values.contains("win_streak"))
+        if (values.contains("win_streak")) {
             item["win_streak"] = values.at("win_streak");
+            item.erase("win_streak_below_two");
+        }
     }
 }
 }
