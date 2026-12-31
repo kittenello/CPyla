@@ -1368,13 +1368,28 @@ static bool dailyReward(const cv::Mat &rgb) {
     cv::Mat hsv, mask;
     cv::resize(rgb, hsv, {480, 270}, 0, 0, cv::INTER_AREA);
     cv::cvtColor(hsv, hsv, cv::COLOR_RGB2HSV);
+    auto pixels = [&](cv::Rect area, cv::Scalar low, cv::Scalar high) {
+        cv::inRange(hsv(area), low, high, mask);
+        return cv::countNonZero(mask);
+    };
+    bool blue = true, purple = true;
     for (int x : {12, 380}) {
-        cv::inRange(hsv(cv::Rect(x, 6, 88, 75)), cv::Scalar(110, 75, 218), cv::Scalar(147, 205, 255), mask);
-        if (cv::countNonZero(mask) < .88 * mask.total())
+        const cv::Rect top(x, 6, 88, 75), bottom(x, 180, 88, 78);
+        blue = blue && pixels(top, {110, 75, 218}, {147, 205, 255}) >= .88 * top.area() &&
+               pixels(bottom, {91, 85, 208}, {122, 220, 255}) >= .88 * bottom.area();
+        purple = purple && pixels(top, {122, 150, 155}, {137, 235, 230}) >= .9 * top.area() &&
+                 pixels(bottom, {122, 150, 155}, {137, 235, 230}) >= .9 * bottom.area();
+        if (!blue && !purple)
             return false;
-        cv::inRange(hsv(cv::Rect(x, 180, 88, 78)), cv::Scalar(91, 85, 208), cv::Scalar(122, 220, 255), mask);
-        if (cv::countNonZero(mask) < .88 * mask.total())
-            return false;
+    }
+    if (purple) {
+        const cv::Scalar white(0, 0, 222), light(179, 52, 255);
+        const cv::Scalar pink(139, 100, 152), bright(173, 255, 255);
+        return pixels({115, 24, 250, 51}, white, light) >= 300 &&
+               pixels({204, 97, 72, 64}, pink, bright) >= 280 &&
+               pixels({205, 164, 70, 23}, white, light) >= 100 &&
+               pixels({185, 196, 105, 34}, pink, bright) >= 80 &&
+               pixels({185, 196, 105, 34}, {160, 160, 50}, {178, 255, 175}) >= 260;
     }
     cv::inRange(hsv, cv::Scalar(0, 0, 222), cv::Scalar(179, 52, 255), mask);
     if (cv::countNonZero(mask(cv::Rect(85, 24, 310, 45))) < 240 ||
