@@ -699,6 +699,7 @@ void Brain::suspend(double t, bool inMatch) {
         }
         return;
     }
+    centeredSince = -1;
     recoveryAt = -1;
     weakLowAt = -1;
     damageHistory = {};
@@ -766,7 +767,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     if (lastActive < 0 || t - lastActive > .65) {
         firstActive = t;
         nextMovementRetry = t + .10;
-        motionSince = -1;
+        motionSince = centeredSince = -1;
         motionAccepted = false;
     }
     lastActive = t;
@@ -1302,7 +1303,8 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             return;
         }
         d.aim = norm(*shot, 95);
-        if (isolated && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty())
+        if (tactical && predictive && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty() &&
+            !enemy->bubble && !enemy->invulnerable && enemy->confidence >= .75)
             d.flight = latency + len(*shot) / projectileSpeed;
         if (isolated && d.target == enemy->id && d.actions.empty()) {
             if (!hits.target) {
@@ -1894,8 +1896,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 advantage += .16 * std::min(nearbyAllies, 2);
             }
             const bool outnumbered = nearbyFoes > nearbyAllies + 1;
+            const bool exposedReload = exposed && s.ammoEmpty && !s.ammoUncertain && !enemy->reloading &&
+                                       distance <= (enemy->reach > 0 ? enemy->reach + 40 : 440);
             const bool poorTrade = exposed && !finish &&
-                                   (advantage < (finals ? -.42 : -.30) + .05 * s.caution ||
+                                   (exposedReload || advantage < (finals ? -.42 : -.30) + .05 * s.caution ||
                                     (stronger && nearbyAllies == 0) || outnumbered);
             if (waiting || lastCircle || poorTrade) {
                 struct Threat {
@@ -2208,7 +2212,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
 void Brain::recoverMovement(const Scene &s, Decision &d, double t, V camera) {
     const auto *player = s.get("player");
     if (!player || !s.battleHud || len(d.move) <= 1) {
-        motionSince = -1;
+        motionSince = centeredSince = -1;
         lastDirection = {};
         return;
     }
@@ -2227,9 +2231,25 @@ void Brain::recoverMovement(const Scene &s, Decision &d, double t, V camera) {
         motionSince = t;
     }
     d.stationary = t - motionSince >= .1 - 1e-6;
-    if (!d.stationary || motionAccepted || !s.centeredMovement || firstActive < 0 ||
-        t - firstActive > 1.15 || t < nextMovementRetry)
+    if (!d.stationary || !s.centeredMovement || firstActive < 0) {
+        centeredSince = -1;
+        return;
+    }
+    const bool spawn = !motionAccepted && t - firstActive <= 1.15;
+    if (!spawn) {
+        if (!s.cameraReliable || !s.mode.ends_with("showdown") || s.terrain.empty() ||
+            player->confidence < .8 || !clearEscape(s, player->p, lastDirection * 62)) {
+            centeredSince = -1;
+            return;
+        }
+        if (centeredSince < 0)
+            centeredSince = t;
+        if (t - motionSince < .4 || t - centeredSince < .24)
+            return;
+    }
+    if (t < nextMovementRetry)
         return;
     d.regrabMovement = true;
-    nextMovementRetry = t + .16;
+    centeredSince = -1;
+    nextMovementRetry = t + (spawn ? .16 : 1.2);
 }

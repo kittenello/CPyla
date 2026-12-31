@@ -138,7 +138,9 @@ void MatchReview::observe(const Scene &s, double t, const J &history, const stri
     }
     samples.push_back({t, s.healthConfidence >= .8 && s.playerHealth.value_or(1) <= .35,
                        s.ammoEmpty && visible > 0, visible >= 2, s.nearTile(player->p, Tile::gas, 20),
-                       close, t < nextEscape, s.hazardous(player->p, player->p)});
+                       close, t < nextEscape, s.hazardous(player->p, player->p),
+                       (s.mode == "duo_showdown" || s.mode == "trio_showdown") && s.remaining == 1 &&
+                           visible == 0 && player->confidence >= .8});
 }
 
 void MatchReview::apply(Scene &s) const {
@@ -159,55 +161,75 @@ void MatchReview::measure(const Scene &s, const Decision &d, double t, V camera,
         ++escapes;
         nextEscape = t + 1.5;
     }
+    const auto contested = [&](const Object &target) {
+        return target.shielded || target.ambiguousHealth || target.bubble || target.invulnerable ||
+               s.nearTile(target.p, Tile::gas, 28) ||
+               std::ranges::any_of(s.units, [&](const Object &u) {
+                   return u.id != target.id && (u.kind == "enemy" || u.kind == "teammate" ||
+                          u.kind == "enemy_spawnable") && len(u.p - target.p) < 720;
+               });
+    };
     if (shot.target) {
         const double age = t - shot.time;
         shot.origin += camera;
         const auto who = std::ranges::find_if(s.units, [&](const Object &u) {
             return u.id == shot.target && u.kind == "enemy";
         });
-        if (who == s.units.end() || who->confidence < .75 || !who->health || who->shielded ||
-            who->ambiguousHealth || who->bubble || who->invulnerable || age <= 0 ||
-            age > shot.eta + .36 || *who->health > shot.health + .035 ||
-            s.nearTile(who->p, Tile::gas, 28) || s.blocked(shot.origin, who->p, true) ||
-            std::ranges::any_of(s.units, [&](const Object &u) {
-                return u.id != shot.target && (u.kind == "enemy" || u.kind == "teammate" ||
-                       u.kind == "enemy_spawnable") && len(u.p - who->p) < 720;
-            })) {
+        if (age <= 0 || age > shot.eta + .36) {
             shot = {};
         } else {
-            for (const auto &track : tracks) {
-                if (shot.measured || speeds.size() >= 64)
-                    break;
-                const V path = track.sample.point - shot.origin;
-                const double v = len(track.velocity);
-                if (track.observations < 3 || !track.fromAlly || track.fromEnemy || v < 300 || v > 1900 ||
-                    norm(track.velocity, 1).dot(shot.direction) < .97 ||
-                    std::abs(path.cross(shot.direction)) > 48 || path.dot(shot.direction) < 110 ||
-                    len(path) > std::min(shot.distance + 60, age * v + 70))
-                    continue;
-                speeds.push_back(v);
-                shot.measured = true;
-            }
-            if (shot.health - *who->health >= .06) {
-                if (age >= .55 * shot.eta && shot.health - *who->health <= .8) {
-                    ++hits;
-                    farthestHit = std::max(farthestHit, shot.distance);
+            if (!shot.measured && speeds.size() < 64 && age <= shot.eta + .10) {
+                for (const auto &track : tracks) {
+                    const V path = track.sample.point - shot.origin;
+                    const double v = len(track.velocity);
+                    if (track.observations < 3 || track.sample.side != ProjectileSide::ally ||
+                        track.fromEnemy || v < 300 || v > 1900 ||
+                        norm(track.velocity, 1).dot(shot.direction) < .97 ||
+                        std::abs(path.cross(shot.direction)) > 48 || path.dot(shot.direction) < 110 ||
+                        len(path) > std::min(shot.distance + 60, age * v + 70) ||
+                        len(path) < (age - .20) * v - 50 ||
+                        s.blocked(shot.origin, track.sample.point, true))
+                        continue;
+                    const bool alliedFire = std::ranges::any_of(s.units, [&](const Object &u) {
+                        const V ray = track.sample.point - u.p;
+                        return u.kind == "teammate" && len(ray) < 780 &&
+                               std::abs(ray.cross(shot.direction)) < 95 && ray.dot(shot.direction) > -25;
+                    });
+                    if (!alliedFire) {
+                        speeds.push_back(v);
+                        shot.measured = true;
+                        break;
+                    }
                 }
-                shot = {};
-            } else if (age >= shot.eta + .10) {
-                const double lateral = shot.direction.cross(shot.velocity);
-                const V impact = who->p - who->velocity * (age - shot.eta) - shot.origin;
-                const double error = shot.direction.cross(impact);
-                if (who->predictable && len(shot.velocity - who->velocity) < 90 &&
-                    std::abs(lateral) > 90 && std::abs(error) > 28 && std::abs(error) < 100) {
-                    ++misses;
-                    if (error * lateral > 0)
-                        ++shortLeads;
-                    else
-                        ++longLeads;
-                }
-                shot = {};
             }
+            if (who == s.units.end() || who->confidence < .75 || contested(*who) ||
+                s.blocked(shot.origin, who->p, true)) {
+                shot.health = -1;
+            } else if (shot.health >= 0 && who->health) {
+                const double drop = shot.health - *who->health;
+                if (drop < -.035 || drop >= .06) {
+                    if (age >= .55 * shot.eta && drop >= .06 && drop <= .8) {
+                        ++hits;
+                        farthestHit = std::max(farthestHit, shot.distance);
+                    }
+                    shot.health = -1;
+                } else if (age >= shot.eta + .10) {
+                    const double lateral = shot.direction.cross(shot.velocity);
+                    const V impact = who->p - who->velocity * (age - shot.eta) - shot.origin;
+                    const double error = shot.direction.cross(impact);
+                    if (who->predictable && len(shot.velocity - who->velocity) < 90 &&
+                        std::abs(lateral) > 90 && std::abs(error) > 28 && std::abs(error) < 100) {
+                        ++misses;
+                        if (error * lateral > 0)
+                            ++shortLeads;
+                        else
+                            ++longLeads;
+                    }
+                    shot.health = -1;
+                }
+            }
+            if (shot.measured && shot.health < 0)
+                shot = {};
         }
     }
     if (std::ranges::find(d.actions, "attack") == d.actions.end())
@@ -215,9 +237,13 @@ void MatchReview::measure(const Scene &s, const Decision &d, double t, V camera,
     shot = {};
     if (d.actions.size() != 1 || d.flight < .08 || d.flight > .9 || len(d.aim) < 1 || !d.target)
         return;
-    for (const auto &u : s.units)
-        if (u.kind == "enemy" && u.id == d.target && u.health && u.predictable)
-            shot = {u.id, t, d.flight, *u.health, len(u.p - player->p), player->p, norm(d.aim, 1), u.velocity};
+    for (const auto &u : s.units) {
+        if (u.kind != "enemy" || u.id != d.target || u.confidence < .75)
+            continue;
+        const double hp = u.predictable && !contested(u) ? u.health.value_or(-1) : -1;
+        shot = {u.id, t, d.flight, hp, len(u.p - player->p), player->p, norm(d.aim, 1), u.velocity};
+        break;
+    }
 }
 
 void MatchReview::assess(const Scene &s, const Decision &d, double t) {
@@ -284,6 +310,11 @@ void MatchReview::record(J &entry, double t) const {
         review["decisions"] = outcomes;
     if (samples.size() < 3 || t - samples.back().time > 5)
         return;
+    if (samples.back().lastTeam && samples[samples.size() - 2].lastTeam &&
+        samples[samples.size() - 3].lastTeam) {
+        review["last_team_visible"] = true;
+        return;
+    }
     const auto sustained = [&](auto field) {
         return std::ranges::count_if(samples, [&](const auto &v) { return v.*field; }) >= 2;
     };

@@ -354,6 +354,7 @@ void combatContracts() {
         Brain::ProjectileTrack track;
         track.observations = 3;
         track.fromAlly = true;
+        track.sample.side = ProjectileSide::ally;
         track.velocity = {1280, 0};
         track.sample.point = me + V(200, 0);
         const std::array tracks{track};
@@ -375,6 +376,17 @@ void combatContracts() {
         arena.units[1].health = .45;
         review.measure(arena, {}, 6.3, {}, {});
         check(review.hits == 1 && review.misses == 4, "discard shield ambiguity");
+        arena.units[1].health.reset();
+        arena.units[1].shielded = false;
+        review.measure(arena, attempt, 6.4, {}, {});
+        review.measure(arena, {}, 6.6, {}, tracks);
+        review.measure(arena, {}, 6.7, {}, tracks);
+        check(review.speeds.size() == 5 && review.hits == 1 && review.misses == 4,
+              "measure one trajectory without inventing health evidence");
+        arena.units.push_back({"teammate", me + V(48, 0)});
+        review.measure(arena, attempt, 6.75, {}, {});
+        review.measure(arena, {}, 6.95, {}, tracks);
+        check(review.speeds.size() == 5, "a teammate on the firing line invalidates the sample");
         J entry = {{"brawler", "colt"}, {"result", "defeat"}};
         review.record(entry, 7.);
         history.push_back(entry);

@@ -57,6 +57,34 @@ void modeTests(const J &cfg) {
     };
     Object player{"player", {960, 540}}, mate{"teammate", {1250, 540}}, foe{"enemy", {1300, 540}};
     {
+        Brain brain;
+        brain.firstActive = 1;
+        Scene s;
+        s.mode = "solo_showdown";
+        s.units = {player};
+        s.terrain = cv::Mat1b::zeros(360, 640);
+        auto retry = [&](double t) {
+            Decision d;
+            d.move = {100, 0};
+            brain.recoverMovement(s, d, t);
+            return d.regrabMovement;
+        };
+        check(!retry(2), "start moving");
+        s.units[0].p.x += 12;
+        check(!retry(2.1) && brain.motionAccepted, "movement accepted");
+        s.centeredMovement = true;
+        check(!retry(2.3) && retry(2.6) && !retry(2.8) && !retry(3.2), "recover lost mid-match drag once");
+        cv::rectangle(s.terrain, {336, 160}, {341, 200}, int(Tile::wall), cv::FILLED);
+        check(!retry(4.) && !retry(4.3), "do not regrab against a wall");
+        s.terrain.setTo(0);
+        s.cameraReliable = false;
+        check(!retry(4.4) && !retry(4.8), "do not regrab on uncertain camera");
+        s.cameraReliable = true;
+        check(!retry(4.9), "wait for persistent loss of movement");
+        s.centeredMovement = false;
+        check(!retry(5.2), "active drag cancels retry");
+    }
+    {
         auto evaluate = [&](Scene scene) {
             scene.mode = scene.remaining == 2 ? "duo_showdown" : "solo_showdown";
             scene.terrain = cv::Mat1b::zeros(360, 640);
@@ -69,6 +97,10 @@ void modeTests(const J &cfg) {
         const auto retreat = evaluate(duel);
         check(retreat.move.x < 0 && retreat.reason == "surviving showdown pressure" && len(retreat.aim) == 0,
               "withdraw on empty ammo");
+        duel.playerHealth = 1.;
+        duel.units[1].health = .15;
+        check(evaluate(duel).move.x < 0, "avoid chasing a wounded enemy while reloading");
+        duel.playerHealth.reset();
         duel.ammoEmpty = false;
         duel.units[1].cubes = 7;
         duel.units[1].health = .2;
@@ -107,6 +139,23 @@ void modeTests(const J &cfg) {
                               cv::FILLED);
         readShowdownHud(screen, hud);
         check(hud.remaining == 2, "read a final showdown");
+        screen({259, 28, 38, 42}).setTo(cv::Scalar::all(0));
+        const string one = "11111111110011100111001110011100111";
+        for (int i = 0; i < 35; ++i)
+            if (one[i] == '1')
+                cv::rectangle(screen, {263 + i % 5 * 3, 31 + i / 5 * 5, 3, 5}, cv::Scalar::all(255),
+                              cv::FILLED);
+        readShowdownHud(screen, hud);
+        check(hud.remaining == 1, "read the last surviving team");
+        hud.units = {player};
+        MatchReview lastTeam;
+        lastTeam.nextEscape = 4;
+        for (double t : {1., 1.2, 1.4})
+            lastTeam.observe(hud, t, J::array(), "colt");
+        J ended;
+        lastTeam.record(ended, 1.6);
+        check(ended["review"].value("last_team_visible", false) && !ended["review"].contains("end_risk") &&
+                  !ended.contains("place"), "post-battle stillness is not a death or a verified rank");
         Tracker tracker;
         Scene turn;
         turn.mode = "solo_showdown";

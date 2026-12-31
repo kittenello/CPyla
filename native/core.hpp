@@ -309,7 +309,7 @@ struct Brain {
     double protectUntil = -1;
     int bannerFrames = 0;
     double firstActive = -1, nextMovementRetry = -1;
-    double motionSince = -1;
+    double motionSince = -1, centeredSince = -1;
     V motionOrigin{}, lastPosition{}, lastDirection{};
     bool motionAccepted = false;
     V heading{};
@@ -461,7 +461,7 @@ struct MatchReview {
     void apply(Scene &) const;
     struct Sample {
         double time;
-        bool low, empty, surrounded, gas, close, trapped, hazard;
+        bool low, empty, surrounded, gas, close, trapped, hazard, lastTeam;
     };
     vector<Sample> samples;
     struct Outcome {
