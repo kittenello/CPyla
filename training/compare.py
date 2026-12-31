@@ -32,7 +32,10 @@ def summarize(root):
             "median_rank": median(ranks) if ranks else None,
             "top_fraction_of_ranked": sum(p <= cutoff for p in ranks) / len(ranks) if ranks else None,
             "median_seconds": round(median(g["duration_s"] for g in games), 2),
-            "end_risks": dict(Counter(r.get("end_risk", "unknown") for r in reviews)),
+            "last_team_visible": sum(r.get("last_team_visible") is True for r in reviews),
+            "end_risks": dict(Counter(
+                r.get("end_risk", "unknown") for r in reviews if not r.get("last_team_visible")
+            )),
             "stuck_events": sum(r.get("escapes", 0) for r in reviews),
             "observed_hits": sum(a.get("hits", 0) for a in aims),
             "estimated_misses": sum(a.get("misses", 0) for a in aims),

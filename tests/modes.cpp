@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "battle_clip.hpp"
 
 void modeTests(const J &cfg) {
     {
@@ -56,6 +57,31 @@ void modeTests(const J &cfg) {
         return brain.decide(scene, 1.1, strategy, "colt", info, cfg.at("native"));
     };
     Object player{"player", {960, 540}}, mate{"teammate", {1250, 540}}, foe{"enemy", {1300, 540}};
+    {
+        const auto root = fs::temp_directory_path() / ("cpyla-clip-" + token());
+        BattleClip clip;
+        Scene s;
+        s.mode = "solo_showdown";
+        s.units = {player};
+        const cv::Mat rgb = cv::Mat::zeros(450, 800, CV_8UC3);
+        clip.sample(rgb, s, {}, 1.);
+        clip.save(root, {{"result", "interrupted"}});
+        const auto path = clip.lastReview;
+        auto first = load(path);
+        clip.revise({{"result", "unconfirmed"}});
+        clip.revise({{"result", "unconfirmed"}, {"place", 8}});
+        const auto late = load(path);
+        check(late["frames"] == first["frames"] && late["match"]["place"] == 8,
+              "late rank updates the same clip without losing frames");
+        clip.sample(rgb, s, {}, 9.);
+        clip.revise({{"place", 1}});
+        check(load(path) == late, "resumed play detaches the earlier clip");
+        fs::remove(path.parent_path() / "0.jpg");
+        fs::remove(path);
+        fs::remove(path.parent_path());
+        fs::remove(root / "training");
+        fs::remove(root);
+    }
     {
         for (const string mode : {"solo_showdown", "duo_showdown"}) {
             Flow flow;
