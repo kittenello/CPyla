@@ -88,6 +88,14 @@ void combatContracts() {
         check(pickup.move.x > 40 && !scene.blocked(me, me + pickup.move) &&
                   !scene.blocked(me + pickup.move, scene.units[1].p),
               "take a short clear detour around cover for a nearby cube");
+        cv::rectangle(scene.terrain, {356, 137}, {366, 223}, int(Tile::wall), cv::FILLED);
+        auto around = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
+        check(around.reason == "going around obstacle" && std::abs(around.move.y) > 90 &&
+                  !scene.blocked(me, me + around.move), "route around a long wall to an uncontested cube");
+        cv::circle(scene.terrain, {407, 180}, 30, int(Tile::gas), cv::FILLED);
+        auto unsafe = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
+        check(unsafe.reason != "routing around walls for a power cube" && unsafe.move.x <= 0,
+              "abandon a cube swallowed by gas");
     }
     {
         auto scene = duel(390);

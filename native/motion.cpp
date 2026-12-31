@@ -1811,7 +1811,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                    len(cube->p - me) <= 390 && !s.blocked(cube->p, cube->p) && !s.nearTile(me, Tile::gas, 110)) {
             const V forward = norm(cube->p - me, 1);
             const V side(-forward.y, forward.x);
-            double best = 1e9;
+            double best = INFINITY;
             for (double offset : {64., -64., 110., -110.}) {
                 const auto step = forward * std::min(95., .45 * len(cube->p - me)) + side * offset;
                 const V via = me + step;
@@ -1824,6 +1824,11 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                     d.reason = "going around cover for a power cube";
                     best = cost;
                 }
+            }
+            if (!std::isfinite(best) && terrainAware && strategy.risk(cube->p) <= .7 &&
+                cube->confidence >= .8 && !s.nearTile(cube->p, Tile::gas, 95)) {
+                d.move = cube->p - me;
+                d.reason = "routing around walls for a power cube";
             }
         } else if (objectives && crate && !s.ballGame && !hostileNearby && !shot &&
                    len(crate->p - me) < 510 && !s.nearTile(crate->p, Tile::gas, 50)) {
