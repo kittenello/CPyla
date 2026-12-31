@@ -25,6 +25,27 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(125);
+        scene.mode = "solo_showdown";
+        scene.playerHealth = .23;
+        Brain brain;
+        const auto flee = [&](double t) {
+            return brain.decide(scene, t, smart, "gene", catalog.at("gene"), cfg);
+        };
+        auto fire = flee(1.);
+        check(has(fire, "attack") && !fire.protectAttack && fire.aim.x > 90 && fire.move.x < -50,
+              "return fire while retreating from a close pursuer");
+        check(!has(flee(1.15), "attack"), "space defensive shots");
+        scene.ammoEmpty = true;
+        check(!has(flee(1.6), "attack"), "do not return fire with empty ammo");
+        scene.ammoEmpty = false;
+        scene.units[1].bubble = true;
+        check(!has(flee(1.7), "attack"), "wait out a protected pursuer");
+        scene.units[1].bubble = false;
+        cv::rectangle(scene.terrain, {333, 165}, {343, 195}, int(Tile::wall), cv::FILLED);
+        check(!has(flee(1.8), "attack"), "heal behind a wall instead of shooting");
+    }
+    {
         Brain brain;
         const auto flee = [&](double t, double y, bool blocked) {
             auto scene = duel(150);

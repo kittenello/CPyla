@@ -1025,6 +1025,33 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             retreatDirection = norm(d.move, 1);
             retreatAt = t;
         }
+        if (s.mode.ends_with("showdown") && !carrying && !lob && charge == 0 && !s.ammoEmpty &&
+            d.actions.empty() && (trapped || len(d.move) > 1)) {
+            double closest = std::min(175., range);
+            for (const auto &u : s.units) {
+                if (u.kind != "enemy" || u.confidence < .75 || u.bubble || u.invulnerable)
+                    continue;
+                const V offset = u.p - me;
+                const double distance = len(offset);
+                if (distance < 1 || distance > closest || s.blocked(me, u.p, true) ||
+                    screened(s, me, offset, u))
+                    continue;
+                closest = distance;
+                d.target = u.id;
+                d.aim = norm(offset, 95);
+            }
+            if (d.target && abilityReady(attackAt, std::max(.45, opts.value("shot_interval", 0.)))) {
+                d.healing = d.protectAttack = false;
+                d.actions.push_back("attack");
+                attackAt = t;
+                d.reason = "firing while retreating";
+            } else {
+                d.aim = {};
+                if (d.target && t >= attackAt && t - attackAt < .04)
+                    d.healing = d.protectAttack = false;
+                d.target = 0;
+            }
+        }
         if (terrainAware) {
             if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                 d.move = dodge;
