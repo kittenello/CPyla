@@ -735,6 +735,41 @@ int main(int argc, char **argv) try {
     for (double time : {8., 8.1, 8.4, 8.7})
         frame("lobby_menu", time, 37);
     check(flow.trophyGoal && data["queue"].empty(), "Confirm the result in lobby before advancing");
+    for (bool readable : {true, false}) {
+        flow = {};
+        data["queue"] = J::array({J{{"brawler", "tara"}, {"type", "trophies"}, {"trophies", 123},
+                                    {"push_until", 124}, {"win_streak", 9}}});
+        screen = {};
+        screen.winStreak = 9;
+        for (double time : {1., 1.1, 1.4, 1.7})
+            frame("lobby_menu", time, 123);
+        frame("match", 4);
+        frame("match", 5);
+        screen.resultPanel = true;
+        screen.winStreak = -1;
+        for (double time : {10., 10.1, 12.2})
+            check(frame("1st", time).actions.empty(), "Wait for a late Showdown meter");
+        screen.resultTrophies = 123;
+        screen.winStreak = 10;
+        for (double time : {12.9, 13.2, 13.5})
+            check(frame("1st", time).actions.empty() && flow.inMatch, "Ignore the pre-win total");
+        if (readable) {
+            screen.resultTrophies = 136;
+            frame("1st", 13.8);
+            screen.resultTrophies = 144;
+            for (double time : {14.5, 14.8, 15.1})
+                frame("1st", time);
+            const auto &row = data["history"].back();
+            check(!flow.inMatch && row["trophy_delta"] == 21 && row["trophy_source"] == "result" &&
+                      row["win_streak"] == 10 && row["streak_bonus"] == 9,
+                  "Read the final Showdown total after the bonus animation");
+        } else {
+            check(frame("1st", 16.2).actions == vector<string>{"proceed"} &&
+                      data["history"].back()["trophy_after"].is_null(),
+                  "Leave a stuck meter without recording the starting total");
+        }
+    }
+    screen = {};
     for (int initial : {1, 5}) {
         flow = {};
         data["queue"] = J::array({J{{"brawler", "gene"}, {"win_streak", initial}}});

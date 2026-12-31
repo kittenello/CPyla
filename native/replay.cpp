@@ -504,12 +504,15 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     };
     if (resultScreen) {
         if (inMatch) {
-            const bool readCups = cups.observe(s.resultTrophies, t);
+            const bool readCups = cups.observe(s.resultTrophies, t) &&
+                                  !(confirmedPlace == 1 && s.resultTrophies == trophyBaseline);
             const bool readStreak = streak.observe(s.winStreak, t);
             if (s.resultPanel && allowMenu) {
                 if (resultSince < 0)
                     resultSince = t;
-                if (t - resultSince < (readCups && (readStreak || s.winStreak < 0) ? .85 : 2.)) {
+                const bool ready = readCups && (readStreak || s.winStreak < 0);
+                const double timeout = confirmedPlace || state == "showdown_result" ? 6. : 2.;
+                if (t - resultSince < (ready ? .85 : timeout)) {
                     d.reason = "Reading match rewards";
                     return d;
                 }
