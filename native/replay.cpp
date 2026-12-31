@@ -66,6 +66,17 @@ static int placement(const string &screen) {
     return screen == "4th" ? 4 : 0;
 }
 
+static void creditWin(J &item, bool streakRead) {
+    item["wins"] = item.value("wins", 0) + 1;
+    if (!streakRead && !item.value("win_streak_below_two", false))
+        item["win_streak"] = item.value("win_streak", 0) + 1;
+}
+
+static bool winGoalReached(const J &item) {
+    const int goal = item.value("push_until", 0);
+    return item.value("type", "wins") != "trophies" && goal > 0 && item.value("wins", 0) >= goal;
+}
+
 void MatchReview::observe(const Scene &s, double t, const J &history, const string &name) {
     const auto *player = s.get("player");
     if (!player || !s.mode.ends_with("showdown"))
@@ -364,6 +375,14 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     state = observed;
     auto &queue = data.at("queue");
+    auto advance = [&] {
+        queue.erase(queue.begin());
+        picked.clear();
+        selecting.clear();
+        pick = 0;
+        if (!queue.empty() && !queue.front().value("automatically_pick", false))
+            restUntil = std::max(restUntil, t + 10);
+    };
     if (state == "lineup") {
         if ((allowMenu || cfg.at("native").value("read_lineup", false)) && !inMatch && !queue.empty() &&
             (s.lineup == 10 || s.lineup == 12) &&
@@ -400,6 +419,18 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             auto &entry = data["history"].back();
             entry["place"] = confirmedPlace;
             entry["screen"] = state;
+            if (confirmedPlace == 1 && entry.at("result") == "unconfirmed" && !queue.empty() &&
+                queue.front().at("brawler") == entry.at("brawler")) {
+                auto &current = queue.front();
+                creditWin(current, entry.contains("streak_source"));
+                entry["result"] = "victory";
+                entry["win_streak"] = current.value("win_streak", 0);
+                if (!current.value("win_streak_below_two", false))
+                    entry["streak_bonus"] = std::clamp(current.value("win_streak", 0) - 1, 0, 10);
+                streakUpdated = true;
+                if (winGoalReached(current))
+                    advance();
+            }
             lastResult = state;
             placementUpdated = true;
             return d;
@@ -446,14 +477,6 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     }
     const int target = item.value("push_until", 0);
     const bool trackTrophies = item.value("type", "wins") == "trophies" && target > 0;
-    auto advance = [&] {
-        queue.erase(queue.begin());
-        picked.clear();
-        selecting.clear();
-        pick = 0;
-        if (!queue.empty() && !queue.front().value("automatically_pick", false))
-            restUntil = t + 10;
-    };
     if (state == "match") {
         lastBattle = t;
         defeatAt = -1;
@@ -495,17 +518,16 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
             lastResult = state;
             string result =
                 state == "victory" || state == "defeat" || state == "draw" ? state : "unconfirmed";
-            if (readStreak && s.winStreak >= 2 && result == "unconfirmed" &&
-                (s.streakBonus > 0 || s.winStreak > item.value("win_streak", 0)))
+            if (result == "unconfirmed" &&
+                (confirmedPlace == 1 || (readStreak && s.winStreak >= 2 &&
+                                         (s.streakBonus > 0 || s.winStreak > item.value("win_streak", 0)))))
                 result = "victory";
-            if (result == "victory")
-                item["wins"] = item.value("wins", 0) + 1;
             if (result == "defeat")
                 setStreak(0);
             else if (readStreak)
                 setStreak(s.winStreak);
-            else if (result == "victory" && !item.value("win_streak_below_two", false))
-                setStreak(item.value("win_streak", 0) + 1);
+            if (result == "victory")
+                creditWin(item, readStreak);
             J before = nullptr, after = nullptr, delta = nullptr;
             pendingTrophies = pendingStreak = true;
             if (readCups) {
@@ -550,7 +572,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 history.back()["place"] = confirmedPlace;
             if (history.size() > 5000)
                 history.erase(history.begin());
-            const bool completed = !trackTrophies && target > 0 && item.value("wins", 0) >= target;
+            const bool completed = winGoalReached(item);
             bool again = !trackTrophies && cfg["bot"].value("play_again_on_win", false) &&
                          result == "victory" && !completed;
             if (completed)

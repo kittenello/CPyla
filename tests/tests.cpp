@@ -687,6 +687,28 @@ int main(int argc, char **argv) try {
               frame("lobby_menu", 3, 35).actions == vector<string>{"brawlers_menu"},
           "Skip a completed trophy goal before playing and select the next brawler");
     cfg["bot"]["play_again_on_win"] = false;
+    for (bool late : {false, true}) {
+        flow = {};
+        data["queue"] = J::array({J{{"brawler", "tara"}, {"type", "wins"}, {"push_until", 1},
+                                    {"win_streak", 8}, {"trophies", 103}}});
+        const auto previous = data["history"].size();
+        frame("match", 1);
+        frame("match", 1.1);
+        if (late) {
+            frame("showdown_result", 4);
+            frame("showdown_result", 4.1);
+        }
+        frame("1st", 4.3);
+        if (late)
+            check(!data["queue"].empty(), "A single late rank frame cannot complete a win goal");
+        frame("1st", 4.4);
+        frame("1st", 4.5);
+        const auto &row = data["history"].back();
+        check(data["history"].size() == previous + 1 && data["queue"].empty() &&
+                  row["result"] == "victory" && row["place"] == 1 && row["win_streak"] == 9 &&
+                  row["streak_bonus"] == 8,
+              "Credit a confirmed first place exactly once without a readable flame");
+    }
     flow = {};
     data["queue"] = J::array({J{{"brawler", "juju"}, {"type", "trophies"}, {"trophies", 0},
                                 {"push_until", 36}, {"win_streak", 0}}});
