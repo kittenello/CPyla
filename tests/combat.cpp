@@ -25,6 +25,18 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        Brain brain;
+        auto scene = duel(-820);
+        scene.mode = "trio_showdown";
+        scene.units.push_back({"teammate", me + V(320, 0)});
+        brain.headingAt = .94;
+        brain.heading = {1, 0};
+        const auto first = brain.decide(scene, 1., smart, "tara", catalog.at("tara"), cfg);
+        check(first.target == 0 && first.move.x > 0, "ignore a distant flash behind the team");
+        const auto confirmed = brain.decide(scene, 1.16, smart, "tara", catalog.at("tara"), cfg);
+        check(confirmed.target != 0, "allow a sustained contact behind the team");
+    }
+    {
         auto scene = duel(125);
         scene.mode = "solo_showdown";
         scene.playerHealth = .23;
@@ -205,6 +217,19 @@ void combatContracts() {
         auto around = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
         check(around.reason == "going around obstacle" && std::abs(around.move.y) > 90 &&
                   !scene.blocked(me, me + around.move), "route around a long wall to an uncontested cube");
+        for (auto mode : {"duo_showdown", "trio_showdown"}) {
+            auto squad = scene;
+            squad.mode = mode;
+            squad.units.push_back({"teammate", me + V(0, 80)});
+            const auto follow = Brain{}.decide(squad, 1., smart, "tara", catalog.at("tara"), cfg);
+            check(follow.reason == "going around obstacle" && std::abs(follow.move.y) > 90,
+                  "take the detour to an unclaimed team cube");
+            if (squad.mode == "trio_showdown") {
+                squad.units.push_back({"teammate", me + V(245, 0)});
+                auto cover = Brain{}.decide(squad, 1., smart, "tara", catalog.at("tara"), cfg);
+                check(cover.reason == "covering teammate pickup", "recognize the second trio collector");
+            }
+        }
         cv::circle(scene.terrain, {407, 180}, 30, int(Tile::gas), cv::FILLED);
         auto unsafe = Brain{}.decide(scene, 1., smart, "gene", catalog.at("gene"), cfg);
         check(unsafe.reason != "routing around walls for a power cube" && unsafe.move.x <= 0,

@@ -1195,6 +1195,12 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         if (u.kind != "enemy" && u.kind != "enemy_spawnable")
             continue;
         hostileNearby |= len(u.p - me) <= 560;
+        if (forecasting && u.kind == "enemy" && len(u.p - me) > std::max({650., range + 110., u.reach + 70.}) &&
+            priorCourse.dot(norm(u.p - me, 1)) < -.45 && strategy.focusedAllyTarget != u.id) {
+            const auto contact = forecast.opponents.find(u.id);
+            if (contact == forecast.opponents.end() || t - contact->second.first < .12)
+                continue;
+        }
         const double toBall = ball && u.kind == "enemy" ? len(u.p - ball->p) : INFINITY;
         if (toBall < enemyToBall) {
             ballEnemy = &u;
@@ -1829,6 +1835,21 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             protectUntil = t + (duo ? 1.5 : 12.);
         else if (ally && !partnerDown)
             protectUntil = -1;
+        const Object *collector = nullptr;
+        if ((duo || trio) && cube && !enemy && len(cube->p - me) <= 390) {
+            double best = len(cube->p - me) - 45;
+            for (const auto &u : s.units) {
+                if (u.kind != "teammate" || u.confidence < .65)
+                    continue;
+                const double gap = len(u.p - cube->p);
+                const double approach = u.velocity.dot(norm(cube->p - u.p, 1));
+                if (gap < best && (gap <= 65 || (u.predictable && approach > 45)) &&
+                    !s.blocked(u.p, cube->p) && !s.nearTile(u.p, Tile::gas, 45)) {
+                    collector = &u;
+                    best = gap;
+                }
+            }
+        }
         const bool unsafePickup =
             objectives && showdown && cube && len(cube->p - me) <= 390 &&
             (s.nearTile(cube->p, Tile::gas, 65) || ((duo || trio) && ally && len(ally->p - cube->p) > 510 &&
@@ -1865,13 +1886,17 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                 d.move = {};
                 d.reason = "avoiding a contested cube";
             }
+        } else if (!unsafePickup && objectives && collector && cube->confidence >= .65) {
+            const V escort = collector->p + norm(me - collector->p, 110) - me;
+            d.move = len(escort) > 45 && clearEscape(s, me, escort) ? escort : V{};
+            d.reason = "covering teammate pickup";
         } else if (!unsafePickup && objectives && cube && cube->confidence >= .65 &&
                    len(cube->p - me) <= 390 && (!enemy || distance > len(cube->p - me) + 180) &&
                    !s.blocked(me, cube->p)) {
             d.move = cube->p - me;
             d.reason = "collecting a nearby power cube";
         } else if (objectives && !unsafePickup && cube && cube->confidence >= .7 && !enemy && !occluded &&
-                   s.mode == "solo_showdown" && d.reason == "no visible target" &&
+                   showdown && d.reason == "no visible target" &&
                    len(cube->p - me) <= 390 && !s.blocked(cube->p, cube->p) && !s.nearTile(me, Tile::gas, 110)) {
             const V forward = norm(cube->p - me, 1);
             const V side(-forward.y, forward.x);
@@ -2123,12 +2148,6 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
                             d.reason = "supporting wounded teammate";
                         }
                     }
-                } else if (!enemy && ally && cube && d.reason == "collecting a nearby power cube" &&
-                           len(ally->p - cube->p) + 45 < len(me - cube->p)) {
-                    const V flank = norm(me - ally->p, 110);
-                    V escort = ally->p + flank - me;
-                    d.move = len(escort) > 45 && !s.blocked(me, me + escort) ? escort : V{};
-                    d.reason = "covering teammate pickup";
                 } else if (ally && ally->confidence >= .65 && len(ally->p - me) > 440 && real && !shot &&
                            !finish && d.move.dot(ally->p - me) < 0 &&
                            clearEscape(s, me, norm(ally->p - me, 90))) {
