@@ -511,7 +511,7 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                 if (resultSince < 0)
                     resultSince = t;
                 const bool ready = readCups && (readStreak || s.winStreak < 0);
-                const double timeout = confirmedPlace || state == "showdown_result" ? 6. : 2.;
+                const double timeout = confirmedPlace == 1 ? 10. : confirmedPlace || state == "showdown_result" ? 6. : 2.;
                 if (t - resultSince < (ready ? .85 : timeout)) {
                     d.reason = "Reading match rewards";
                     return d;
