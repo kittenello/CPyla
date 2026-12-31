@@ -339,6 +339,11 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     d.reason = "release";
     d.input = InputIntent::release;
     const string observed = s.state == "match" && !s.battleHud ? "unknown" : s.state;
+    const int rank = observed == "showdown_result" && review.mode == "solo_showdown" &&
+                             s.resultPlace > 0 && s.resultPlace <= 10
+                         ? s.resultPlace : 0;
+    const int confirmedPlace = rank && priorPlace == rank ? rank : placement(observed);
+    priorPlace = rank;
     if (candidate != observed) {
         candidate = observed;
         count = 0;
@@ -383,11 +388,11 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
     if (state == "lobby_menu" || state == "match")
         resultAction.clear();
     if (resultScreen && !inMatch) {
-        if (const auto place = placement(state);
-            place && lastResult == "showdown_result" && !resultAction.empty() &&
-            !data.at("history").empty() && data.at("history").back().at("screen") == "showdown_result") {
+        if (confirmedPlace && lastResult == "showdown_result" && !resultAction.empty() &&
+            !data.at("history").empty() && data.at("history").back().at("screen") == "showdown_result" &&
+            !data.at("history").back().contains("place")) {
             auto &entry = data["history"].back();
-            entry["place"] = place;
+            entry["place"] = confirmedPlace;
             entry["screen"] = state;
             lastResult = state;
             placementUpdated = true;
@@ -464,8 +469,8 @@ Decision Flow::process(const Scene &s, double t, J &data, const J &cfg, bool all
                                {"playstyle_name", cfg["bot"]["current_playstyle"]},
                                {"duration_s", t - matchStart}});
             review.record(history.back(), defeatAt >= matchStart ? defeatAt : t);
-            if (const int place = placement(state))
-                history.back()["place"] = place;
+            if (confirmedPlace)
+                history.back()["place"] = confirmedPlace;
             if (history.size() > 5000)
                 history.erase(history.begin());
             auto type = item.value("type", "wins");

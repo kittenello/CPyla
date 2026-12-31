@@ -57,6 +57,32 @@ void modeTests(const J &cfg) {
     };
     Object player{"player", {960, 540}}, mate{"teammate", {1250, 540}}, foe{"enemy", {1300, 540}};
     {
+        for (const string mode : {"solo_showdown", "duo_showdown"}) {
+            Flow flow;
+            J data = {{"queue", J::array({J{{"brawler", "colt"}}})}, {"history", J::array()}};
+            Scene scene;
+            scene.mode = mode;
+            scene.state = "match";
+            scene.units = {player};
+            scene.terrain = cv::Mat1b::zeros(360, 640);
+            for (double t : {1., 1.1})
+                flow.process(scene, t, data, cfg, false);
+            scene.state = "showdown_result";
+            scene.resultPlace = 9;
+            flow.process(scene, 2., data, cfg, false);
+            scene.resultPlace = 10;
+            flow.process(scene, 2.1, data, cfg, false);
+            auto &history = data["history"];
+            check(history.size() == 1 && !history.back().contains("place"), "reject a flickering rank");
+            flow.process(scene, 2.2, data, cfg, false);
+            check(flow.placementUpdated == (mode == "solo_showdown") &&
+                      history.back().value("place", 0) == (mode == "solo_showdown" ? 10 : 0),
+                  "confirm numeric placement only for solo");
+            flow.process(scene, 2.3, data, cfg, false);
+            check(!flow.placementUpdated && history.size() == 1, "do not duplicate a late placement");
+        }
+    }
+    {
         Brain brain;
         brain.firstActive = 1;
         Scene s;

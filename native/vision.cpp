@@ -331,7 +331,56 @@ bool centeredMovementKnob(const cv::Mat &rgb, V center) {
         }
     return ink >= 8;
 }
-bool showdownResult(const cv::Mat &rgb) {
+static int readRank(const cv::Mat &mask, bool red) {
+    constexpr std::array<std::string_view, 10> glyphs{
+        "000111000111110111011011001111000111100110111111011111000111000",
+        "011111111111110011110001111000111100011100011110001111000111000",
+        "001111101111110000111000011100011100011100011100011111101111100",
+        "000111100111110010111000011000111100000110000111011111101111000",
+        "000011100011110011110001011001101101111111111111100011000001100",
+        "", "",
+        "001111101111110001110000111000011000011100011100001100001110000",
+        "000111000111110011011001111001111101110110110011011111000111000",
+        "000111000111110111011011001101111110011110000111011111001111000"};
+    constexpr std::string_view tens = "011111101111100011110001111000111000111101011100101110011110000";
+    cv::Mat labels, stats, centers;
+    cv::connectedComponentsWithStats(mask, labels, stats, centers);
+    int place = 0;
+    bool ten = false, zero = false;
+    for (int i = 1; i < stats.rows; ++i) {
+        const auto *a = stats.ptr<int>(i);
+        const cv::Rect r(a[0], a[1], a[2], a[3]);
+        if (r.x < 154 || r.x > 187 || std::abs(r.y - 14) > 4 || std::abs(r.height - 39) > 4 ||
+            r.width < 16 || r.width > 36)
+            continue;
+        cv::Mat glyph;
+        cv::resize(mask(r), glyph, {7, 9}, 0, 0, cv::INTER_AREA);
+        auto matches = [&](std::string_view pattern) {
+            if (pattern.size() != glyph.total())
+                return false;
+            int diff = 0;
+            for (size_t j = 0; j < pattern.size(); ++j)
+                diff += (glyph.data[j] > 127) != (pattern[j] == '1');
+            return diff <= 3;
+        };
+        if (red && std::abs(r.x - 163) <= 4 && matches(tens))
+            ten = true;
+        else if (red && std::abs(r.x - 182) <= 4 && matches(glyphs[0]))
+            zero = true;
+        else if (std::abs(r.x - (red ? 160 : 169)) <= 6) {
+            for (int k = red ? 7 : 1; k <= (red ? 9 : 4); ++k) {
+                if (!matches(glyphs[k]))
+                    continue;
+                if (place)
+                    return 0;
+                place = k;
+            }
+        }
+    }
+    return ten || zero ? (ten && zero && !place ? 10 : 0) : place;
+}
+
+bool showdownResult(const cv::Mat &rgb, int &place) {
     cv::Mat scaled, title, button, mask, redWrap;
     cv::resize(rgb, scaled, {960, 540}, 0, 0, cv::INTER_AREA);
     cv::cvtColor(scaled(cv::Rect(5, 6, 235, 66)), title, cv::COLOR_RGB2HSV);
@@ -368,8 +417,11 @@ bool showdownResult(const cv::Mat &rgb) {
                    cv::countNonZero(mask(cv::Rect(200, 15, 24, 44))) < 270))
         return false;
     cv::cvtColor(scaled(cv::Rect(770, 477, 155, 42)), button, cv::COLOR_RGB2HSV);
-    cv::inRange(button, cv::Scalar(99, 193, 244), cv::Scalar(119, 255, 255), mask);
-    return cv::countNonZero(mask) >= .69 * button.total();
+    cv::inRange(button, cv::Scalar(99, 193, 244), cv::Scalar(119, 255, 255), button);
+    if (cv::countNonZero(button) < .69 * button.total())
+        return false;
+    place = purple ? 0 : readRank(mask, red);
+    return true;
 }
 bool defeatBanner(const cv::Mat &rgb) {
     cv::Mat resized, hsv, ink, labels, stats, centers;
@@ -1648,7 +1700,7 @@ Scene Vision::runFrame(const cv::Mat &rgb, double t, bool ui) {
                                              menu == "3rd_alt" || menu == "4th";
                     const bool safeExit = menu != "showdown_exit" || defeatBanner(rgb);
                     const bool ambiguous = menu == "showdown_exit" || menu.starts_with("brawler_");
-                    if (!namedResult && showdownResult(rgb)) {
+                    if (!namedResult && showdownResult(rgb, s.resultPlace)) {
                         s.state = "showdown_result";
                         s.menuPoint.reset();
                     } else if (!menu.empty() && safeExit && (!s.get("player") || !ambiguous))

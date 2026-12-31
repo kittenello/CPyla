@@ -501,6 +501,7 @@ void diagnostic(J &detail, const Scene &s, const Decision &d, const J &info, V s
                             {"mode", s.mode},
                             {"fallen", s.fallen},
                             {"remaining", s.remaining},
+                            {"result_place", s.resultPlace},
                             {"showdown_caution", s.caution},
                             {"lineup_size", s.lineup},
                             {"identified_brawlers", s.identified},

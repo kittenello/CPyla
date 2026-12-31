@@ -107,7 +107,7 @@ struct Scene {
     std::optional<double> playerHealth;
     double healthConfidence = 1;
     bool ballGame = false, carryingBall = false;
-    int fallen = 0, remaining = -1;
+    int fallen = 0, remaining = -1, resultPlace = 0;
     int caution = 0;
     double aimScale = 1, measuredSpeed = 0;
     bool gemGame = false, gemLead = false;
@@ -478,7 +478,7 @@ struct MatchReview {
 struct Flow {
     MatchReview review;
     string state = "unknown", candidate, lastResult, picked, selecting, resultAction;
-    int count = 0, pick = 0;
+    int count = 0, pick = 0, priorPlace = 0;
     double lastClick = -10, matchStart = 0, restUntil = 0;
     double lastBattle = -1, defeatAt = -1;
     bool inMatch = false;
