@@ -128,6 +128,10 @@ void BattleStrategy::evaluate(const Scene &s, const Object &player, const Object
         d.escapeRoutes = routes;
         return;
     }
+    const V previousFlank = plannedAt >= 0 && t - plannedAt < .45 && plan == "flank" &&
+                                    s.mode.ends_with("showdown")
+                                ? plannedMove
+                                : V{};
     plannedAt = t;
     const V me = player.p, forward = norm(enemy.p - me, 1), side(-forward.y, forward.x);
     const double hp = s.playerHealth.value_or(.6);
@@ -204,6 +208,8 @@ void BattleStrategy::evaluate(const Scene &s, const Object &player, const Object
                     score -= 16;
             }
         }
+        if (k >= 3 && first.dot(previousFlank) < -4050)
+            score -= 32;
         if (score > best) {
             best = score;
             plan = key;

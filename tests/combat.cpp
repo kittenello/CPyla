@@ -25,6 +25,23 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        auto scene = duel(300);
+        scene.mode = "trio_showdown";
+        auto &enemy = scene.units[1];
+        enemy.id = 2;
+        enemy.reach = 100;
+        BattleStrategy model;
+        Decision d;
+        model.observe(scene, scene.units[0], {}, 1., 546, d);
+        d.role = "flank";
+        model.focus = enemy.id;
+        model.plannedAt = .75;
+        model.plan = "flank";
+        model.plannedMove = {0, -90};
+        model.evaluate(scene, scene.units[0], enemy, 546, 1., false, CombatForecast{}, d);
+        check(model.plannedMove.y < 0, "keep a recent flank when both sides are equally safe");
+    }
+    {
         auto scene = duel(120);
         scene.mode = "duo_showdown";
         scene.units[1].confidence = .98;
