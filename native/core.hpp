@@ -48,6 +48,7 @@ struct Object {
     std::optional<V> healthBar;
     int matches = 0;
     bool shielded = false, bubble = false, invulnerable = false;
+    double lastVisibleConfidence = 0;
 };
 enum class Tile : uint8_t {
     ground = 0,

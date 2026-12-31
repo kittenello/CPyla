@@ -38,6 +38,10 @@ void combatContracts() {
         scene.units.erase(scene.units.begin() + 1);
         auto blocked = brain;
         auto late = brain;
+        auto rapid = brain;
+        for (int i = 1; i <= 7; ++i)
+            check(!has(play(rapid, 1. + i * .03), "attack"), "wait for the bush shot interval");
+        check(has(play(rapid, 1.26), "attack"), "retain the same bush shot at high frame rates");
         auto shot = play(brain, 1.26);
         check(has(shot, "attack") && shot.aim.x > 90 && !has(play(brain, 1.31), "attack"),
               "fire once at a nearby bush entry even with a teammate");

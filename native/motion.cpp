@@ -618,6 +618,7 @@ void Tracker::update(Scene &s, double t, bool smooth, V shift,
         if (!u.id)
             u.id = next++;
         u.seen = t;
+        u.lastVisibleConfidence = u.confidence;
         if (u.kind == "enemy") {
             if (u.identity.empty() && u.matches >= 1)
                 u.identity = u.appearance;
@@ -1762,7 +1763,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             }
         }
         if (showdown && occluded && !exitPoint && !lob && !melee && charge <= 0 && !d.healing &&
-            !occluded->invulnerable && !occluded->bubble && occluded->confidence >= .36 &&
+            !occluded->invulnerable && !occluded->bubble && occluded->lastVisibleConfidence >= .7 &&
             t - occluded->seen <= .32 && attackAt <= occluded->seen && t - attackAt >= .24 &&
             len(occluded->p - me) >= 1 && len(occluded->p - me) <= std::min(range, 195.) &&
             !s.blocked(me, occluded->p, true) && !screened(s, me, occluded->p - me, *occluded)) {
