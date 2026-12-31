@@ -47,12 +47,17 @@ void LocalMap::update(Scene &s, V camera, double t) {
             continue;
         zone.seen = t;
         const auto same = std::ranges::find_if(active, [&](const Hazard &prior) {
-            return prior.kind == zone.kind && len(prior.point - zone.point) <= 5 &&
+            return prior.kind == zone.kind && len(prior.point - zone.point) <= (zone.kind == "mine" ? 14 : 5) &&
                    std::abs(prior.radius - zone.radius) < 6;
         });
         if (same != active.end()) {
-            if (same->seen < t || same->confidence < zone.confidence)
+            if (same->seen < t || same->confidence < zone.confidence) {
+                if (zone.kind == "mine" && t > same->seen && s.cameraReliable) {
+                    zone.lifetime = std::max(zone.lifetime, 1.25);
+                    zone.point = (zone.point + same->point) * .5;
+                }
                 *same = zone;
+            }
         } else {
             if (active.size() == 64)
                 active.erase(std::ranges::min_element(active, {}, &Hazard::seen));
@@ -72,7 +77,7 @@ void LocalMap::update(Scene &s, V camera, double t) {
                     continue;
                 auto tile = Tile(previous(y - dy, x - dx));
                 if (tile == Tile::wall || tile == Tile::indestructibleWall || tile == Tile::ropeFence ||
-                    tile == Tile::water) {
+                    tile == Tile::water || tile == Tile::bush) {
                     s.terrain(y, x) = int(tile);
                     ++s.rememberedTiles;
                 }

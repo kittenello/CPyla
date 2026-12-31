@@ -165,7 +165,11 @@ V Brain::evadeProjectiles(const Scene &scene, const Object &player, V preferred,
             continue;
         if (threats.size() > 1 && !safe(step * 1.35))
             continue;
-        const double risk = danger(step) - 3 * norm(step, 1).dot(norm(preferred, 1)) -
+        const double terrainRisk = threats.size() > 1 && scene.mode.ends_with("showdown")
+                                       ? 4 * strategy.risk(player.p + step) +
+                                             (scene.nearTile(player.p + step, Tile::gas, 70) ? 8 : 0)
+                                       : 0;
+        const double risk = danger(step) + terrainRisk - 3 * norm(step, 1).dot(norm(preferred, 1)) -
                             (t < evadeUntil ? 2 * norm(step, 1).dot(norm(evadeDirection, 1)) : 0);
         if (risk < best) {
             best = risk;

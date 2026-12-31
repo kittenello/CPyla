@@ -380,7 +380,7 @@ bool defeatBanner(const cv::Mat &rgb) {
 }
 struct ProjectileMask {
     cv::Rect region;
-    cv::Mat labels, stats, centers;
+    cv::Mat labels, stats, centers, blue;
     double elapsed = 0;
 };
 
@@ -401,8 +401,11 @@ ProjectileMask scanProjectiles(const cv::Mat &rgb, V player) {
     cv::bitwise_or(ink, warm, ink);
     cv::inRange(hsv, cv::Scalar(11, 120, 239), cv::Scalar(23, 255, 255), warm);
     cv::bitwise_or(ink, warm, ink);
+    cv::Mat blue;
+    cv::inRange(hsv, cv::Scalar(88, 98, 222), cv::Scalar(107, 255, 255), blue);
+    cv::bitwise_or(ink, blue, ink);
     cv::connectedComponentsWithStats(ink, labels, stats, centers, 8);
-    return {region, std::move(labels), std::move(stats), std::move(centers), now() - begin};
+    return {region, std::move(labels), std::move(stats), std::move(centers), std::move(blue), now() - begin};
 }
 
 vector<ProjectileObservation> filterProjectiles(const ProjectileMask &mask, const Scene &scene, V player) {
@@ -431,10 +434,20 @@ vector<ProjectileObservation> filterProjectiles(const ProjectileMask &mask, cons
             spread - elongation > 65 * moments.m00)
             continue;
         const double angle = .5 * std::atan2(2 * moments.mu11, moments.mu20 - moments.mu02);
-        shots.push_back({p, V(std::cos(angle), std::sin(angle))});
+        const V axis(std::cos(angle), std::sin(angle));
+        if (std::abs(axis.y) < .15 && std::abs(p.x - player.x) < 54 &&
+            std::abs(p.y - player.y + 118) < 14 && part.width >= 8 && part.height <= 9)
+            continue;
+        const bool allied = cv::countNonZero(mask.blue(part) & (labels(part) == i)) >= .75 * area;
+        if (allied && (len(p - player) < 90 || (p.x > 1290 && p.y > 785) ||
+                       (p.x < 520 && p.y > 750) || area < 18))
+            continue;
+        shots.push_back({p, axis, allied ? ProjectileSide::ally : ProjectileSide::unknown});
     }
     if (shots.size() > 28) {
-        std::ranges::sort(shots, {}, [&](const auto &shot) { return len(shot.point - player); });
+        std::ranges::sort(shots, {}, [&](const auto &shot) {
+            return len(shot.point - player) + (shot.side == ProjectileSide::ally ? 1000 : 0);
+        });
         shots.resize(28);
     }
     return shots;
@@ -860,7 +873,7 @@ void readThreats(const cv::Mat &rgb, Scene &s, V player) {
         }
         const int q = radius / 2;
         const cv::Rect inside(center.x - q, center.y - q, 2 * q, 2 * q);
-        if (rim < 20 || cv::countNonZero(red(inside)) > .25 * inside.area())
+        if (rim < (mine ? 17 : 20) || cv::countNonZero(red(inside)) > .25 * inside.area())
             continue;
         if (mine) {
             cv::Mat core;
