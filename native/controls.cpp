@@ -150,8 +150,10 @@ void Controls::apply(const Decision &d, double t) {
             p = dragPoint(p + aim);
             add(id, 2, p, t + .009);
         }
-        if (!hold)
+        if (!hold) {
             add(id, 1, p, t + .028);
+            pending.back().bushShot = id == 2 && d.bushShot;
+        }
     }
 }
 void Controls::release(double t, bool keepMovement) {

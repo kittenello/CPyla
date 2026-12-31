@@ -346,6 +346,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
             std::atomic<int> dropped = 0, stale = 0;
             std::atomic<int> moveStarts = 0, moveStops = 0, moveTimeouts = 0;
             std::atomic<int> attackPresses = 0, aimedSupers = 0, ballKicks = 0, clearances = 0;
+            std::atomic<int> bushShots = 0;
             std::atomic<double> inputAge = 0, dragSent = -1;
             std::atomic<int> skippedConversions = 0;
             std::atomic<double> interruptedCharge = -1;
@@ -443,6 +444,8 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                     }
                     if (e.pointer == 2 && e.action == 0)
                         ++attackPresses;
+                    if (e.bushShot && e.action == 1)
+                        ++bushShots;
                     if (e.pointer == 3 && e.action == 2)
                         ++aimedSupers;
                     if (e.kick && e.action == 1) {
@@ -554,6 +557,7 @@ void Device::run(std::stop_token stop, const J &cfg, std::function<Decision(Fram
                             {"movement_releases", moveStops.load()},
                             {"movement_timeouts", moveTimeouts.load()},
                             {"attack_presses", attackPresses.load()},
+                            {"bush_shots", bushShots.load()},
                             {"aimed_supers", aimedSupers.load()},
                             {"ball_kicks", ballKicks.load()},
                             {"ball_clearances", clearances.load()},

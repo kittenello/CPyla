@@ -25,6 +25,23 @@ void combatContracts() {
     const auto catalog = load("cfg/brawlers_info.json");
     const auto full = settings("cfg");
     {
+        Brain brain;
+        const auto flee = [&](double t, double y, bool blocked) {
+            auto scene = duel(150);
+            scene.playerHealth = .12;
+            scene.mode = "solo_showdown";
+            scene.units[1].p.y += y;
+            scene.units.push_back({"enemy", me + V(-150, y)});
+            if (blocked)
+                cv::rectangle(scene.terrain, {200, 125}, {440, 168}, int(Tile::wall), cv::FILLED);
+            return brain.decide(scene, t, smart, "gene", catalog.at("gene"), cfg);
+        };
+        check(flee(1., 16., false).move.y < -50, "escape across the gap between two threats");
+        brain.suspend(1.05, true);
+        check(flee(1.13, -9., false).move.y < -50, "keep retreating across small changes in enemy positions");
+        check(flee(1.2, -9., true).move.y > 50, "reverse retreat immediately when the way closes");
+    }
+    {
         auto scene = duel(300);
         scene.mode = "trio_showdown";
         auto &enemy = scene.units[1];
@@ -60,8 +77,16 @@ void combatContracts() {
             check(!has(play(rapid, 1. + i * .03), "attack"), "wait for the bush shot interval");
         check(has(play(rapid, 1.26), "attack"), "retain the same bush shot at high frame rates");
         auto shot = play(brain, 1.26);
-        check(has(shot, "attack") && shot.aim.x > 90 && !has(play(brain, 1.31), "attack"),
+        check(shot.bushShot && has(shot, "attack") && shot.aim.x > 90 && !has(play(brain, 1.31), "attack"),
               "fire once at a nearby bush entry even with a teammate");
+        Controls controls{full.at("buttons")};
+        controls.apply(shot, 1.26);
+        int releases = 0;
+        controls.flush(1.31, [&](const Event &e) {
+            if (e.bushShot && e.pointer == 2 && e.action == 1)
+                ++releases;
+        });
+        check(releases == 1, "tag only the actual release of a bush shot");
         check(!has(play(late, 1.45), "attack"), "ignore stale bush contact");
         cv::rectangle(scene.terrain, {333, 165}, {343, 195}, int(Tile::wall), cv::FILLED);
         check(!has(play(blocked, 1.26), "attack"), "avoid firing through walls into bushes");

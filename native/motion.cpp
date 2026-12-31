@@ -367,11 +367,14 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         return true;
     };
     const bool inBush = scene.nearTile(from, Tile::bush, 24);
+    const bool pinned = scene.mode.ends_with("showdown") && nearest < 340 && len(previous) > .5;
     const auto cost = [&](V step, Exposure after) {
         const bool unknownBush = !inBush && (scene.nearTile(from + step, Tile::bush, 38) ||
                                              scene.nearTile(from + step * .5, Tile::bush, 24));
+        const double alignment = norm(step, 1).dot(previous);
+        const double turn = pinned ? 85 * (1 - alignment) + (alignment < -.5 ? 90 : 0) : 0;
         return after.score + .12 * len(step) + 95 * after.visible - 65 * after.covered -
-               13 * norm(step, 1).dot(previous) + (unknownBush ? 90. : 0.);
+               13 * alignment + (unknownBush ? 90. : 0.) + turn;
     };
     V result;
     double best = INFINITY;
@@ -412,7 +415,7 @@ static V healingRetreat(const Scene &scene, const Tracker &tracks, V from, V pre
         }
     };
     search({75., 115., 175., 245.}, 16);
-    if (len(result) < 1)
+    if (len(result) < 1 || (pinned && result.dot(previous) < 0))
         search({32., 48., 64.}, 32);
     return result;
 }
@@ -940,7 +943,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
     const auto abilityReady = [&](double usedAt, double interval) {
         return usedAt < 0 || t - usedAt >= interval;
     };
-    if (!healing)
+    if (!healing || t < retreatAt || t - retreatAt > .35 || s.hazardous(me, me))
         retreatDirection = {};
     if (healing || carrying || !s.cameraReliable || s.hazardous(me, me)) {
         damageHistory = {};
@@ -1018,7 +1021,10 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
         bool trapped = false;
         d.move = healingRetreat(s, tracks, me, retreatDirection, t, carrying, trapped);
         d.reason = len(d.move) > 1 ? "retreating to heal" : trapped ? "no safe route" : "waiting for healing";
-        retreatDirection = norm(d.move, 1);
+        if (len(d.move) > 1) {
+            retreatDirection = norm(d.move, 1);
+            retreatAt = t;
+        }
         if (terrainAware) {
             if (const auto dodge = evadeProjectiles(s, *p, d.move, t, camera, frameAge); len(dodge) > 1) {
                 d.move = dodge;
@@ -1769,6 +1775,7 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             !s.blocked(me, occluded->p, true) && !screened(s, me, occluded->p - me, *occluded)) {
             shot = occluded->p - me;
             attack();
+            d.bushShot = std::ranges::find(d.actions, "attack") != d.actions.end();
         }
         const bool duo = s.mode == "duo_showdown", trio = s.mode == "trio_showdown";
         const bool partnerDown = (duo && s.fallen >= 1) || (trio && s.fallen == 2);

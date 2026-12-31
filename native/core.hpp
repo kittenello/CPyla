@@ -217,6 +217,7 @@ struct Decision {
     int escapeRoutes = -1;
     double localDanger = 0;
     double damageFraction = 0, flight = 0;
+    bool bushShot = false;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
@@ -300,6 +301,7 @@ struct Brain {
     bool healing = false;
     double healthSeen = -1, recoveryAt = -1, weakLowAt = -1;
     V retreatDirection{};
+    double retreatAt = -1;
     double ballHeldUntil = -1, kickAt = -1, superAt = -1;
     double goalSeen = -1, ballModeUntil = -1, pickupUntil = -1;
     std::optional<V> ballGoal;
@@ -379,6 +381,7 @@ struct Event {
     int keycode = 0;
     bool kick = false;
     bool clearance = false;
+    bool bushShot = false;
 };
 struct Controls {
     enum class Attack { none, shot, charging, cancelling, kick };
