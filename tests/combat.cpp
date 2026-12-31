@@ -902,6 +902,24 @@ void combatContracts() {
               << throws << ", empty charge " << badStarts << "/" << charged << '\n';
     check(unsafe == 0 && leftCover == 0 && badStarts == 0 && mobile && throws && charged && close && ranged,
           "catalog behavior");
+    for (const string name : {"tick", "willow"}) {
+        auto close = duel(120);
+        auto distant = duel(460);
+        const auto first = Brain{}.decide(close, 1., smart, name, catalog.at(name), cfg);
+        const auto second = Brain{}.decide(distant, 1., smart, name, catalog.at(name), cfg);
+        check(has(first, "attack") && first.groundTargeted && std::abs(first.aim.x - 69) < 2 &&
+                  has(second, "attack") && second.groundTargeted && std::abs(second.aim.x - 175) < 2,
+              "Scale the throw to the measured near and far landing points for " + name);
+        Controls controls;
+        controls.buttons = full.at("buttons");
+        const auto send = [](const Event &) {};
+        controls.apply(second, 1.);
+        controls.flush(1.06, send);
+        check(controls.active.at(2) == vec(controls.buttons.at("attack")) + second.aim,
+              "Keep the landing point held while the reticle settles");
+        controls.flush(1.14, send);
+        check(!controls.active.contains(2), "Release the throw before the next attack");
+    }
     const auto &thrower = catalog.at("barley");
     auto s = duel(340);
     cv::rectangle(s.terrain, {353, 206}, {375, 262}, int(Tile::wall), cv::FILLED);

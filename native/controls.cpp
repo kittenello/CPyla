@@ -151,7 +151,7 @@ void Controls::apply(const Decision &d, double t) {
             add(id, 2, p, t + .009);
         }
         if (!hold) {
-            add(id, 1, p, t + .028);
+            add(id, 1, p, t + (id == 2 && d.groundTargeted ? .125 : .028));
             pending.back().bushShot = id == 2 && d.bushShot;
         }
     }

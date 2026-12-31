@@ -1394,7 +1394,9 @@ Decision Brain::decide(Scene &s, double t, const Script &script, const string &n
             d.limitedByReload = s.ammoUncertain;
             return;
         }
-        d.aim = norm(*shot, 95);
+        d.groundTargeted = indirect;
+        const double drag = indirect ? std::clamp(32. + .31 * len(*shot), 43., 225.) : 95.;
+        d.aim = norm(*shot, drag);
         if (enemy && tactical && predictive && projectileSpeed > 0 && d.target == enemy->id && d.actions.empty() &&
             !enemy->bubble && !enemy->invulnerable && enemy->confidence >= .75)
             d.flight = latency + len(*shot) / projectileSpeed;

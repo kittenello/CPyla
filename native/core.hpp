@@ -218,6 +218,7 @@ struct Decision {
     double localDanger = 0;
     double damageFraction = 0, flight = 0;
     bool bushShot = false;
+    bool groundTargeted = false;
     J json() const {
         return J{{"move", xy(move)},
                  {"aim", xy(aim)},
