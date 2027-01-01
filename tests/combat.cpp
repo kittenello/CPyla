@@ -20,10 +20,7 @@ Scene duel(double distance) {
 }
 } // namespace
 
-void combatContracts() {
-    const auto cfg = settings("cfg").at("native");
-    const auto catalog = load("cfg/brawlers_info.json");
-    const auto full = settings("cfg");
+static void targetingContracts(const J &cfg, const J &catalog, const J &full) {
     {
         auto scene = duel(420);
         scene.mode = "duo_showdown";
@@ -468,6 +465,9 @@ void combatContracts() {
         scene.super = scene.ammoEmpty = true;
         check(!has(decide(leap, scene, 1., "edgar"), "super"), "do not jump with empty ammo");
     }
+}
+
+static void abilityContracts(const J &cfg, const J &catalog) {
     {
         const auto play = [&](const string &name, Scene s) {
             s.mode = "duo_showdown";
@@ -753,6 +753,9 @@ void combatContracts() {
         check(d.reason != "opening a second firing angle" && d.move.y > 0,
               "do not reverse an ongoing dodge to split firing angles");
     }
+}
+
+static void catalogContracts(const J &cfg, const J &catalog, const J &full) {
     auto turn = replay("tests/replays/turn_and_shield.json", full);
     auto &aims = turn["frames"];
     check(vec(aims[2]["aim"]).y > 30 && std::abs(vec(aims[3]["aim"]).y) < 1 && vec(aims[4]["aim"]).y < -20 &&
@@ -991,4 +994,13 @@ void combatContracts() {
     const auto escapeWithGems = Brain{}.decide(gems, 1, smart, "colt", catalog.at("colt"), cfg);
     check(escapeWithGems.reason == "falling back with the gem lead" && escapeWithGems.move.y > 60,
           "Protect a winning gem count");
+}
+
+void combatContracts() {
+    const auto full = settings("cfg");
+    const auto &cfg = full.at("native");
+    const auto catalog = load("cfg/brawlers_info.json");
+    targetingContracts(cfg, catalog, full);
+    abilityContracts(cfg, catalog);
+    catalogContracts(cfg, catalog, full);
 }
